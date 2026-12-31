@@ -63,6 +63,12 @@ struct FrameHitTable {
   uint16_t dropped_max{0};
 
   void clear() {
+    if (frozen) return;
+    count = 0;
+    dropped_count = 0;
+  }
+
+  void clear_for_new_frame() {
     count = 0;
     frozen = false;
     dropped_count = 0;

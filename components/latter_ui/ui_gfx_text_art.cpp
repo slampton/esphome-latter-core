@@ -2333,12 +2333,6 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
       backdrop_max_lum_q8() = max_mul_q8;
       return true;
     }
-    const int saved_cy0 = clip_y0();
-    const int saved_cy1 = clip_y1();
-    reset_clip_y_band();
-    active_frame_buf16() = victim->px;
-    // On a full-bleed miss, mirror each L1-hot scanline directly to fb to avoid a cold PSRAM read-back
-    // unless P4 PPA hardware wrote the scaled/dimmed target directly into PSRAM (or IPS bake-time LUT mirrors).
     const uint64_t miss_t0_us = profiler_enabled() ? prof_now_us() : 0ULL;
     const uint16_t *draw_src = src_data;
 #if LATTER_PANEL_IPS
@@ -2365,10 +2359,16 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
 #endif
     bool psram_coherent = false;
     const char *path_tag = "other";
-    draw_album_art(it, draw_src, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level,
-                   mirror_dst, y_lo, y_hi, &psram_coherent, &path_tag);
-    active_frame_buf16() = fb;
-    set_clip_y_band(saved_cy0, saved_cy1);
+    {
+      ScopedClipRect clip_guard;
+      reset_clip_rect();
+      active_frame_buf16() = victim->px;
+      // On a full-bleed miss, mirror each L1-hot scanline directly to fb to avoid a cold PSRAM read-back
+      // unless P4 PPA hardware wrote the scaled/dimmed target directly into PSRAM (or IPS bake-time LUT mirrors).
+      draw_album_art(it, draw_src, src_w, src_h, cx, is_standard, is_letterbox, apply_scrim, show_metadata, dim_level,
+                     mirror_dst, y_lo, y_hi, &psram_coherent, &path_tag);
+      active_frame_buf16() = fb;
+    }
     art_canvas_spans(*victim, cx, src_w, src_h, is_standard, is_letterbox, apply_scrim, show_metadata);
     bool lut_mirrored = false;
 #if LATTER_PANEL_IPS

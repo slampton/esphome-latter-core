@@ -220,6 +220,7 @@ bool TouchGestureEngine::handle_down_cameras_games_(TouchGestureEngine &eng, int
         rs.cameras.quick_reply_open = false;
         rs.cameras.hud_active = true;
         rs.cameras.hud_timer = now_ms;
+        latter_runtime().sync_camera_stream();
         mark_dirty_full();
         rt.schedule_disp();
         return true;

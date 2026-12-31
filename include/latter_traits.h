@@ -67,6 +67,14 @@
 #endif
 #endif
 
+#ifndef LATTER_HAS_HOSTED_RADIO
+#if defined(USE_ESP32_HOSTED) || defined(USE_LATTER_BEACON_HOSTED) || LATTER_CHIP_P4
+#define LATTER_HAS_HOSTED_RADIO 1
+#else
+#define LATTER_HAS_HOSTED_RADIO 0
+#endif
+#endif
+
 // ------------------------------------------------------------------------------
 // Hardware Capability Flags
 // ------------------------------------------------------------------------------

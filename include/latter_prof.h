@@ -15,6 +15,7 @@
 // breadcrumbs, IMU / battery faults) use ESP_LOGW("PROF", ...) and always log.
 // ==============================================================================
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -76,12 +77,22 @@ inline uint32_t hal_millis_now() {
 }
 
 // Wrap-safe monotonic elapsed duration across 49.7-day uint32_t millis() rollover.
-// Clamps to 0 when `now_ms` slightly trails `start_ms` (e.g., an earlier FSM step, callback,
-// or worker thread stamped a fresher millis() than a cached loop timestamp), preventing
-// 0xFFFFFFFF (4.29e9 ms) underflow from falsely firing timeout guards.
+// Clamps to 0 when `now_ms` slightly trails `start_ms` within a 60 s back-skew guard
+// (e.g., an earlier FSM step, callback, or worker thread stamped a fresher millis() than a
+// cached loop timestamp), while preserving true elapsed durations beyond 24.85 days (up to 49.7 d).
+inline constexpr uint32_t kMonotonicBackSkewGuardMs = 60000U;
+
 inline constexpr uint32_t monotonic_elapsed_ms(uint32_t now_ms, uint32_t start_ms) noexcept {
   const uint32_t diff = static_cast<uint32_t>(now_ms - start_ms);
-  return (diff < 0x80000000U) ? diff : 0U;
+  return (diff >= (0xFFFFFFFFU - kMonotonicBackSkewGuardMs)) ? 0U : diff;
+}
+
+// Wrap-safe latest timestamp selector across 49.7-day uint32_t millis() rollover.
+// Picks whichever non-zero timestamp is closer to `now_ms`, avoiding broken `std::max(a, b)`.
+inline constexpr uint32_t latest_monotonic_ts(uint32_t a, uint32_t b, uint32_t now_ms) noexcept {
+  if (a == 0U) return b;
+  if (b == 0U) return a;
+  return (monotonic_elapsed_ms(now_ms, a) <= monotonic_elapsed_ms(now_ms, b)) ? a : b;
 }
 
 inline constexpr uint32_t kProfilerDefaultTimeoutMs = 24UL * 3600UL * 1000UL;
@@ -94,9 +105,17 @@ struct ProfilerTimerState {
   bool armed{false};
 };
 
-inline bool &profiler_enabled() {
-  static bool s_enabled = false;
+inline std::atomic<bool> &profiler_enabled_atomic_() noexcept {
+  static std::atomic<bool> s_enabled{false};
   return s_enabled;
+}
+
+inline bool profiler_enabled() noexcept {
+  return profiler_enabled_atomic_().load(std::memory_order_relaxed);
+}
+
+inline void set_profiler_enabled(bool enabled) noexcept {
+  profiler_enabled_atomic_().store(enabled, std::memory_order_relaxed);
 }
 
 inline ProfilerTimerState &profiler_timer_state() {
@@ -109,7 +128,7 @@ inline void profiler_start(uint32_t now_ms, uint32_t timeout_ms = kProfilerDefau
   st.started_ms = now_ms;
   st.timeout_ms = timeout_ms;
   st.armed = true;
-  profiler_enabled() = true;
+  set_profiler_enabled(true);
 }
 
 inline void profiler_mark_power_logged(uint32_t now_ms, int pwr_state) noexcept {
@@ -120,7 +139,7 @@ inline void profiler_mark_power_logged(uint32_t now_ms, int pwr_state) noexcept 
 
 inline void profiler_stop() {
   auto &st = profiler_timer_state();
-  profiler_enabled() = false;
+  set_profiler_enabled(false);
   st.armed = false;
   st.started_ms = 0U;
   st.timeout_ms = kProfilerDefaultTimeoutMs;

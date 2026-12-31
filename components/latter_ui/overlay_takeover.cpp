@@ -312,8 +312,8 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   ui::shadow_print(it, st.cx, hdr_y, ctx.font_small, st.col_white, UiTextAlign::CENTER, hdr_txt);
 
   const uint32_t elapsed_s =
-      (ic.local_active_since_ms > 0U && st.now_ms >= ic.local_active_since_ms)
-          ? ((st.now_ms - ic.local_active_since_ms) / 1000U)
+      (ic.local_active_since_ms > 0U)
+          ? (monotonic_elapsed_ms(st.now_ms, ic.local_active_since_ms) / 1000U)
           : 0U;
   char dur_buf[16];
   std::snprintf(dur_buf, sizeof(dur_buf), "%02u:%02u",

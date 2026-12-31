@@ -72,32 +72,21 @@ inline bool video_wifi_is_offline() noexcept {
 #endif
 }
 
-struct VideoRoamingGuard {
-  VideoRoamingGuard() noexcept {
+inline void video_set_roaming_suppression_on_loop(bool suppress, bool &held) noexcept {
 #if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
-    if (esphome::wifi::global_wifi_component != nullptr) {
-      esphome::wifi::global_wifi_component->request_roaming_suppression();
-      held_ = true;
-    }
-#endif
+  if (esphome::wifi::global_wifi_component == nullptr) return;
+  if (suppress && !held) {
+    esphome::wifi::global_wifi_component->request_roaming_suppression();
+    held = true;
+  } else if (!suppress && held) {
+    esphome::wifi::global_wifi_component->release_roaming_suppression();
+    held = false;
   }
-  ~VideoRoamingGuard() noexcept {
-#if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
-    if (held_ && esphome::wifi::global_wifi_component != nullptr) {
-      esphome::wifi::global_wifi_component->release_roaming_suppression();
-    }
+#else
+  (void)suppress;
+  (void)held;
 #endif
-  }
-  VideoRoamingGuard(const VideoRoamingGuard &) = delete;
-  VideoRoamingGuard &operator=(const VideoRoamingGuard &) = delete;
-  VideoRoamingGuard(VideoRoamingGuard &&) = delete;
-  VideoRoamingGuard &operator=(VideoRoamingGuard &&) = delete;
-
- private:
-#if LATTER_VIDEO_HAS_WIFI_CHECK && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
-  bool held_{false};
-#endif
-};
+}
 
 inline uint32_t video_now_ms() noexcept {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000LL);
@@ -136,6 +125,7 @@ struct LatterVideoClient::Impl {
   esphome::StaticTask static_task{};
   TaskHandle_t task_handle{nullptr};
   bool task_started{false};
+  bool roaming_suppressed{false};  // loopTask-only: avoids cross-thread mutation of WiFiComponent
 
   std::string req_url{};
   uint16_t req_max_w{0U};
@@ -315,7 +305,7 @@ struct LatterVideoClient::Impl {
     if (decode_us > win_decode_us_max) win_decode_us_max = decode_us;
 
     const uint32_t decode_ms = (decode_us + 500U) / 1000U;
-    const uint32_t win_el = (now_ms >= win_start_ms) ? (now_ms - win_start_ms) : 0U;
+    const uint32_t win_el = monotonic_elapsed_ms(now_ms, win_start_ms);
     const uint16_t cur_avg_ms = static_cast<uint16_t>(
         std::min<uint64_t>(65535ULL, (win_decode_us_sum / win_frames + 500ULL) / 1000ULL));
     const uint16_t cur_max_ms = static_cast<uint16_t>(
@@ -458,8 +448,6 @@ struct LatterVideoClient::Impl {
       return false;
     }
 
-    VideoRoamingGuard roaming_guard;
-
     errno = 0;
     const esp_err_t open_err = esp_http_client_open(client, 0);
     if (open_err != ESP_OK) {
@@ -516,7 +504,7 @@ struct LatterVideoClient::Impl {
       const int n = esp_http_client_read(client, reinterpret_cast<char *>(http_rx_buf),
                                          static_cast<int>(kVideoHttpRxBufBytes));
       const uint32_t now_ms = video_now_ms();
-      const uint32_t read_elapsed_ms = (now_ms >= read_t0_ms) ? (now_ms - read_t0_ms) : 0U;
+      const uint32_t read_elapsed_ms = monotonic_elapsed_ms(now_ms, read_t0_ms);
 
       if (n > 0) {
         last_data_ms = now_ms;
@@ -547,7 +535,7 @@ struct LatterVideoClient::Impl {
            (errno == EAGAIN || errno == EWOULDBLOCK ||
             (errno == 0 && read_elapsed_ms >= (kVideoHttpReadPollMs / 2U))));
       if (is_poll_timeout) {
-        if ((now_ms - last_data_ms) >= kVideoStreamStallTimeoutMs) {
+        if (monotonic_elapsed_ms(now_ms, last_data_ms) >= kVideoStreamStallTimeoutMs) {
           ESP_LOGW(kVideoTag, "MJPEG stream stalled >%lums; reconnecting",
                    static_cast<unsigned long>(kVideoStreamStallTimeoutMs));
           break;
@@ -712,6 +700,7 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
 
   impl_->ensure_worker_started();
   if (impl_->task_started) {
+    video_set_roaming_suppression_on_loop(true, impl_->roaming_suppressed);
     worker_quiesced_.store(false, std::memory_order_release);
     impl_->wake_worker();
   }
@@ -721,6 +710,9 @@ void LatterVideoClient::stop() {
   active_url_.clear();
   target_w_ = 0U;
   target_h_ = 0U;
+  if (impl_ != nullptr) {
+    video_set_roaming_suppression_on_loop(false, impl_->roaming_suppressed);
+  }
 
   if (impl_ != nullptr && impl_->ctrl_mtx != nullptr) {
     if (xSemaphoreTake(impl_->ctrl_mtx, portMAX_DELAY) == pdTRUE) {
@@ -757,7 +749,7 @@ bool LatterVideoClient::stop_and_wait(uint32_t timeout_ms) noexcept {
   const uint32_t start_ms = video_now_ms();
   const TickType_t step_ticks = (pdMS_TO_TICKS(10) > 0) ? pdMS_TO_TICKS(10) : 1;
   while (!is_quiesced()) {
-    if (timeout_ms == 0U || (video_now_ms() - start_ms) >= timeout_ms) {
+    if (timeout_ms == 0U || monotonic_elapsed_ms(video_now_ms(), start_ms) >= timeout_ms) {
       return false;
     }
     vTaskDelay(step_ticks);

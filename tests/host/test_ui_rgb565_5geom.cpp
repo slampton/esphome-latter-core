@@ -1397,7 +1397,7 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026123007L, "LATTER_CORE_REV must match 2026123007L");
+  static_assert(LATTER_CORE_REV == 2026123008L, "LATTER_CORE_REV must match 2026123008L");
   static_assert(kProtocolRev == 2 && kMinProtocolRev == 2);
   static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 11U);
   static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 8U);

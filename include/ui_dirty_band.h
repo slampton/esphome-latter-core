@@ -256,7 +256,7 @@ constexpr int compute_subpage_id(int gui_page, int home_subpage, int home_dock_p
       return (tools_sub & 0xFF) | ((tools_menu_pg & 0xFF) << 8) |
              ((timer_slot & 0x0F) << 16);
     case 9:
-      return (hub_tab & 0x0F) | ((hub_mode_pg & 0x0F) << 4) | ((hub_drill & 0x0F) << 8);
+      return (hub_tab & 0x0F) | ((hub_mode_pg & 0x0F) << 4) | ((hub_drill & 0xFF) << 8);
     case 10:
       return (time_sub & 0x0F) | ((wc_pg & 0x0F) << 4) |
              ((timer_slot & 0x0F) << 8) | ((alarm_edit & 0x0F) << 12);

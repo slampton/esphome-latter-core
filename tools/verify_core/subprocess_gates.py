@@ -362,6 +362,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_API_NOISE",
             "USE_WIFI",
             "USE_WIFI_RUNTIME_ROAMING_SUPPRESSION",
+            "USE_LATTER_BEACON",
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
@@ -396,6 +397,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_TOUCHSCREEN",
             "USE_API",
             "USE_WIFI",
+            "USE_LATTER_BEACON",
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
@@ -431,6 +433,8 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_TOUCHSCREEN",
             "USE_API",
             "USE_WIFI",
+            "USE_LATTER_BEACON",
+            "USE_LATTER_BEACON_HOSTED",
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
@@ -439,6 +443,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "CONFIG_ESP_TIMER_IN_IRAM=1",
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
+            "LATTER_HAS_AEC=1",
             "LATTER_PANEL_IPS=1",
             "LATTER_BACKLIGHT_PIN=26",
             "LATTER_SCREEN_W=320",
@@ -466,6 +471,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_API_NOISE",
             "USE_WIFI",
             "USE_WIFI_RUNTIME_ROAMING_SUPPRESSION",
+            "USE_LATTER_BEACON",
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
@@ -474,6 +480,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "CONFIG_ESP_TIMER_IN_IRAM=1",
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
+            "LATTER_HAS_AEC=1",
             "LATTER_PANEL_IPS=1",
             "LATTER_BACKLIGHT_PIN=26",
             "LATTER_DSI_IRAM_SAFE=1",
@@ -501,6 +508,7 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_API_NOISE",
             "USE_WIFI",
             "USE_WIFI_RUNTIME_ROAMING_SUPPRESSION",
+            "USE_LATTER_BEACON",
             "USE_VOICE_ASSISTANT",
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
@@ -520,6 +528,8 @@ CORE_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "LATTER_HAS_IMU=0",
             "LATTER_HAS_RTC=0",
             "LATTER_HAS_GAMES=0",
+            "LATTER_HAS_VIDEO_STREAM=0",
+            "LATTER_HAS_AEC=0",
             "LATTER_IS_STATIONARY=1",
             "LATTER_DRV_CODEC_ES8311=1",
             "LATTER_DRV_CODEC_ES7210=1",
@@ -1185,6 +1195,19 @@ def _extra_matrix_specs(
             or s in ("tests/host/test_lpk2_fuzz.cpp", "tests/host/host_ppa_backend.cpp")
         )
         specs.append(("P4_PPA_MOCK", (*p4_entry[1], "LATTER_FB_PPA=1", "LATTER_PPA_STANDALONE_MAIN=1"), ppa_sources))
+    if p4_entry is not None and "tests/host/test_main.cpp" in rel_sources:
+        no_games_sources = tuple(
+            s
+            for s in rel_sources
+            if not s.startswith("tests/host/") or s == "tests/host/test_main.cpp"
+        )
+        specs.append(
+            (
+                "P4_NO_GAMES_LINK",
+                (*p4_entry[1], "LATTER_HAS_GAMES=0", "LATTER_NO_GAMES_SMOKE_MAIN=1"),
+                no_games_sources,
+            )
+        )
     return specs
 
 

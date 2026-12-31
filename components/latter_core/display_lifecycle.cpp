@@ -17,7 +17,7 @@ void DisplayLifecycleController::resolve_standby_wake_greeting(
   const uint32_t start_ms = (sleep_start_time != 0U) ? sleep_start_time : standby_entered_ms;
   standby_entered_ms = 0U;
   if (wake_greeting_enabled && start_ms != 0U &&
-      static_cast<uint32_t>(now_ms - start_ms) >= kStandbyGreetingMinMs) {
+      monotonic_elapsed_ms(now_ms, start_ms) >= kStandbyGreetingMinMs) {
     wake_greeting_pending = true;
   }
 }
@@ -185,7 +185,7 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
         disarm_idle();
       } else if (idle_anchor_ms == 0U || in.voice_or_announce_busy || in.showcase_active) {
         note_activity(now_ms);
-      } else if (static_cast<uint32_t>(now_ms - idle_anchor_ms) >= idle_timeout_ms) {
+      } else if (monotonic_elapsed_ms(now_ms, idle_anchor_ms) >= idle_timeout_ms) {
         const bool retry_ready = (idle_retry_after_ms == 0U) ||
                                  (static_cast<int32_t>(now_ms - idle_retry_after_ms) >= 0);
         if (retry_ready) {
@@ -210,7 +210,7 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
       if (sleep_start_time == 0U) {
         sleep_start_time = (now_ms != 0U) ? now_ms : 1U;
       } else if (hib_timeout_ms > 0U &&
-                 static_cast<uint32_t>(now_ms - sleep_start_time) >= hib_timeout_ms) {
+                 monotonic_elapsed_ms(now_ms, sleep_start_time) >= hib_timeout_ms) {
         sleep_start_time = 0U;
         out.start_hibernate_countdown_now = true;
       }

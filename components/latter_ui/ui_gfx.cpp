@@ -3659,7 +3659,7 @@ void frame_base_begin() {
   if (dr.count == 1U && dr.rects[0].valid()) {
     set_clip_rect(dr.rects[0].x0, dr.rects[0].y0, dr.rects[0].x1, dr.rects[0].y1);
   } else {
-    set_clip_y_band(dirty_band().band_y0(), dirty_band().band_y1());
+    set_clip_rect(0, dirty_band().band_y0(), SCREEN_W - 1, dirty_band().band_y1());
   }
 }
 
@@ -3753,7 +3753,8 @@ inline uint16_t scale_subfloor_swar_q8_px(uint16_t hw, uint32_t g, uint32_t d_rb
 }
 
 template <bool SwapBytes>
-void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint32_t g) noexcept {
+void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_x, int hi_x,
+                                          int lo_y, int hi_y, uint32_t g) noexcept {
   for (int py = lo_y; py <= hi_y; ++py) {
     uint16_t *const row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
     const uint8_t *const bayer = kBayer4[py & 3];
@@ -3764,10 +3765,11 @@ void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint
       d_rb[k] = (dk << 16) | dk;
       d_g_s5[k] = dk << 5;
     }
-    int px = 0;
-    if (px < SCREEN_W && (reinterpret_cast<uintptr_t>(row) & 2U) != 0U) {
-      if (row[0] != 0U) {
-        row[0] = scale_subfloor_swar_q8_px<SwapBytes>(row[0], g, d_rb[0], d_g_s5[0]);
+    int px = lo_x;
+    if (px <= hi_x && (reinterpret_cast<uintptr_t>(row + px) & 2U) != 0U) {
+      if (row[px] != 0U) {
+        const int k = px & 3;
+        row[px] = scale_subfloor_swar_q8_px<SwapBytes>(row[px], g, d_rb[k], d_g_s5[k]);
       }
       ++px;
     }
@@ -3781,7 +3783,7 @@ void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint
     const uint32_t g2 = d_g_s5[(phase + 2) & 3];
     const uint32_t g3 = d_g_s5[(phase + 3) & 3];
     auto *dst8 = reinterpret_cast<uint8_t *>(row + px);
-    const int x_end4 = SCREEN_W - 4;
+    const int x_end4 = hi_x - 3;
     for (; px <= x_end4; px += 4, dst8 += 8) {
       uint32_t in01 = 0U;
       uint32_t in23 = 0U;
@@ -3797,7 +3799,7 @@ void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint
       std::memcpy(dst8, &p01, 4U);
       std::memcpy(dst8 + 4, &p23, 4U);
     }
-    for (; px < SCREEN_W; ++px) {
+    for (; px <= hi_x; ++px) {
       if (row[px] != 0U) {
         const int k = px & 3;
         row[px] = scale_subfloor_swar_q8_px<SwapBytes>(row[px], g, d_rb[k], d_g_s5[k]);
@@ -3811,14 +3813,16 @@ void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_y, int hi_y, uint
 void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain_q8,
                                      int endian_mode) noexcept {
   if (fb == nullptr || gain_q8 >= 256U || SCREEN_W <= 0 || SCREEN_H <= 0) return;
+  const int lo_x = std::max(0, clip_x0());
+  const int hi_x = std::min(SCREEN_W - 1, clip_x1());
   const int lo_y = std::max(0, y0);
   const int hi_y = std::min(SCREEN_H - 1, y1);
-  if (hi_y < lo_y) return;
+  if (hi_x < lo_x || hi_y < lo_y) return;
   const uint32_t g = std::max<uint32_t>(1U, static_cast<uint32_t>(gain_q8));
   if (endian_mode == 2 || endian_mode == 4) {
-    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_y, hi_y, g);
+    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, lo_y, hi_y, g);
   } else {
-    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_y, hi_y, g);
+    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, lo_y, hi_y, g);
   }
 }
 

@@ -1094,6 +1094,18 @@ def _run_to_code_edge_cases(
     if state["defines"].get("LATTER_HAS_AEC") != 0 or state["idf_components"]:
         failures.append("[CODEGEN] esp32s3 must default audio.aec=False without espressif/esp-sr")
 
+    # 1a-ii. M-4: esp32s3 opting into audio.aec=True must NOT pull P4-only esp_driver_jpeg/esp_driver_ppa
+    cfg_s3_aec = {**base_cfg, "chip": "esp32s3", "audio": {**base_cfg.get("audio", {}), "aec": True}}
+    _reset()
+    asyncio.run(mod.to_code(mod.CONFIG_SCHEMA(cfg_s3_aec)))
+    if (
+        state["defines"].get("LATTER_HAS_AEC") != 1
+        or state["included_idf"] & {"esp_driver_jpeg", "esp_driver_ppa"}
+    ):
+        failures.append(
+            "[CODEGEN] esp32s3 with audio.aec=True must set LATTER_HAS_AEC=1 without P4-only esp_driver_jpeg/ppa"
+        )
+
     # 1b. internal_temperature sensor keeps esp_driver_tsens unexcluded
     core_cfg = mod.CORE.config
     orig_sensors = core_cfg.get("sensor")

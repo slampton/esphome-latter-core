@@ -610,6 +610,7 @@ HOST_ESPHOME_STUBS: Final[dict[str, str]] = {
         " public:\n"
         "  template <typename T>\n"
         "  void attach_interrupt(void (*)(T *), T *, gpio::InterruptType) {}\n"
+        "  void detach_interrupt() const {}\n"
         "};\n"
         "}  // namespace esphome\n"
     ),

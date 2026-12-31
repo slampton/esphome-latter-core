@@ -1116,7 +1116,7 @@ LATTER_CF_NOINLINE void render_face_hybrid_ring(Rgb565Surface &it, const UiFrame
     return;
   }
 
-  const uint32_t latest_in = std::max(last_user_touch_ms(), last_screen_wake_ms());
+  const uint32_t latest_in = latest_monotonic_ts(last_user_touch_ms(), last_screen_wake_ms(), ctx.now_ms);
   const bool motion_power = rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms) ||
                             (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY;
   const bool smooth_on =
@@ -1202,7 +1202,7 @@ LATTER_CF_NOINLINE void render_face_chronograph(Rgb565Surface &it, const UiFrame
   const int hour = ctx.now.hour;
   const int min = ctx.now.minute;
   const int sec = ctx.now.second;
-  const uint32_t latest_in = std::max(last_user_touch_ms(), last_screen_wake_ms());
+  const uint32_t latest_in = latest_monotonic_ts(last_user_touch_ms(), last_screen_wake_ms(), ctx.now_ms);
   const bool motion_power = rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms) ||
                             (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY;
   const bool smooth_on =
@@ -1713,7 +1713,7 @@ bool clock_face_needs_live_anim(uint8_t face_idx,
   const bool motion_power =
       rs.hw_usb_connected || rs.showcase.is_active(now_ms) ||
       (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY;
-  const uint32_t latest_in = std::max(last_user_touch_ms(), last_screen_wake_ms());
+  const uint32_t latest_in = latest_monotonic_ts(last_user_touch_ms(), last_screen_wake_ms(), now_ms);
 
   switch (static_cast<ClockFaceStyle>(face_idx)) {
     case ClockFaceStyle::SplitFlap:

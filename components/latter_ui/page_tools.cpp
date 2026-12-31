@@ -1072,7 +1072,6 @@ class ToolsAppModule final : public IApp {
            ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
-#if LATTER_ROUND_DISPLAY
     auto &rs = runtime_state();
     if (ev.kind == HardwareButtonKind::CrownShort &&
         rs.nav.tools_subpage == ToolsSubpage::STOPWATCH) {
@@ -1089,9 +1088,6 @@ class ToolsAppModule final : public IApp {
       ui_bridge().schedule_disp_update();
       return true;
     }
-#else
-    (void)ev;
-#endif
     return false;
   }
 };

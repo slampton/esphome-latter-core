@@ -73,6 +73,10 @@ void LatterTouchscreen::setup() {
       // Goodix GT911 datasheet: hold INT low while RST rises to select 0x5D, then release INT to input after T3+T4.
       this->reset_pin_->digital_write(false);
       if (this->interrupt_pin_ != nullptr) {
+        if (this->store_.init) {
+          this->interrupt_pin_->detach_interrupt();
+          this->store_.init = false;
+        }
         this->interrupt_pin_->setup();
         this->interrupt_pin_->pin_mode(gpio::FLAG_OUTPUT);
         this->interrupt_pin_->digital_write(false);

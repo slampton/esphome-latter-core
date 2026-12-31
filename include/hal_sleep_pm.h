@@ -446,7 +446,7 @@ struct RaiseToWakeDetector {
       armed = true;
       arm_ms = motion_ms;
     }
-    if (!armed || (now_ms - arm_ms) > 1500U) {
+    if (!armed || monotonic_elapsed_ms(now_ms, arm_ms) > 1500U) {
       reset();
       return false;
     }
@@ -458,7 +458,7 @@ struct RaiseToWakeDetector {
       return false;
     }
     if (face_up_since_ms == 0) face_up_since_ms = (now_ms == 0) ? 1U : now_ms;
-    if ((now_ms - face_up_since_ms) >= 200U) {
+    if (monotonic_elapsed_ms(now_ms, face_up_since_ms) >= 200U) {
       reset();
       return true;
     }
@@ -499,11 +499,11 @@ inline bool accept_screen_off_tap(std::string_view tw_mode, bool usb_on, uint32_
     st.first_tap_ms = 0U;
     return true;
   }
-  if (st.first_tap_ms == 0U || (now_ms - st.first_tap_ms) > 450U) {
+  if (st.first_tap_ms == 0U || monotonic_elapsed_ms(now_ms, st.first_tap_ms) > 450U) {
     st.first_tap_ms = (now_ms == 0U) ? 1U : now_ms;
     return false;
   }
-  if ((now_ms - st.first_tap_ms) < 35U) return false;
+  if (monotonic_elapsed_ms(now_ms, st.first_tap_ms) < 35U) return false;
   st.first_tap_ms = 0U;
   return true;
 }

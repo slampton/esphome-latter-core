@@ -342,10 +342,20 @@ void test_battery_model_and_power_policy() {
 
 void test_beacon_boot_gate_and_touch_reboot_safety() {
   // HA connect-wait anchor & settling window (cold boot + mid-session HA disconnect while Wi-Fi stays up).
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 0U) == 2000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0U, 5000U) == 5000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 600000U) == 600000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(650000U, 600000U) == 650000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 0U, 5000U) == 2000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0U, 5000U, 6000U) == 5000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 600000U, 605000U) == 600000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(650000U, 600000U, 655000U) == 650000U);
+  // Beyond 24.85 days (> 0x80000000 ms) between Wi-Fi connect and HA disconnect: must still pick HA disconnect.
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 2592000000U, 2592005000U) == 2592000000U);
+  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 2592000000U, 2592005000U));
+  // 49.7-day wrap: Wi-Fi connected before wrap, HA disconnected right after wrap.
+  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0xFFFF0000U, 5000U, 6000U) == 5000U);
+  // radio_boost_active clears on expiry so it never resurrects 24.85 days later.
+  latter_core::request_radio_boost(1000U, 5000U);
+  LATTER_CHECK(latter_core::radio_boost_active(5999U));
+  LATTER_CHECK(!latter_core::radio_boost_active(6001U));
+  LATTER_CHECK(!latter_core::radio_boost_active(6001U + 0x80000100U));
 
   LATTER_CHECK(!latter_core::ha_connect_wait_active(false, false, 2000U, 0U, 5000U));
   LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 0U, 8000U));
@@ -925,7 +935,8 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   const std::string imu_yaml = read_repo_file("../../modules/hal/imu_qmi8658.yaml");
 
   LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_CODEC_ES8311") != std::string::npos);
-  LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_IMU_QMI8658") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("#if LATTER_DRV_CODEC_ES7210") != std::string::npos);
+  LATTER_CHECK(audio_cpp.find("hal_power_down_audio_and_imu_for_hibernate") == std::string::npos);
   LATTER_CHECK(imu_cpp.find("#if LATTER_DRV_IMU_QMI8658") != std::string::npos);
   LATTER_CHECK(pmu_cpp.find("LATTER_DRV_PMU_AXP2101") != std::string::npos);
   LATTER_CHECK(pmu_cpp.find("LATTER_DRV_RTC_PCF85063") != std::string::npos);
@@ -1057,7 +1068,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123007L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026123008L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -3789,7 +3800,11 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
       void poll_1s(uint32_t, bool, bool, int) noexcept override { ++poll_calls; }
       bool read_die_temp_c(float &out) noexcept override { out = 41.5f; return true; }
       int read_gauge_pct() noexcept override { return 83; }
-      void enter_hibernate_or_alarm_sleep(int32_t s) noexcept override { ++hib_calls; last_alarm_sec = s; }
+      bool power_off_for_hibernate(int32_t &s) noexcept override {
+        ++hib_calls;
+        last_alarm_sec = s;
+        return false;
+      }
     };
     struct MockRtc final : public IRtcDriver {
       int restore_calls{0}, sync_calls{0};
@@ -3810,6 +3825,8 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
     struct MockPowerSleep final : public IPowerSleepHal {
       int init_calls{0}, apply_calls{0}, poll_calls{0}, grace_calls{0}, holds_cfg_calls{0};
       int release_holds_calls{0}, apply_holds_calls{0}, release_key_calls{0}, note_imu_calls{0};
+      int prep_deep_calls{0}, enter_deep_calls{0};
+      int32_t last_deep_alarm_sec{-2};
       size_t last_hold_count{0};
       const char *name() const noexcept override { return "mock_esp32s3_pm"; }
       void init() noexcept override { ++init_calls; }
@@ -3823,6 +3840,8 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
       void release_deep_sleep_holds() noexcept override { ++release_holds_calls; }
       void apply_deep_sleep_holds() noexcept override { ++apply_holds_calls; }
       void release_pwr_key_wake_pad() noexcept override { ++release_key_calls; }
+      void prepare_for_deep_sleep() noexcept override { ++prep_deep_calls; }
+      void enter_deep_sleep(int32_t s) noexcept override { ++enter_deep_calls; last_deep_alarm_sec = s; }
       void note_imu(bool, uint32_t) noexcept override { ++note_imu_calls; }
     };
     struct MockTouch final : public ITouchDriver {
@@ -3886,9 +3905,13 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
     hal_battery_pmu().poll_1s(5000U, false, false, 0);
     LATTER_CHECK(hal_battery_pmu().read_die_temp_c(tmp_c) && std::fabs(tmp_c - 41.5f) < 0.01f);
     LATTER_CHECK(hal_battery_pmu().read_gauge_pct() == 83);
-    hal_battery_pmu().enter_hibernate_or_alarm_sleep(900);
+    int32_t alarm_sec = 900;
+    LATTER_CHECK(!hal_battery_pmu().power_off_for_hibernate(alarm_sec));
     LATTER_CHECK(pmu.boot_calls == 1 && pmu.init_calls == 1 && pmu.poll_calls == 1 &&
                  pmu.hib_calls == 1 && pmu.last_alarm_sec == 900);
+    hal_power_sleep().prepare_for_deep_sleep();
+    hal_power_sleep().enter_deep_sleep(alarm_sec);
+    LATTER_CHECK(pm.prep_deep_calls == 1 && pm.enter_deep_calls == 1 && pm.last_deep_alarm_sec == 900);
 
     LATTER_CHECK(hal_rtc().present() && hal_rtc().restore_system_clock() && hal_rtc().sync_from_system_clock());
     LATTER_CHECK(rtc.restore_calls == 1 && rtc.sync_calls == 1);

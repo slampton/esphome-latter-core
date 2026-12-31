@@ -594,10 +594,15 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
       break;
     case PageId::HOME_HUB:
       sub = home_hub_tab();
-      drill = (home_hub_state().more_open ? 1 : 0) |
-              (rs.intercom.broadcast_dictation_active ? 4 : 0) |
-              (((sub == HomeHubTab::INTERCOM ? home_hub_state().broadcast_page
-                                             : home_hub_state().entry_page) & 0x0F) << 3);
+      {
+        const int ic_pg = (rs.intercom.subtab == 0) ? rs.intercom.peer_page
+                                                    : home_hub_state().broadcast_page;
+        drill = (home_hub_state().more_open ? 1 : 0) |
+                ((rs.intercom.subtab & 1) << 1) |
+                (rs.intercom.broadcast_dictation_active ? 4 : 0) |
+                (((sub == HomeHubTab::INTERCOM ? ic_pg
+                                               : home_hub_state().entry_page) & 0x0F) << 3);
+      }
       break;
     case PageId::TIME:
       sub = rs.nav.time_subpage;
@@ -707,11 +712,24 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
   const bool was_active = gest.active;
   const bool was_pinch = gest.pinch_active;
 
+  const auto &rs_pinch = runtime_state();
+  const bool takeover_active =
+      rs_pinch.nav.quick_actions_open ||
+      rs_pinch.alarms.ringing || rs_pinch.timers.ringing || rs_pinch.alarms.find_my_active ||
+      rs_pinch.voice.active || rs_pinch.voice.tts_received || !rs_pinch.voice.status_text.empty() ||
+      ui::pin_pad_state().open || rs_pinch.alert.active ||
+      rs_pinch.nav.shortcut_confirm.open || intercom_call_takeover_active();
+  const bool pinch_context_ok =
+      (rs_pinch.nav.display_power_state == 0) &&
+      !rs_pinch.nav.ota_in_progress && !rs_pinch.nav.is_hibernating &&
+      !takeover_active;
+
   auto dispatch_pinch = [&](bool ended) {
+    if (!ended && (!gest.active || !pinch_context_ok)) return;
     const PinchEvent pev{
         gest.pinch_start_cx, gest.pinch_start_cy, gest.pinch_cx, gest.pinch_cy,
         gest.pinch_scale, frame.ts_ms, ended, &rt_};
-    (void)active_app_module(runtime_state()).on_pinch(pev);
+    (void)active_app_module(rs_pinch).on_pinch(pev);
   };
 
   if (frame.count == 0U) {
@@ -730,7 +748,7 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
   if (!had_contact) {
     on_touch_down(px, py, frame.ts_ms);
     gest.update_multitouch(frame);
-    if (gest.pinch_active) {
+    if (gest.pinch_active && gest.active && pinch_context_ok) {
       cancel_core_timeout(kTimeoutTouchLongPressId);
       cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
       dispatch_pinch(false);
@@ -740,9 +758,18 @@ void TouchGestureEngine::on_touch_frame(const TouchFrame &frame) {
 
   gest.update_multitouch(frame);
   if (!gest.active) {
+    if (was_pinch) {
+      dispatch_pinch(true);
+    }
     return;
   }
   if (gest.pinch_active) {
+    if (!pinch_context_ok) {
+      if (was_pinch) {
+        dispatch_pinch(true);
+      }
+      return;
+    }
     if (!was_pinch) {
       cancel_core_timeout(kTimeoutTouchLongPressId);
       cancel_core_timeout(kTimeoutRemoteDpadRepeatId);
@@ -1376,7 +1403,7 @@ void TouchGestureEngine::on_touch_up(uint32_t now_rel) {
   if (rel_t0_us > 0ULL && profiler_enabled()) {
     const uint32_t rel_exec_us = static_cast<uint32_t>(prof_now_us() - rel_t0_us);
     const int end_ctx = compute_touch_context(rs);
-    const uint32_t dur_p = (now_rel >= gest.start_ms) ? (now_rel - gest.start_ms) : 0U;
+    const uint32_t dur_p = monotonic_elapsed_ms(now_rel, gest.start_ms);
     LATTER_PROF_LOGI(
         "[PROF:TOUCH_UP] start=(%d,%d) end=(%d,%d) dx=%d dy=%d travel=%d samples=%d dur=%lums swipe=%d ctx=%d->%d exec=%luus",
         gest.start_x, gest.start_y, gest.last_x, gest.last_y,
@@ -1448,7 +1475,7 @@ bool TouchGestureEngine::try_commit_home_swipe_only_(bool is_release, uint32_t n
 
   const int dx = gest.last_x - gest.start_x;
   const int dy = gest.last_y - gest.start_y;
-  const uint32_t dur_ms = (now_ms >= gest.start_ms) ? (now_ms - gest.start_ms) : 0U;
+  const uint32_t dur_ms = monotonic_elapsed_ms(now_ms, gest.start_ms);
   int v_dir = eval_kinematic_vert_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, gest.axis_lock);
   if (v_dir <= 0 && gest.axis_lock == GestureAxisLock::Horizontal) {
     const KinematicMetrics km = KinematicMetrics::for_ppi(LATTER_PANEL_PPI);
@@ -1479,7 +1506,7 @@ bool TouchGestureEngine::try_commit_kinematic_swipe_(bool is_release, uint32_t n
   const auto &ly = layout();
   const int dx = gest.last_x - gest.start_x;
   const int dy = gest.last_y - gest.start_y;
-  const uint32_t dur_ms = (now_ms >= gest.start_ms) ? (now_ms - gest.start_ms) : 0U;
+  const uint32_t dur_ms = monotonic_elapsed_ms(now_ms, gest.start_ms);
   const int v_dir = eval_kinematic_vert_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, gest.axis_lock);
   const int h_dir = eval_kinematic_horiz_swipe(dx, dy, dur_ms, is_release, LATTER_PANEL_PPI, gest.axis_lock);
 
@@ -2164,9 +2191,7 @@ void TouchGestureEngine::tick(uint32_t now_ms, bool from_render_frame) {
   }
   if (rs.nav.gui_page == PageId::MUSIC && !touch_gesture().active &&
       rs.music.takeover_interacted_ms > 0U) {
-    const uint32_t idle_ms = (now_ms >= rs.music.takeover_interacted_ms)
-                                 ? (now_ms - rs.music.takeover_interacted_ms)
-                                 : 0U;
+    const uint32_t idle_ms = monotonic_elapsed_ms(now_ms, rs.music.takeover_interacted_ms);
     if ((rs.music.takeover == MusicTakeover::SCRUB || rs.music.takeover == MusicTakeover::VOLUME) &&
         idle_ms >= 5000U) {
       rs.music.takeover = MusicTakeover::NONE;

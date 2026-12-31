@@ -670,12 +670,15 @@ void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
   rt.sync_intercom_call_audio(now_ms);
 
   if (became_ringing_in) {
+    runtime_state().nav.clear_quick_actions();
     rt.preempt_va_for_alert();
     note_wake_reason(WakeReason::ALERT);
     rt.wake_to_active();
     if (!prefs.do_not_disturb && !prefs.bedtime_active) {
       rt.play_alert_chime(AlertChimeId::Intercom);
     }
+  } else if (ic.is_busy()) {
+    runtime_state().nav.clear_quick_actions();
   }
   if (ic.is_busy() || became_idle) {
     display_lifecycle().note_activity(now_ms);
@@ -2060,8 +2063,9 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   const bool showcase_active_1s = rs.showcase.is_active(now_ms);
   const bool touch_active = ui.is_touch_active();
   const uint32_t last_user_act_ms =
-      std::max<uint32_t>(last_screen_wake_ms(), ui.last_touch_ms());
-  const uint32_t touch_idle_ms = (now_ms > last_user_act_ms) ? (now_ms - last_user_act_ms) : 0U;
+      latest_monotonic_ts(last_screen_wake_ms(), ui.last_touch_ms(), now_ms);
+  const uint32_t touch_idle_ms =
+      (last_user_act_ms != 0U) ? monotonic_elapsed_ms(now_ms, last_user_act_ms) : 0U;
 
   bool want_stop_alarm = false;
   bool want_teardown_app = false;

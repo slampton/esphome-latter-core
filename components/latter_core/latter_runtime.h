@@ -124,17 +124,28 @@ struct DisplayAdapter {
 struct BleBeaconAdapter {
   void *ctx{nullptr};
   bool (*is_active_fn)(void *){nullptr};
+  bool (*is_paused_fn)(void *){nullptr};
+  bool (*is_transport_up_fn)(void *){nullptr};
   bool (*is_failed_fn)(void *){nullptr};
   void (*enable_fn)(void *){nullptr};
+  void (*pause_fn)(void *){nullptr};
   void (*disable_fn)(void *){nullptr};
   void (*set_prof_fn)(void *, bool){nullptr};
   void (*format_uuid_fn)(void *, char *){nullptr};
   bool (*set_uuid_hex_fn)(void *, std::string_view){nullptr};
 
   bool is_active() const noexcept { return is_active_fn != nullptr && is_active_fn(ctx); }
+  bool is_paused() const noexcept { return is_paused_fn != nullptr && is_paused_fn(ctx); }
+  bool is_transport_up() const noexcept {
+    return is_transport_up_fn != nullptr && is_transport_up_fn(ctx);
+  }
   bool is_failed() const noexcept { return is_failed_fn != nullptr && is_failed_fn(ctx); }
   void enable() noexcept {
     if (enable_fn != nullptr) enable_fn(ctx);
+  }
+  void pause() noexcept {
+    if (pause_fn != nullptr) pause_fn(ctx);
+    else if (disable_fn != nullptr) disable_fn(ctx);
   }
   void disable() noexcept {
     if (disable_fn != nullptr) disable_fn(ctx);
@@ -327,8 +338,13 @@ class LatterRuntime final : public ILatterRuntime,
     if (ble == nullptr) return;
     ble_.ctx = ble;
     ble_.is_active_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_active(); };
+    ble_.is_paused_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_paused(); };
+    ble_.is_transport_up_fn = +[](void *c) -> bool {
+      return static_cast<BleT *>(c)->is_transport_up();
+    };
     ble_.is_failed_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_failed(); };
     ble_.enable_fn = +[](void *c) { static_cast<BleT *>(c)->enable(); };
+    ble_.pause_fn = +[](void *c) { static_cast<BleT *>(c)->pause(); };
     ble_.disable_fn = +[](void *c) { static_cast<BleT *>(c)->disable(); };
     ble_.set_prof_fn = +[](void *c, bool en) { static_cast<BleT *>(c)->set_profile_logging(en); };
     ble_.format_uuid_fn = +[](void *c, char *buf) { static_cast<BleT *>(c)->format_uuid_cstr(buf); };
@@ -1044,16 +1060,22 @@ class LatterRuntime final : public ILatterRuntime,
     WaitPhysSpkDrain,
   };
 
-  enum class VaFlowStage : uint8_t {
+  enum class VaPauseStage : uint8_t {
     Idle = 0,
     PauseWaitMixer,
     PauseWaitRemoteEcho,
+  };
+
+  enum class VaLifecycleStage : uint8_t {
+    Idle = 0,
     CancelWaitIdle,
-    ResumeWaitPhysDrain,
-    VaRestoreWaitResume,
-    VaRestoreDelay,
     VaEndWaitStop,
-    AnnPreBoostMute,
+  };
+
+  enum class VaRestoreStage : uint8_t {
+    Idle = 0,
+    WaitResume,
+    Delay,
   };
 
   enum class SoundStage : uint8_t {
@@ -1102,6 +1124,13 @@ class LatterRuntime final : public ILatterRuntime,
   void execute_remote_art_fetch_check_() noexcept;
   void execute_wallpaper_fetch_check_() noexcept;
 
+  bool has_active_va_flow_() const noexcept {
+    return (this->va_pause_stage_ != VaPauseStage::Idle) ||
+           (this->va_lifecycle_stage_ != VaLifecycleStage::Idle) ||
+           this->resume_music_wait_drain_ ||
+           (this->va_restore_stage_ != VaRestoreStage::Idle) ||
+           this->ann_pre_boost_mute_;
+  }
   // Periodic & FSM steppers invoked from loop()
   void step_audio_hw_fsm_(uint32_t now_ms) noexcept;
   void step_va_drain_fsm_(uint32_t now_ms) noexcept;
@@ -1195,7 +1224,7 @@ class LatterRuntime final : public ILatterRuntime,
   int last_ss_state_{-1};
   int last_mp_state_{-1};
   float last_mp_vol_{-1.0f};
-  const char *last_chg_text_{nullptr};
+  char last_chg_text_[24]{};
   bool low_batt_logged_{false};
   bool prev_alarm_blink_{false};
   uint32_t last_boot_btn_ms_{0U};
@@ -1220,11 +1249,24 @@ class LatterRuntime final : public ILatterRuntime,
   VaDrainStage va_drain_stage_{VaDrainStage::Idle};
   uint32_t va_drain_stage_ms_{0U};
 
-  VaFlowStage va_flow_stage_{VaFlowStage::Idle};
+  // Orthogonal VA / Announcement / Music-Resume / Display-Restore sub-FSMs (zero cross-clobber)
+  VaPauseStage va_pause_stage_{VaPauseStage::Idle};
   AudioHwCont va_pause_cont_{AudioHwCont::None};
-  uint32_t va_flow_stage_ms_{0U};
-  bool va_restore_pending_{false};
+  uint32_t va_pause_stage_ms_{0U};
+
+  VaLifecycleStage va_lifecycle_stage_{VaLifecycleStage::Idle};
+  uint32_t va_lifecycle_stage_ms_{0U};
+
+  bool resume_music_wait_drain_{false};
+  uint32_t resume_music_wait_ms_{0U};
   bool resume_music_active_{false};
+
+  VaRestoreStage va_restore_stage_{VaRestoreStage::Idle};
+  uint32_t va_restore_stage_ms_{0U};
+  bool va_restore_pending_{false};
+
+  bool ann_pre_boost_mute_{false};
+  uint32_t ann_pre_boost_mute_ms_{0U};
 
   SoundStage sound_stage_{SoundStage::Idle};
   uint32_t sound_stage_ms_{0U};
@@ -1233,6 +1275,7 @@ class LatterRuntime final : public ILatterRuntime,
 
   PowerStage power_stage_{PowerStage::Idle};
   uint32_t power_stage_ms_{0U};
+  uint32_t power_stage_dur_ms_{1000U};
 
   bool intercom_mic_owned_{false};
   bool intercom_paused_music_{false};

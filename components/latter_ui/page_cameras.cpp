@@ -539,9 +539,8 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
 
   if (car_cnt > 1 && !paused_hidden) {
     const uint32_t dwell_ms = prefs.camera_carousel_interval_ms();
-    const uint32_t elapsed = (rs.cameras.carousel_last_advance_ms > 0U &&
-                              ctx.now_ms >= rs.cameras.carousel_last_advance_ms)
-                                 ? (ctx.now_ms - rs.cameras.carousel_last_advance_ms)
+    const uint32_t elapsed = (rs.cameras.carousel_last_advance_ms > 0U)
+                                 ? monotonic_elapsed_ms(ctx.now_ms, rs.cameras.carousel_last_advance_ms)
                                  : 0U;
     const float frac = rs.cameras.carousel_paused
                            ? 0.0f
@@ -866,7 +865,10 @@ class CamerasAppModule final : public IApp {
         (rs.intercom.cam_listen_active ? 2U : 0U) |
         (ic.muted ? 4U : 0U) |
         (rs.cameras.landscape_mode ? 8U : 0U) |
-        (!rs.intercom.cam_intercom_status.empty() ? 16U : 0U) |
+        (is_feedback_active(ctx.now_ms, rs.intercom.cam_status_ms, 3200U,
+                            rs.intercom.cam_intercom_status)
+             ? 16U
+             : 0U) |
         (rs.cameras.hud_active ? 32U : 0U) |
         (rs.cameras.carousel_paused ? 64U : 0U) |
         (ic.talking ? 128U : 0U) |

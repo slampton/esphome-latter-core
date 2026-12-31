@@ -1163,11 +1163,32 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       rt.schedule_disp();
       return;
     }
-    if (nwid == WidgetId::NOTIF_REPLY_BTN) {
-      const std::string focus_ent = rs.alert.camera_entity;
-      rs.alert.active = false;
+    auto handoff_alert_to_cameras = [&]() {
+      auto &ab = rs.alert;
+      if (ab.active || ab.active_alert_id > 0) {
+        const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
+        LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_HANDOFF id=%d wid=%u age=%lums queued=%d",
+                         ab.active_alert_id, static_cast<unsigned>(nwid),
+                         static_cast<unsigned long>(age_ms), ab.queued_count());
+      }
+      ab.active = false;
+      ab.active_alert_id = 0;
+      ab.queue.clear();
+      ab.priority = "normal";
+      ab.priority_level = AlertPriority::Normal;
+      ab.camera_url.clear();
+      ab.camera_entity.clear();
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      ui_bridge().release_camera_snapshot_art();
+    };
+    if (nwid == WidgetId::NOTIF_REPLY_BTN) {
+      if (!touch_router().allow_tap(
+              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
+        return;
+      }
+      const std::string focus_ent = rs.alert.camera_entity;
+      handoff_alert_to_cameras();
       leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
       latter_runtime().sync_audio_hw(kHwHintNone);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
@@ -1183,10 +1204,16 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       return;
     }
     if (nwid == WidgetId::NOTIF_EXPAND_BTN || nwid == WidgetId::NOTIF_VIEW_BTN) {
+      if (nwid == WidgetId::NOTIF_EXPAND_BTN && n_hit != nullptr && n_hit->param == 1 &&
+          alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
+        return;
+      }
+      if (!touch_router().allow_tap(
+              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
+        return;
+      }
       const std::string focus_ent = rs.alert.camera_entity;
-      rs.alert.active = false;
-      rs.cameras.doorbell_live_popup_active = false;
-      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      handoff_alert_to_cameras();
       leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
       latter_runtime().sync_audio_hw(kHwHintNone);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
@@ -1208,11 +1235,29 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
 
   if (is_cam_notif) {
     if (nwid == WidgetId::NOTIF_ANSWER_BTN || nwid == WidgetId::NOTIF_VIEW_BTN) {
+      if (!touch_router().allow_tap(
+              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
+        return;
+      }
       const std::string focus_ent = rs.alert.camera_entity;
       const bool want_listen = (nwid == WidgetId::NOTIF_ANSWER_BTN);
-      rs.alert.active = false;
+      auto &ab = rs.alert;
+      if (ab.active || ab.active_alert_id > 0) {
+        const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
+        LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_HANDOFF id=%d wid=%u age=%lums queued=%d",
+                         ab.active_alert_id, static_cast<unsigned>(nwid),
+                         static_cast<unsigned long>(age_ms), ab.queued_count());
+      }
+      ab.active = false;
+      ab.active_alert_id = 0;
+      ab.queue.clear();
+      ab.priority = "normal";
+      ab.priority_level = AlertPriority::Normal;
+      ab.camera_url.clear();
+      ab.camera_entity.clear();
       rs.cameras.doorbell_live_popup_active = false;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      ui_bridge().release_camera_snapshot_art();
       leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
       latter_runtime().sync_audio_hw(kHwHintNone);
       enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);

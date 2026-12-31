@@ -25,8 +25,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace latter_core {
+
+static_assert(
+    requires(BleBeaconAdapter *b) {
+      b->pause();
+      b->is_paused();
+      b->is_transport_up();
+    },
+    "BleBeaconAdapter must expose pause(), is_paused(), and is_transport_up() so "
+    "evaluate_radio_policy() preserves warm BLE pause and battery burst duty-cycling");
 
 namespace {
 constexpr int kMpIdle = 1;
@@ -177,7 +187,7 @@ void LatterRuntime::loop() {
   audio_arbitrator().poll_loop(::esphome::millis());
   if (this->audio_hw_stage_ != AudioHwStage::Idle) this->step_audio_hw_fsm_(::esphome::millis());
   if (this->va_drain_stage_ != VaDrainStage::Idle) this->step_va_drain_fsm_(::esphome::millis());
-  if (this->va_flow_stage_ != VaFlowStage::Idle) this->step_va_flow_fsm_(::esphome::millis());
+  if (this->has_active_va_flow_()) this->step_va_flow_fsm_(::esphome::millis());
   if (this->sound_stage_ != SoundStage::Idle) this->step_sound_fsm_(::esphome::millis());
   if (this->power_stage_ != PowerStage::Idle) this->step_power_fsm_(::esphome::millis());
   if (this->remote_art_wait_stage_ != 0U) this->step_remote_art_wait_(::esphome::millis());
@@ -193,7 +203,7 @@ void LatterRuntime::loop() {
       va_stream_hf ||
       (this->audio_hw_stage_ != AudioHwStage::Idle) ||
       (this->va_drain_stage_ != VaDrainStage::Idle) ||
-      (this->va_flow_stage_ != VaFlowStage::Idle) ||
+      this->has_active_va_flow_() ||
       (this->sound_stage_ != SoundStage::Idle &&
        this->sound_stage_ != SoundStage::ChimeIntercomGap) ||
       (this->power_stage_ == PowerStage::RestartDelay) ||
@@ -415,6 +425,7 @@ void LatterRuntime::on_api_client_connected_sv_(std::string_view client_info,
   const bool is_ha = client_info.find("Home Assistant") != std::string_view::npos;
   if (is_ha) {
     apply_api_ha_connected_state(now_ms);
+    reset_ephemeral_action_seq_guards();
     refresh_pin_session_key_from_api();
   }
   link_report_api_connected(is_ha, now_ms);
@@ -615,7 +626,7 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
   const bool va_or_ann_active =
       rs.voice.active || !rs.voice.status_text.empty() || this->is_va_running() ||
       this->is_local_mp_announcing() || this->va_drain_stage_ != VaDrainStage::Idle ||
-      this->va_flow_stage_ != VaFlowStage::Idle || this->va_restore_pending_;
+      this->has_active_va_flow_() || this->va_restore_pending_;
   if (va_or_ann_active) {
     this->preempt_va_for_alert();
   }
@@ -639,12 +650,16 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
       this->play_alert_chime(chime_id);
     }
   }
+  const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
   const bool live_popup = is_p4_live_doorbell_popup_enabled(persisted_prefs(), cameras_state(), rs.alert);
   if (live_popup) {
     rs.cameras.doorbell_live_popup_active = true;
     this->sync_camera_stream();
   } else {
     rs.cameras.doorbell_live_popup_active = false;
+    if (was_live_popup) {
+      this->sync_camera_stream();
+    }
     if (!rs.alert.camera_url.empty()) {
       this->fetch_camera_snapshot();
     } else {
@@ -1071,8 +1086,8 @@ void LatterRuntime::on_local_mp_announcement() noexcept {
       needs_pre_boost_dma_drain_mute(this->local_mp_volume(), 80.0f, false)) {
     audio_arbitrator().arm_dma_drain_mute(now_ms);
     this->start_sync_audio_hw_(kHwHintForceSpeaker | kHwHintVoiceVol, AudioHwCont::None);
-    this->va_flow_stage_ = VaFlowStage::AnnPreBoostMute;
-    this->va_flow_stage_ms_ = now_ms;
+    this->ann_pre_boost_mute_ = true;
+    this->ann_pre_boost_mute_ms_ = now_ms;
     return;
   }
   this->finish_announcement_after_mute_(now_ms);
@@ -1487,9 +1502,14 @@ void LatterRuntime::on_va_timer_finished(const std::string &id,
 }
 
 void LatterRuntime::on_va_end() noexcept {
-  this->va_flow_stage_ = VaFlowStage::VaEndWaitStop;
-  this->va_flow_stage_ms_ = ::esphome::millis();
-  this->step_va_flow_fsm_(this->va_flow_stage_ms_);
+  // Never let HA's VOICE_ASSISTANT_RUN_END acknowledgement clobber an active CancelWaitIdle
+  // flow (which owns restoring paused music and clearing resume_music_after).
+  if (this->va_lifecycle_stage_ == VaLifecycleStage::CancelWaitIdle) {
+    return;
+  }
+  this->va_lifecycle_stage_ = VaLifecycleStage::VaEndWaitStop;
+  this->va_lifecycle_stage_ms_ = ::esphome::millis();
+  this->step_va_flow_fsm_(this->va_lifecycle_stage_ms_);
 }
 
 // ==============================================================================
@@ -1622,7 +1642,7 @@ bool LatterRuntime::is_audio_busy_for_pm() const noexcept {
          audio_arbitrator().has_pending_work() ||
          (this->audio_hw_stage_ != AudioHwStage::Idle) ||
          (this->va_drain_stage_ != VaDrainStage::Idle) ||
-         (this->va_flow_stage_ != VaFlowStage::Idle) ||
+         this->has_active_va_flow_() ||
          (this->sound_stage_ != SoundStage::Idle) ||
          this->is_local_mp_playing() || this->is_local_mp_announcing() ||
          intercom_call_busy() || intercom_audio_client().is_running();
@@ -1721,13 +1741,14 @@ void LatterRuntime::wake_to_active() noexcept {
   auto &rs = runtime_state();
   auto &ui = ui_bridge();
   const uint32_t wake_now_ms = ::esphome::millis();
-  const uint32_t prev_user_act_ms = std::max(last_screen_wake_ms(), ui.last_touch_ms());
+  const uint32_t prev_user_act_ms =
+      latest_monotonic_ts(last_screen_wake_ms(), ui.last_touch_ms(), wake_now_ms);
   const uint32_t rth_ms = return_to_home_timeout_ms(persisted_prefs());
   const bool media_playing_wake =
       this->is_local_mp_playing() || (media_state().state == "playing");
   const bool cam_busy_wake = intercom_call_busy();
-  if (rth_ms > 0U && wake_now_ms > prev_user_act_ms &&
-      (wake_now_ms - prev_user_act_ms >= rth_ms) &&
+  if (rth_ms > 0U && prev_user_act_ms != 0U &&
+      (monotonic_elapsed_ms(wake_now_ms, prev_user_act_ms) >= rth_ms) &&
       should_return_to_home_on_idle(rs, persisted_prefs(), media_playing_wake, cam_busy_wake)) {
     ui.navigate_home(wake_now_ms);
   }
@@ -1937,7 +1958,17 @@ void LatterRuntime::apply_power_policy() noexcept {
     }
   }
   const bool api_connected = this->api_connected_with_state_sub();
-  const auto &hs = hello_sync_state();
+  auto &hs = hello_sync_state();
+  const uint32_t ble_settle_stagger_ms = (!LATTER_CHIP_P4) ? kBleColdBootStaggerMs : 0U;
+  if (hs.post_hello_settled && hs.post_hello_settled_ms != 0U &&
+      monotonic_elapsed_ms(now_p, hs.post_hello_settled_ms) >=
+          std::max<uint32_t>(kHaPostHelloSettleHoldMs, ble_settle_stagger_ms)) {
+    hs.post_hello_settled_ms = 0U;
+  }
+  if (!hs.in_flight && hs.last_sent_ms != 0U &&
+      monotonic_elapsed_ms(now_p, hs.last_sent_ms) >= kBeaconPostHelloSettleMs) {
+    hs.last_sent_ms = 0U;
+  }
   const bool hello_sync_active =
       wifi_up && hello_sync_in_progress(hs.in_flight, hs.started_ms, now_p);
   const bool ha_link_settling = ha_link_settling_active(
@@ -1945,7 +1976,6 @@ void LatterRuntime::apply_power_policy() noexcept {
       link.last_ha_connect_ms, link.last_ha_disconnect_ms, now_p, hs.post_hello_settled,
       hs.post_hello_settled_ms);
   const bool ota_hs_wake = ota_handshake_wake().active(now_p);
-  const uint32_t ble_settle_stagger_ms = (!LATTER_CHIP_P4) ? kBleColdBootStaggerMs : 0U;
   const bool ble_link_yield = ota_hs_wake || beacon_yield_for_ha_sync(
       wifi_up, api_connected, link.ha_connected, link.last_wifi_connect_ms,
       link.last_ha_disconnect_ms, hs.in_flight, hs.started_ms, hs.last_sent_ms, now_p,
@@ -2163,7 +2193,11 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   // Audio hibernate preparation
   this->sound_stage_ = SoundStage::Idle;
   this->va_drain_stage_ = VaDrainStage::Idle;
-  this->va_flow_stage_ = VaFlowStage::Idle;
+  this->va_pause_stage_ = VaPauseStage::Idle;
+  this->va_lifecycle_stage_ = VaLifecycleStage::Idle;
+  this->resume_music_wait_drain_ = false;
+  this->va_restore_stage_ = VaRestoreStage::Idle;
+  this->ann_pre_boost_mute_ = false;
   this->va_restore_pending_ = false;
   this->resume_music_active_ = false;
   this->stop_mww();
@@ -2196,6 +2230,7 @@ void LatterRuntime::start_instant_hibernation(HibernateReason reason) noexcept {
   this->prepare_hibernation_teardown_(0);
   this->power_stage_ = PowerStage::HibPreSleepDelay;
   this->power_stage_ms_ = ::esphome::millis();
+  this->power_stage_dur_ms_ = 1000U;
 #else
   (void)reason;
 #endif
@@ -2206,6 +2241,7 @@ void LatterRuntime::start_hibernation_countdown() noexcept {
   this->prepare_hibernation_teardown_(5);
   this->power_stage_ = PowerStage::HibCountdown;
   this->power_stage_ms_ = ::esphome::millis();
+  this->power_stage_dur_ms_ = 1000U;
 #endif
 }
 
@@ -2214,7 +2250,8 @@ void LatterRuntime::enter_deep_sleep() noexcept {
   if (!hibernate_ui_prepared()) {
     this->prepare_hibernation_teardown_(0);
     this->power_stage_ = PowerStage::HibPreSleepDelay;
-    this->power_stage_ms_ = ::esphome::millis() - 400U;  // 600 ms remaining
+    this->power_stage_ms_ = ::esphome::millis();
+    this->power_stage_dur_ms_ = 600U;
     return;
   }
   hibernate_ui_prepared() = false;
@@ -2239,10 +2276,13 @@ void LatterRuntime::enter_hardware_hibernate_() noexcept {
   const auto snap = this->current_time();
   AlarmTimeAdapter ta{snap.valid, snap.hour, snap.minute, snap.second, snap.day_of_week,
                       snap.epoch};
-  const int32_t sec_to_alarm = seconds_until_next_armed_alarm(
+  int32_t sec_to_alarm = seconds_until_next_armed_alarm(
       ta, rs.alarms.snooze_until, prefs.alarms,
       std::min<size_t>(prefs.alarm_count, kMaxAlarms));
-  hal::hal_battery_pmu().enter_hibernate_or_alarm_sleep(sec_to_alarm);
+  hal::hal_power_sleep().prepare_for_deep_sleep();
+  if (!hal::hal_battery_pmu().power_off_for_hibernate(sec_to_alarm)) {
+    hal::hal_power_sleep().enter_deep_sleep(sec_to_alarm);
+  }
 }
 
 void LatterRuntime::restart_device() noexcept {
@@ -2385,9 +2425,16 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
   const AudioHwDesiredState d = resolve_audio_hw_state(now_ms, hw, hint_flags);
   this->audio_hw_desired_ = d;
   this->audio_hw_flags_ = hint_flags;
+  const AudioHwCont prev_cont = this->audio_hw_cont_;
   this->audio_hw_cont_ = merge_audio_hw_cont(this->audio_hw_cont_, cont, AudioHwCont::None);
+  if (prev_cont == AudioHwCont::StartChimeClip &&
+      this->audio_hw_cont_ != AudioHwCont::StartChimeClip &&
+      this->sound_stage_ == SoundStage::Idle) {
+    runtime_state().alert.chime_active = false;
+  }
   if (cont == AudioHwCont::None &&
-      (this->audio_hw_stage_ == AudioHwStage::WaitPaBiasSettle ||
+      (this->audio_hw_stage_ == AudioHwStage::WaitSpeakerStart ||
+       this->audio_hw_stage_ == AudioHwStage::WaitPaBiasSettle ||
        this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicReady ||
        this->audio_hw_stage_ == AudioHwStage::WaitIntercomMicRunning) &&
       d.speaker_path_on) {
@@ -2619,10 +2666,18 @@ void LatterRuntime::cycle_primary_wake_word() noexcept {
 
 void LatterRuntime::cancel_va_subflows_() noexcept {
   this->va_drain_stage_ = VaDrainStage::Idle;
-  this->va_flow_stage_ = VaFlowStage::Idle;
+  this->va_pause_stage_ = VaPauseStage::Idle;
+  this->va_lifecycle_stage_ = VaLifecycleStage::Idle;
+  this->resume_music_wait_drain_ = false;
+  this->va_restore_stage_ = VaRestoreStage::Idle;
+  this->ann_pre_boost_mute_ = false;
   this->va_pause_cont_ = AudioHwCont::None;
   this->listening_after_pause_pending_ = false;
   this->resume_music_active_ = false;
+  if (this->audio_hw_cont_ == AudioHwCont::StartChimeClip &&
+      this->sound_stage_ == SoundStage::Idle) {
+    runtime_state().alert.chime_active = false;
+  }
   this->audio_hw_cont_ = AudioHwCont::None;
 }
 
@@ -2643,11 +2698,11 @@ void LatterRuntime::begin_pause_music_then_(AudioHwCont next_cont, uint32_t now_
   this->sync_audio_hw(kHwHintCaptureMute);
   emit_media_command("pause");
   if (spk_running_unplayed_(mm)) {
-    this->va_flow_stage_ = VaFlowStage::PauseWaitMixer;
-    this->va_flow_stage_ms_ = now_ms;
+    this->va_pause_stage_ = VaPauseStage::PauseWaitMixer;
+    this->va_pause_stage_ms_ = now_ms;
   } else if (!media_state().is_local && media_state().state == "playing") {
-    this->va_flow_stage_ = VaFlowStage::PauseWaitRemoteEcho;
-    this->va_flow_stage_ms_ = now_ms;
+    this->va_pause_stage_ = VaPauseStage::PauseWaitRemoteEcho;
+    this->va_pause_stage_ms_ = now_ms;
   } else {
     this->va_pause_cont_ = AudioHwCont::None;
     if (this->listening_after_pause_pending_) {
@@ -2674,10 +2729,10 @@ void LatterRuntime::start_va_tts_drain_() noexcept {
 
 void LatterRuntime::arm_va_restore_display_(uint32_t now_ms) noexcept {
   this->va_restore_pending_ = true;
-  if (this->va_flow_stage_ == VaFlowStage::Idle) {
-    this->va_flow_stage_ =
-        this->resume_music_active_ ? VaFlowStage::VaRestoreWaitResume : VaFlowStage::VaRestoreDelay;
-    this->va_flow_stage_ms_ = now_ms;
+  if (this->va_restore_stage_ == VaRestoreStage::Idle) {
+    this->va_restore_stage_ =
+        this->resume_music_active_ ? VaRestoreStage::WaitResume : VaRestoreStage::Delay;
+    this->va_restore_stage_ms_ = now_ms;
   }
 }
 
@@ -2723,8 +2778,8 @@ void LatterRuntime::cancel_va() noexcept {
   auto &ann = this->mixers_[static_cast<size_t>(MixerSlot::Announcement)];
   if (ann.stop_fn != nullptr) ann.stop_fn(ann.ctx);
   if (this->va_.stop_fn != nullptr) this->va_.stop_fn(this->va_.ctx);
-  this->va_flow_stage_ = VaFlowStage::CancelWaitIdle;
-  this->va_flow_stage_ms_ = ::esphome::millis();
+  this->va_lifecycle_stage_ = VaLifecycleStage::CancelWaitIdle;
+  this->va_lifecycle_stage_ms_ = ::esphome::millis();
 }
 
 void LatterRuntime::abort_va() noexcept {
@@ -2892,8 +2947,8 @@ void LatterRuntime::resume_music_after_va() noexcept {
       if (runtime_state().voice.was_cancelled) {
         runtime_state().voice.was_cancelled = false;
         this->resume_music_active_ = true;
-        this->va_flow_stage_ = VaFlowStage::ResumeWaitPhysDrain;
-        this->va_flow_stage_ms_ = now_ms;
+        this->resume_music_wait_drain_ = true;
+        this->resume_music_wait_ms_ = now_ms;
         return;
       }
       emit_media_command("play");
@@ -3870,8 +3925,8 @@ void LatterRuntime::on_battery_status_updated(bool charging, const char *charge_
     const bool cur = chg.state_fn != nullptr && chg.state_fn(chg.ctx);
     if (!has_st || cur != charging) chg.publish_fn(chg.ctx, charging);
   }
-  if (charge_state_text != nullptr && charge_state_text != this->last_chg_text_) {
-    this->last_chg_text_ = charge_state_text;
+  if (charge_state_text != nullptr && std::strcmp(charge_state_text, this->last_chg_text_) != 0) {
+    std::snprintf(this->last_chg_text_, sizeof(this->last_chg_text_), "%s", charge_state_text);
     if (this->batt_chg_text_.publish_fn != nullptr) {
       this->batt_chg_text_.publish_fn(this->batt_chg_text_.ctx, charge_state_text);
     }
@@ -4125,34 +4180,33 @@ void LatterRuntime::step_va_drain_fsm_(uint32_t now_ms) noexcept {
 }
 
 void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
-  switch (this->va_flow_stage_) {
-    case VaFlowStage::Idle:
-      return;
-    case VaFlowStage::PauseWaitMixer: {
+  // 1. Pre-VA music pause drain
+  switch (this->va_pause_stage_) {
+    case VaPauseStage::Idle:
+      break;
+    case VaPauseStage::PauseWaitMixer: {
       const auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-      if (spk_running_unplayed_(mm) &&
-          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 200U)) {
-        return;
+      if (!spk_running_unplayed_(mm) ||
+          (monotonic_elapsed_ms(now_ms, this->va_pause_stage_ms_) >= 200U)) {
+        if (!media_state().is_local && media_state().state == "playing") {
+          this->va_pause_stage_ = VaPauseStage::PauseWaitRemoteEcho;
+          this->va_pause_stage_ms_ = now_ms;
+        } else {
+          this->va_pause_stage_ = VaPauseStage::Idle;
+          const AudioHwCont c = this->va_pause_cont_;
+          this->va_pause_cont_ = AudioHwCont::None;
+          if (this->listening_after_pause_pending_) {
+            this->finish_va_listening_after_pause_();
+          } else if (c != AudioHwCont::None) {
+            this->start_sync_audio_hw_(kHwHintCaptureMute, c);
+          }
+        }
       }
-      if (!media_state().is_local && media_state().state == "playing") {
-        this->va_flow_stage_ = VaFlowStage::PauseWaitRemoteEcho;
-        this->va_flow_stage_ms_ = now_ms;
-        return;
-      }
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      const AudioHwCont c = this->va_pause_cont_;
-      this->va_pause_cont_ = AudioHwCont::None;
-      if (this->listening_after_pause_pending_) {
-        this->finish_va_listening_after_pause_();
-      } else if (c != AudioHwCont::None) {
-        this->start_sync_audio_hw_(kHwHintCaptureMute, c);
-      }
-      return;
+      break;
     }
-    case VaFlowStage::PauseWaitRemoteEcho:
-      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 150U) return;
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      {
+    case VaPauseStage::PauseWaitRemoteEcho:
+      if (monotonic_elapsed_ms(now_ms, this->va_pause_stage_ms_) >= 150U) {
+        this->va_pause_stage_ = VaPauseStage::Idle;
         const AudioHwCont c = this->va_pause_cont_;
         this->va_pause_cont_ = AudioHwCont::None;
         if (this->listening_after_pause_pending_) {
@@ -4161,52 +4215,81 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
           this->start_sync_audio_hw_(kHwHintCaptureMute, c);
         }
       }
-      return;
-    case VaFlowStage::CancelWaitIdle:
-      if (this->is_local_mp_not_idle() &&
-          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 450U)) {
-        return;
+      break;
+  }
+
+  // 2. VA cancel / end lifecycle
+  switch (this->va_lifecycle_stage_) {
+    case VaLifecycleStage::Idle:
+      break;
+    case VaLifecycleStage::CancelWaitIdle:
+      if (!this->is_local_mp_not_idle() ||
+          (monotonic_elapsed_ms(now_ms, this->va_lifecycle_stage_ms_) >= 450U)) {
+        this->va_lifecycle_stage_ = VaLifecycleStage::Idle;
+        this->abort_va();
+        cancel_va_session_state(true);
+        this->sync_output_volume(0);
+        this->apply_power_policy();
+        ui_bridge().schedule_disp_update();
+        this->start_sync_audio_hw_(kHwHintNone, AudioHwCont::ResumeMusicAfterDrain);
       }
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      this->abort_va();
-      cancel_va_session_state(true);
-      this->sync_output_volume(0);
-      this->apply_power_policy();
-      ui_bridge().schedule_disp_update();
-      this->start_sync_audio_hw_(kHwHintNone, AudioHwCont::ResumeMusicAfterDrain);
-      return;
-    case VaFlowStage::ResumeWaitPhysDrain:
-      if (spk_unplayed_(this->phys_spk_) &&
-          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 350U)) {
-        return;
+      break;
+    case VaLifecycleStage::VaEndWaitStop:
+      if (!this->is_va_running() ||
+          (monotonic_elapsed_ms(now_ms, this->va_lifecycle_stage_ms_) >= 25000U)) {
+        this->va_lifecycle_stage_ = VaLifecycleStage::Idle;
+        if (!this->is_va_running()) {
+          if (handle_va_end_dictation_cleanup(now_ms)) {
+            this->apply_power_policy();
+            this->sync_audio_hw(kHwHintNone);
+            ui_bridge().schedule_disp_update();
+          }
+        }
+        const auto &v = runtime_state().voice;
+        if (v.active || v.tts_received || !v.status_text.empty()) {
+          this->start_va_tts_drain_();
+        } else {
+          if (v.wake_word_verifying) finish_va_wake_word_rejected_state();
+          this->apply_power_policy();
+          this->sync_audio_hw(kHwHintNone);
+        }
       }
-      this->resume_music_active_ = false;
-      this->va_flow_stage_ =
-          this->va_restore_pending_ ? VaFlowStage::VaRestoreDelay : VaFlowStage::Idle;
-      this->va_flow_stage_ms_ = now_ms;
-      emit_media_command("play");
-      this->sync_audio_hw(kHwHintForceSpeaker);
-      return;
-    case VaFlowStage::VaRestoreWaitResume:
+      break;
+  }
+
+  // 3. Post-VA cancelled music resume drain
+  if (this->resume_music_wait_drain_ &&
+      (!spk_unplayed_(this->phys_spk_) ||
+       monotonic_elapsed_ms(now_ms, this->resume_music_wait_ms_) >= 350U)) {
+    this->resume_music_wait_drain_ = false;
+    this->resume_music_active_ = false;
+    if (this->va_restore_pending_ && this->va_restore_stage_ != VaRestoreStage::Delay) {
+      this->va_restore_stage_ = VaRestoreStage::Delay;
+      this->va_restore_stage_ms_ = now_ms;
+    }
+    emit_media_command("play");
+    this->sync_audio_hw(kHwHintForceSpeaker);
+  }
+
+  // 4. Post-VA display sleep/screensaver restore delay
+  switch (this->va_restore_stage_) {
+    case VaRestoreStage::Idle:
+      break;
+    case VaRestoreStage::WaitResume:
       if (!this->va_restore_pending_) {
-        this->va_flow_stage_ = VaFlowStage::Idle;
-        return;
+        this->va_restore_stage_ = VaRestoreStage::Idle;
+      } else if (!this->resume_music_active_ ||
+                 (monotonic_elapsed_ms(now_ms, this->va_restore_stage_ms_) >= 4000U)) {
+        this->va_restore_stage_ = VaRestoreStage::Delay;
+        this->va_restore_stage_ms_ = now_ms;
       }
-      if (!this->resume_music_active_ ||
-          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) >= 4000U)) {
-        this->va_flow_stage_ = VaFlowStage::VaRestoreDelay;
-        this->va_flow_stage_ms_ = now_ms;
-      }
-      return;
-    case VaFlowStage::VaRestoreDelay:
+      break;
+    case VaRestoreStage::Delay:
       if (!this->va_restore_pending_) {
-        this->va_flow_stage_ = VaFlowStage::Idle;
-        return;
-      }
-      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 1500U) return;
-      this->va_restore_pending_ = false;
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      {
+        this->va_restore_stage_ = VaRestoreStage::Idle;
+      } else if (monotonic_elapsed_ms(now_ms, this->va_restore_stage_ms_) >= 1500U) {
+        this->va_restore_pending_ = false;
+        this->va_restore_stage_ = VaRestoreStage::Idle;
         const auto &rs = runtime_state();
         auto &r = va_display_restore();
         const int prior = r.armed ? r.prior_state : 0;
@@ -4217,45 +4300,21 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
         if (alert_up || touched || prior == 0 || rs.nav.display_power_state != 0 ||
             rs.nav.is_hibernating) {
           display_lifecycle().note_activity(now_ms);
-          return;
-        }
-        if (prior == 1) {
+        } else if (prior == 1) {
           this->enter_screensaver(false, false);
         } else {
           this->turn_screen_off();
         }
       }
-      return;
-    case VaFlowStage::VaEndWaitStop:
-      if (this->is_va_running() &&
-          (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 25000U)) {
-        return;
-      }
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      if (!this->is_va_running()) {
-        if (handle_va_end_dictation_cleanup(now_ms)) {
-          this->apply_power_policy();
-          this->sync_audio_hw(kHwHintNone);
-          ui_bridge().schedule_disp_update();
-        }
-      }
-      {
-        const auto &v = runtime_state().voice;
-        if (v.active || v.tts_received || !v.status_text.empty()) {
-          this->start_va_tts_drain_();
-        } else {
-          if (v.wake_word_verifying) finish_va_wake_word_rejected_state();
-          this->apply_power_policy();
-          this->sync_audio_hw(kHwHintNone);
-        }
-      }
-      return;
-    case VaFlowStage::AnnPreBoostMute:
-      if (monotonic_elapsed_ms(now_ms, this->va_flow_stage_ms_) < 300U) return;
-      this->va_flow_stage_ = VaFlowStage::Idle;
-      audio_arbitrator().clear_dma_drain_mute();
-      this->finish_announcement_after_mute_(now_ms);
-      return;
+      break;
+  }
+
+  // 5. Announcement pre-boost DMA drain mute (orthogonal to VA flows)
+  if (this->ann_pre_boost_mute_ &&
+      monotonic_elapsed_ms(now_ms, this->ann_pre_boost_mute_ms_) >= 300U) {
+    this->ann_pre_boost_mute_ = false;
+    audio_arbitrator().clear_dma_drain_mute();
+    this->finish_announcement_after_mute_(now_ms);
   }
 }
 
@@ -4457,7 +4516,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->enter_deep_sleep();
       return;
     case PowerStage::HibPreSleepDelay:
-      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 1000U) return;
+      if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < this->power_stage_dur_ms_) return;
       hibernate_ui_prepared() = false;
       this->power_stage_ = PowerStage::HibWaitPwrKeyRelease;
       this->power_stage_ms_ = now_ms;
@@ -4706,7 +4765,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
 
   if (rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == 5 &&
       rs.nav.update_check_state > 0 && !rs.voice.active && rs.voice.status_text.empty()) {
-    const uint32_t dt_upd = now_ms - rs.nav.update_check_timer;
+    const uint32_t dt_upd = monotonic_elapsed_ms(now_ms, rs.nav.update_check_timer);
     if ((rs.nav.update_check_state == 1 && dt_upd > 1500U) ||
         (rs.nav.update_check_state == 2 && dt_upd > 3500U)) {
       ui.schedule_disp_update();
@@ -4754,7 +4813,7 @@ void LatterRuntime::tick_1s_(uint32_t now_1s_ms) noexcept {
   }
   const auto &pt = profiler_timer_state();
   if (profiler_enabled() && (rs.nav.display_power_state != pt.last_logged_pwr_state ||
-                             (now_1s_ms - pt.last_10s_log_ms >= 9950U))) {
+                             (monotonic_elapsed_ms(now_1s_ms, pt.last_10s_log_ms) >= 9950U))) {
     const char *trig =
         (rs.nav.display_power_state != pt.last_logged_pwr_state) ? "STATE_CHG" : "10S_TICK";
     profiler_mark_power_logged(now_1s_ms, rs.nav.display_power_state);
@@ -4772,7 +4831,8 @@ void LatterRuntime::tick_1s_(uint32_t now_1s_ms) noexcept {
   if (now_1s_ms > 180000U && rs.hw_usb_connected && wifi_conn_1s &&
       (rs.nav.display_power_state != 0) && !rs.voice.active && !rs.voice.tts_received &&
       !rs.nav.ota_in_progress && !this->is_local_mp_playing() &&
-      (this->last_fw_check_ms_ == 0U || (now_1s_ms - this->last_fw_check_ms_ >= 21600000U))) {
+      (this->last_fw_check_ms_ == 0U ||
+       (monotonic_elapsed_ms(now_1s_ms, this->last_fw_check_ms_) >= 21600000U))) {
     this->last_fw_check_ms_ = now_1s_ms;
     this->check_firmware_update();
   }
@@ -4814,7 +4874,8 @@ void LatterRuntime::tick_60s_(uint32_t now_60s_ms) noexcept {
   if (profiler_enabled()) {
     this->last_tel_pub_ms_ = (now_60s_ms != 0U) ? now_60s_ms : 1U;
     this->publish_device_telemetry();
-  } else if (!batt_quiet && (now_60s_ms - this->last_tel_pub_ms_ >= 900000U)) {
+  } else if (!batt_quiet &&
+             (monotonic_elapsed_ms(now_60s_ms, this->last_tel_pub_ms_) >= 900000U)) {
     this->last_tel_pub_ms_ = (now_60s_ms != 0U) ? now_60s_ms : 1U;
     this->publish_device_telemetry();
   }

@@ -724,16 +724,6 @@ void compute_3d_game_tilt(float raw_ax, float raw_ay, float raw_az,
 
 }  // namespace
 
-int &pending_game_sfx() {
-  static int sfx = 0;
-  return sfx;
-}
-
-GameInputQueue &game_input() {
-  static GameInputQueue queue{};
-  return queue;
-}
-
 void teardown_active_game_session() noexcept {
   auto &rs = runtime_state();
   rs.nav.active_game = 0;
@@ -1072,6 +1062,16 @@ bool drop4_commit_hover() noexcept { return false; }
 void drop4_clear_hover() noexcept {}
 
 #endif  // LATTER_HAS_GAMES
+
+int &pending_game_sfx() {
+  static int sfx = 0;
+  return sfx;
+}
+
+GameInputQueue &game_input() {
+  static GameInputQueue queue{};
+  return queue;
+}
 
 namespace {
 

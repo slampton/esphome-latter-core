@@ -835,7 +835,7 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   // Pass 1: extract sync metadata regardless of JSON key order so ACK bits clear before applying prefs.
   uint32_t in_seq = 0U, acked_boot_id = 0U, acked_client_seq = 0U;
@@ -885,6 +885,7 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
     if (!cur.ok()) return false;
   }
 
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
   finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);
   return true;
 }
@@ -937,7 +938,6 @@ bool parse_proto_device_prefs_patch_payload(std::string_view payload,
     if (!cur.ok()) return false;
   }
 
-  st.rev = rev;
   const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
 
   PrefMask changed_mask{};
@@ -959,6 +959,7 @@ bool parse_proto_device_prefs_patch_payload(std::string_view payload,
     }
   }
 
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
   finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);
   return true;
 }

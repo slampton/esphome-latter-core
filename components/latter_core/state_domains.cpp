@@ -395,8 +395,10 @@ void parse_pinned_page_titles_json(std::string_view raw_obj, std::vector<PinnedP
   if (!cur.enter_object(obj)) return;
   std::string_view key;
   std::string key_scratch, val;
+  uint32_t dropped = 0U;
   while (cur.next_key(obj, key, key_scratch)) {
     if (dst.size() >= ShortcutsState::kMaxPinnedPageTitles) {
+      ++dropped;
       if (!cur.skip_value()) break;
       continue;
     }
@@ -422,6 +424,9 @@ void parse_pinned_page_titles_json(std::string_view raw_obj, std::vector<PinnedP
       }
     }
   }
+  if (dropped > 0U) {
+    note_proto_truncated_records("pinned_page_titles", dropped);
+  }
 }
 
 }  // namespace
@@ -437,10 +442,7 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
     return false;
   }
   const uint32_t prev_epoch = st.telemetry_epoch;
-  if (!apply_if_newer(st.telemetry_epoch, st.telemetry_rev, epoch, rev)) return false;
-  if (prev_epoch != 0U && epoch != 0U && epoch != prev_epoch) {
-    reset_ephemeral_action_seq_guards();
-  }
+  if (!is_newer_epoch_rev(st.telemetry_epoch, st.telemetry_rev, epoch, rev)) return false;
 
   const bool hub_edit_guard =
       !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
@@ -555,6 +557,10 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
     }
   }
 
+  commit_epoch_rev(st.telemetry_epoch, st.telemetry_rev, epoch, rev);
+  if (prev_epoch != 0U && epoch != 0U && epoch != prev_epoch) {
+    reset_ephemeral_action_seq_guards();
+  }
   st.area_icon = std::move(area_icon);
   st.area_ambient_light = std::move(area_ambient);
   parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
@@ -568,7 +574,7 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.media_epoch, st.media_rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.media_epoch, st.media_rev, epoch, rev)) return false;
 
   std::string wp_url, ss_url;
   JsonCursor cur(data_obj);
@@ -588,6 +594,11 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  const uint32_t prev_media_epoch = st.media_epoch;
+  commit_epoch_rev(st.media_epoch, st.media_rev, epoch, rev);
+  if (prev_media_epoch != 0U && epoch != prev_media_epoch) {
+    reset_ephemeral_action_seq_guards();
+  }
   st.wallpaper_url = std::move(wp_url);
   st.screensaver_photo_url = std::move(ss_url);
   return true;
@@ -602,7 +613,7 @@ bool parse_proto_device_runtime_config_payload(std::string_view payload,
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.config_epoch, st.config_rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.config_epoch, st.config_rev, epoch, rev)) return false;
 
   std::string site_id, act_card, act_sources, pin_policy, home_cats;
   std::string_view local_tz_raw, world_clocks_raw;
@@ -641,6 +652,11 @@ bool parse_proto_device_runtime_config_payload(std::string_view payload,
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  const uint32_t prev_cfg_epoch = st.config_epoch;
+  commit_epoch_rev(st.config_epoch, st.config_rev, epoch, rev);
+  if (prev_cfg_epoch != 0U && epoch != prev_cfg_epoch) {
+    reset_ephemeral_action_seq_guards();
+  }
 
   st.site_id = std::move(site_id);
   st.activity_card = std::move(act_card);
@@ -1196,7 +1212,7 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   std::string call_id, state, kind, peer_id, peer_name, peer_area, cam_ent, duplex, ws_url;
   bool muted = false;
@@ -1240,6 +1256,7 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
 
   const bool was_active = st.is_active() && (st.call_id == call_id);
   st.call_id = std::move(call_id);
@@ -1273,7 +1290,7 @@ bool parse_proto_intercom_peers_payload(std::string_view payload,
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   std::vector<IntercomPeerRecord> parsed_peers{};
   JsonCursor cur(data_obj);
@@ -1335,6 +1352,7 @@ bool parse_proto_intercom_peers_payload(std::string_view payload,
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
   st.peers = std::move(parsed_peers);
   ++st.state_rev;
   return true;
@@ -1349,7 +1367,7 @@ bool parse_proto_media_payload(std::string_view payload,
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   const std::string prev_spk = st.active_speaker;
   const std::string prev_title = st.title;
@@ -1509,6 +1527,7 @@ bool parse_proto_media_payload(std::string_view payload,
                       ? static_cast<uint16_t>(raw_mcaps & 0xFFFFU)
                       : (st.active_speaker.empty() ? 0U : kMediaCapDefault);
   st.is_default_speaker = is_def_spk;
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
   return true;
 }
 
@@ -1682,7 +1701,7 @@ bool parse_proto_weather_payload(std::string_view payload, WeatherState &st) {
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   std::string cond, sun_state, sun_rise, sun_set, moon_phase, temp_unit;
   std::string_view fc5_raw;
@@ -1731,6 +1750,7 @@ bool parse_proto_weather_payload(std::string_view payload, WeatherState &st) {
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
 
   st.condition = std::move(cond);
   st.temperature = temp;
@@ -1757,7 +1777,7 @@ bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
   if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
     return false;
   }
-  if (!apply_if_newer(st.epoch, st.rev, epoch, rev)) return false;
+  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
   std::string_view sum_raw, meta_raw, locs_raw;
   int cnt = 0;
@@ -1782,6 +1802,7 @@ bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
     if (!ok) return false;
   }
   if (!cur.ok()) return false;
+  commit_epoch_rev(st.epoch, st.rev, epoch, rev);
 
   st.summary.assign(sum_raw);
   st.count = cnt;
@@ -2215,8 +2236,14 @@ bool parse_proto_icon_pack_payload(std::string_view payload, uint32_t *out_insta
       std::string_view ikey;
       std::string ikey_scratch;
       int seen = 0;
+      uint32_t dropped = 0U;
       while (cur.next_key(icons_obj, ikey, ikey_scratch)) {
-        if (seen >= kLimitIconPackChunkSize || cur.peek_type() != JsonType::String) {
+        if (seen >= kLimitIconPackChunkSize) {
+          ++dropped;
+          if (!cur.skip_value()) return false;
+          continue;
+        }
+        if (cur.peek_type() != JsonType::String) {
           if (!cur.skip_value()) return false;
           continue;
         }
@@ -2227,6 +2254,9 @@ bool parse_proto_icon_pack_payload(std::string_view payload, uint32_t *out_insta
             decode_and_install_icon_b64_(hash, b64_scratch)) {
           ++installed;
         }
+      }
+      if (dropped > 0U) {
+        note_proto_truncated_records("icon_pack", dropped);
       }
     } else {
       if (!cur.skip_value()) return false;

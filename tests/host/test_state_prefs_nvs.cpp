@@ -119,7 +119,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                std::string::npos);
   LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026123007") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026123008") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -1149,6 +1149,43 @@ void test_full_spectrum_brightness_d065() {
         LATTER_CHECK(bswap16(fb_sw[idx]) == fb[idx]);
       }
     }
+
+    // Sub-width clip rect: subfloor scaling must only touch [clip_x0..clip_x1] with exact Bayer phase
+    std::vector<uint16_t> fb_clip(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
+    set_clip_rect(17, 0, 49, 3);
+    apply_subfloor_gain_rgb565_band(fb_clip.data(), 0, 3, 42U, 1);
+    reset_clip_rect();
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
+        if (x < 17 || x > 49) {
+          LATTER_CHECK(fb_clip[idx] == 0xFFFFU);
+        } else {
+          LATTER_CHECK(fb_clip[idx] == fb[idx]);
+        }
+      }
+    }
+
+    // set_clip_y_band preserves active X-clip; ScopedClipRect restores all four coordinates
+    set_clip_rect(20, 10, 80, 90);
+    set_clip_y_band(30, 50);
+    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    {
+      ScopedClipRect guard;
+      reset_clip_rect();
+      LATTER_CHECK(clip_x0() == 0 && clip_x1() == SCREEN_W - 1 && clip_y0() == 0 && clip_y1() == SCREEN_H - 1);
+    }
+    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    reset_clip_rect();
+
+    // Frozen FrameHitTable ignores clear() during multi-rect pass 1+, reset via clear_for_new_frame()
+    FrameHitTable fht{};
+    fht.add_rect(10, 10, 40, 40, WidgetId::MUSIC_VOL_MUTE_BTN, kHitTap);
+    fht.set_frozen(true);
+    fht.clear();
+    LATTER_CHECK(fht.frozen && fht.count == 1U && fht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
+    fht.clear_for_new_frame();
+    LATTER_CHECK(!fht.frozen && fht.count == 0U);
 
     // DirtyBandTracker promotes partial band to full frame whenever subfloor_gain_q8 changes
     DirtyBandTracker dbt{};

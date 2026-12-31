@@ -62,6 +62,9 @@ int parse_calendar_sources_meta(std::string_view raw,
   return count;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 int collect_writable_calendar_sources(std::string_view raw,
                                       CalendarSourceMeta *out,
                                       int *out_source_indices,
@@ -361,11 +364,20 @@ bool apply_calendar_view_action(int req_id,
     JsonArrayIter arr{};
     if (cur.enter_array(arr)) {
       std::string_view raw_ev;
-      while (cur.next_elem(arr) && store.staging_count < kMaxCalendarWindowEvents) {
+      uint32_t dropped = 0U;
+      while (cur.next_elem(arr)) {
+        if (store.staging_count >= kMaxCalendarWindowEvents) {
+          ++dropped;
+          if (!cur.skip_value()) break;
+          continue;
+        }
         if (!cur.read_raw_value(raw_ev)) break;
         if (parse_calendar_window_event_record(raw_ev, store.staging_events[store.staging_count])) {
           store.staging_count++;
         }
+      }
+      if (dropped > 0U) {
+        note_proto_truncated_records("calendar_window", dropped);
       }
     }
   }
@@ -419,7 +431,13 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
       std::string key_scratch;
       std::string name, id, type, queue_item_id, icon, subtitle;
       std::string col_str;
-      while (cur.next_elem(arr) && valid_cnt < max_slots) {
+      uint32_t dropped = 0U;
+      while (cur.next_elem(arr)) {
+        if (valid_cnt >= max_slots) {
+          ++dropped;
+          if (!cur.skip_value()) break;
+          continue;
+        }
         if (cur.peek_type() != JsonType::Object) {
           if (!cur.skip_value()) break;
           continue;
@@ -511,6 +529,9 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
         if (dst.subtitle != subtitle) { dst.subtitle = subtitle; changed = true; }
         ++valid_cnt;
       }
+      if (dropped > 0U) {
+        note_proto_truncated_records("slots", dropped);
+      }
     }
   }
   for (size_t i = valid_cnt; i < max_slots; ++i) {
@@ -546,7 +567,13 @@ void append_music_lyrics_records_blob(std::string_view blob,
   JsonCursor cur(trimmed);
   JsonArrayIter outer{};
   if (!cur.enter_array(outer)) return;
-  while (cur.next_elem(outer) && dst.size() < max_total) {
+  uint32_t dropped = 0U;
+  while (cur.next_elem(outer)) {
+    if (dst.size() >= max_total) {
+      ++dropped;
+      if (!cur.skip_value()) break;
+      continue;
+    }
     if (cur.peek_type() != JsonType::Array) {
       if (!cur.skip_value()) break;
       continue;
@@ -565,6 +592,9 @@ void append_music_lyrics_records_blob(std::string_view blob,
     line.t_ms = static_cast<int32_t>(t_ms);
     line.text = std::move(text);
     dst.push_back(std::move(line));
+  }
+  if (dropped > 0U) {
+    note_proto_truncated_records("music_lyrics", dropped);
   }
 }
 

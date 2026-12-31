@@ -4502,16 +4502,12 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
     LATTER_CHECK(ui_bridge().on_hardware_button(HardwareButtonKind::CrownShort, 61500U));
     LATTER_CHECK(!rs.stopwatch.running && rs.stopwatch.elapsed_ms == 500U);
 
-    // Tools Stopwatch CrownShort toggle (round-only)
+    // Tools Stopwatch CrownShort toggle (consistent across all geometries)
     rs.nav.gui_page = PageId::TOOLS;
     rs.nav.tools_subpage = ToolsSubpage::STOPWATCH;
     rs.stopwatch = StopwatchRuntimeState{};
     const bool tools_handled = ui_bridge().on_hardware_button(HardwareButtonKind::CrownShort, 62000U);
-#if LATTER_ROUND_DISPLAY
     LATTER_CHECK(tools_handled && rs.stopwatch.running && rs.stopwatch.started_in_analog);
-#else
-    LATTER_CHECK(!tools_handled && !rs.stopwatch.running);
-#endif
   }
 
   // 4. notify_active_app_transition() & slot_rev_for() invalidation on Area state_rev
@@ -4632,6 +4628,77 @@ void test_doorbell_alert_dismiss_grace_and_explicit_pill() {
     eng.on_touch_up(30830U);
     LATTER_CHECK(spy_runtime().dismiss_notification_calls == 1);
     LATTER_CHECK(spy_runtime().last_dismiss_reason == AlertDismissReason::Touch);
+  }
+
+  // 4. H-6: multi-touch pinch must be rejected while screen is off, Quick Actions is open, or Alert active
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = CamerasTab::SINGLE;
+    prefs.camera_framing = 0U;  // Uncropped
+
+    auto send_spread_pinch = [&](uint32_t t0) {
+      TouchFrame f0{};
+      f0.count = 2U;
+      f0.ts_ms = t0;
+      f0.points[0] = TouchPointState{0U, 100, 120, true};
+      f0.points[1] = TouchPointState{1U, 160, 120, true};
+      eng.on_touch_frame(f0);
+      TouchFrame f1{};
+      f1.count = 2U;
+      f1.ts_ms = t0 + 40U;
+      f1.points[0] = TouchPointState{0U, 40, 120, true};
+      f1.points[1] = TouchPointState{1U, 220, 120, true};
+      eng.on_touch_frame(f1);
+      TouchFrame f2{};
+      f2.count = 0U;
+      f2.ts_ms = t0 + 80U;
+      eng.on_touch_frame(f2);
+    };
+
+    // Screen off (display_power_state == 2)
+    rs.nav.display_power_state = 2;
+    send_spread_pinch(40000U);
+    LATTER_CHECK(prefs.camera_framing == 0U && spy_runtime().sync_camera_stream_calls == 0);
+
+    // Quick Actions open
+    rs.nav.display_power_state = 0;
+    rs.nav.quick_actions_open = true;
+    send_spread_pinch(41000U);
+    LATTER_CHECK(prefs.camera_framing == 0U && spy_runtime().sync_camera_stream_calls == 0);
+    rs.nav.quick_actions_open = false;
+
+    // Alert takeover active
+    rs.alert.active = true;
+    rs.alert.start_ms = 41500U;
+    send_spread_pinch(42000U);
+    LATTER_CHECK(prefs.camera_framing == 0U && spy_runtime().sync_camera_stream_calls == 0);
+    rs.alert.active = false;
+  }
+
+  // 5. H-7: backing out of Cameras Quick Reply must call sync_camera_stream() to restart MJPEG
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    rs.nav.display_power_state = 0;
+    rs.nav.gui_page = PageId::CAMERAS;
+    rs.cameras.tab = CamerasTab::SINGLE;
+    rs.cameras.quick_reply_open = true;
+    frame_hits().clear_for_new_frame();
+    frame_hits().add_centered_rect(SCREEN_CX, layout().back_y, 120, 44, WidgetId::BACK_BUTTON, kHitTap);
+
+    eng.on_touch_down(SCREEN_CX, layout().back_y, 50000U);
+    eng.on_touch_up(50040U);
+    LATTER_CHECK(!rs.cameras.quick_reply_open);
+    LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 1);
   }
 
   reset_test_spies();

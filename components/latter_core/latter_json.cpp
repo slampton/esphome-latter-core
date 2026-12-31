@@ -57,16 +57,17 @@ inline bool parse_ascii_int(std::string_view sv, int &out) noexcept {
     out = v;
     return true;
   }
-  // Fallback for integral or decimal floats in JSON (e.g. 72.0 or 1e2)
-  float fv = 0.0f;
-  const auto [fptr, fec] = std::from_chars(sv.data(), sv.data() + sv.size(), fv);
-  if (fec != std::errc{} || fptr != sv.data() + sv.size() || !std::isfinite(fv)) {
+  // Fallback for integral or decimal floats in JSON (e.g. 72.0 or 1e2).
+  // Use double because INT_MIN/INT_MAX are exact in IEEE-754 float64 (float32 rounds INT_MAX up to 2^31).
+  double dv = 0.0;
+  const auto [fptr, fec] = std::from_chars(sv.data(), sv.data() + sv.size(), dv);
+  if (fec != std::errc{} || fptr != sv.data() + sv.size() || !std::isfinite(dv)) {
     return false;
   }
-  if (fv < static_cast<float>(INT_MIN) || fv > static_cast<float>(INT_MAX)) {
+  if (dv < static_cast<double>(INT_MIN) || dv > static_cast<double>(INT_MAX)) {
     return false;
   }
-  out = static_cast<int>(fv);
+  out = static_cast<int>(dv);
   return true;
 }
 
@@ -300,11 +301,13 @@ bool JsonCursor::decode_escaped_string_bounded(size_t content_start, size_t cont
   if (dst == nullptr || cap == 0U) return false;
   const size_t max_len = cap - 1U;
   size_t written = 0U;
+  bool truncated = false;
   size_t i = content_start;
   while (i < content_end) {
     const char c = src_[i++];
     if (c != '\\') {
-      // Copy complete UTF-8 sequence if it fits; otherwise stop writing while continuing parse check.
+      // Validate UTF-8 continuation bytes before grouping multibyte sequences so an invalid
+      // raw lead byte immediately before '\' never swallows an escape character.
       const unsigned char lb = static_cast<unsigned char>(c);
       size_t seq_len = 1U;
       if ((lb & 0x80U) == 0x00U) seq_len = 1U;
@@ -312,14 +315,23 @@ bool JsonCursor::decode_escaped_string_bounded(size_t content_start, size_t cont
       else if ((lb & 0xF0U) == 0xE0U) seq_len = 3U;
       else if ((lb & 0xF8U) == 0xF0U) seq_len = 4U;
       const size_t avail = 1U + (content_end - i);
-      if (seq_len > avail) seq_len = 1U;
-      if (written + seq_len <= max_len) {
+      if (seq_len > avail) {
+        seq_len = 1U;
+      } else if (seq_len > 1U) {
+        for (size_t k = 1U; k < seq_len; ++k) {
+          if ((static_cast<unsigned char>(src_[i + k - 1U]) & 0xC0U) != 0x80U) {
+            seq_len = 1U;
+            break;
+          }
+        }
+      }
+      if (!truncated && written + seq_len <= max_len) {
         dst[written++] = c;
         for (size_t k = 1U; k < seq_len; ++k) {
           dst[written++] = src_[i + k - 1U];
         }
       } else {
-        written = max_len + 1U;  // Truncation latched: do not append later shorter ASCII bytes after dropping multibyte
+        truncated = true;  // Latch truncation without clobbering `written` (no uninitialized tail)
       }
       i += (seq_len - 1U);
       continue;
@@ -359,17 +371,14 @@ bool JsonCursor::decode_escaped_string_bounded(size_t content_start, size_t cont
       default:
         return fail();
     }
-    if (written <= max_len && written + n <= max_len) {
+    if (!truncated && written + n <= max_len) {
       std::memcpy(dst + written, tmp, n);
       written += n;
-    } else if (written <= max_len) {
-      // Stop appending after first overflow, preserve valid UTF-8 prefix written so far.
-      dst[written] = '\0';
-      return true;
+    } else {
+      truncated = true;
     }
   }
-  const size_t final_len = (written <= max_len) ? written : max_len;
-  dst[final_len] = '\0';
+  dst[written] = '\0';
   return true;
 }
 

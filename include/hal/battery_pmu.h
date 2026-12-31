@@ -23,7 +23,11 @@ class IBatteryPmu {
                        int display_power_state) noexcept = 0;
   virtual bool read_die_temp_c(float &out_temp_c) noexcept = 0;
   virtual int read_gauge_pct() noexcept = 0;
-  virtual void enter_hibernate_or_alarm_sleep(int32_t sec_until_alarm) noexcept = 0;
+  // Attempt PMIC-level rail cut for hibernate. May clamp `sec_until_alarm` to -1 when the
+  // PMIC cannot keep rails awake for an alarm. Returns true only if power rails were cut
+  // and SoC deep sleep should not be entered; returns false to fall through to
+  // `IPowerSleepHal::enter_deep_sleep(sec_until_alarm)`.
+  virtual bool power_off_for_hibernate(int32_t &sec_until_alarm) noexcept = 0;
 };
 
 class NullBatteryPmu final : public IBatteryPmu {
@@ -38,7 +42,7 @@ class NullBatteryPmu final : public IBatteryPmu {
     return false;
   }
   int read_gauge_pct() noexcept override { return -1; }
-  void enter_hibernate_or_alarm_sleep(int32_t) noexcept override {}
+  bool power_off_for_hibernate(int32_t &) noexcept override { return false; }
 };
 
 }  // namespace latter_core::hal

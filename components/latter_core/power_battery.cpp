@@ -210,8 +210,8 @@ int hal_axp2101_read_gauge_pct(esphome::i2c::I2CBus *bus) {
 #endif
 }
 
-void enter_axp2101_hibernate_or_alarm_sleep(esphome::i2c::I2CBus *bus, int32_t sec_until_alarm) {
-#ifdef USE_ESP32
+bool hal_axp2101_power_off_for_hibernate(esphome::i2c::I2CBus *bus, int32_t &sec_until_alarm) {
+#if defined(USE_ESP32) && LATTER_DRV_PMU_AXP2101
   BatteryModel &batt = battery_model();
   if (batt.cutoff_tripped && sec_until_alarm > 0) {
     ESP_LOGW("power", "Battery at cutoff: powering off instead of alarm-sleep (alarm in %lds)", (long)sec_until_alarm);
@@ -221,7 +221,6 @@ void enter_axp2101_hibernate_or_alarm_sleep(esphome::i2c::I2CBus *bus, int32_t s
   // Boards whose PWR key cannot wake ESP32 deep sleep (non-LP GPIO PWR keys):
   // On battery, never enter rail-on deep sleep (which would strand the user until the timer fires);
   // instead cut AXP2101 rails cleanly (0x10=0x01) so a single PWRON press cold-boots the board.
-#if LATTER_DRV_PMU_AXP2101
   if (!can_wake_for_on_battery_alarm() && sec_until_alarm > 0 && bus != nullptr) {
     uint8_t stat0 = 0;
     const bool vbus_present = axp_rd(bus, 0x00, &stat0, 1) && ((stat0 & 0x20) != 0);
@@ -231,43 +230,12 @@ void enter_axp2101_hibernate_or_alarm_sleep(esphome::i2c::I2CBus *bus, int32_t s
       sec_until_alarm = -1;
     }
   }
-#endif
 
-#if defined(LATTER_PWR_KEY_PIN) && LATTER_PWR_KEY_DEEP_SLEEP_WAKE
-#if defined(SOC_PM_SUPPORT_EXT0_WAKEUP) && SOC_PM_SUPPORT_EXT0_WAKEUP
-  esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(LATTER_PWR_KEY_PIN), LATTER_PWR_KEY_ACTIVE_HIGH ? 1 : 0);
-#elif defined(SOC_PM_SUPPORT_EXT1_WAKEUP) && SOC_PM_SUPPORT_EXT1_WAKEUP
-  esp_sleep_enable_ext1_wakeup_io(
-      1ULL << LATTER_PWR_KEY_PIN,
-      LATTER_PWR_KEY_ACTIVE_HIGH ? ESP_EXT1_WAKEUP_ANY_HIGH : ESP_EXT1_WAKEUP_ANY_LOW);
-#else
-#error "LATTER_PWR_KEY_DEEP_SLEEP_WAKE requires EXT0 or EXT1 wakeup support"
-#endif
-#endif
-#ifdef USE_WIFI
-  // Mirror esphome#22715 (espressif/esp-idf#19443): leave the AP cleanly before esp_deep_sleep_start()
-  // or AXP2101 power-off so esp_wifi_stop() never retransmits 32 duplicate PMF Disassociation frames.
-  // On early cold-boot battery cutoff Wi-Fi is uninitialized, so esp_wifi_sta_get_ap_info() returns immediately.
-  wifi_ap_record_t ap_info;
-  if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-    ESP_LOGD("power", "Disconnecting Wi-Fi station cleanly before hibernate/deep sleep");
-    (void)esp_wifi_disconnect();
-    esphome::delay(100);
-  }
-#endif
   if (sec_until_alarm > 0 && sec_until_alarm <= 43200) {
-    uint64_t wake_sec = static_cast<uint64_t>((sec_until_alarm > 90) ? (sec_until_alarm - 90) : 15);
-    ESP_LOGD("power", "Armed alarm in %lds: entering timer-wake deep sleep (wake in %llus, AXP2101 rails kept ON)",
-             (long)sec_until_alarm, (unsigned long long)wake_sec);
-    esp_sleep_enable_timer_wakeup(wake_sec * 1000000ULL);
-#if defined(LATTER_C6_RESET_PIN) && !defined(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
-    gpio_set_level(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN), 0);
-    gpio_hold_en(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN));
-#endif
-    esp_deep_sleep_start();
-    return;
+    // Keep AXP2101 rails ON and delegate to IPowerSleepHal::enter_deep_sleep() for timer wake.
+    return false;
   }
-#if LATTER_DRV_PMU_AXP2101
+
   if (bus != nullptr) {
     const uint16_t rec_mv = batt.vraw_mv > 0 ? static_cast<uint16_t>(batt.vraw_mv) : 0U;
     const uint8_t rec_soc = std::isnan(batt.soc_display) ? 0xFF : static_cast<uint8_t>(std::lround(batt.soc_display));
@@ -282,14 +250,12 @@ void enter_axp2101_hibernate_or_alarm_sleep(esphome::i2c::I2CBus *bus, int32_t s
       ESP_LOGW("power", "AXP2101 power-off write (0x10=0x01) failed; falling back to ESP deep sleep");
     }
   }
-#else
-  (void)bus;
-#endif
-  esphome::delay(100);
-  esp_deep_sleep_start();
+  // Fall through to IPowerSleepHal::enter_deep_sleep(-1) in case USB VBUS keeps rails alive.
+  return false;
 #else
   (void)bus;
   (void)sec_until_alarm;
+  return false;
 #endif
 }
 
@@ -319,7 +285,11 @@ void hal_axp2101_boot_battery_check(esphome::i2c::I2CBus *bus) {
   batt.soc_display = 0.0f;
   batt.cutoff_tripped = true;
   batt.hib_reason = HibernateReason::CRITICAL;
-  enter_axp2101_hibernate_or_alarm_sleep(bus, -1);
+  hal::hal_power_sleep().prepare_for_deep_sleep();
+  int32_t sec_to_alarm = -1;
+  if (!hal_axp2101_power_off_for_hibernate(bus, sec_to_alarm)) {
+    hal::hal_power_sleep().enter_deep_sleep(sec_to_alarm);
+  }
 #else
   (void)bus;
 #endif
@@ -720,8 +690,8 @@ class Axp2101PmuDriver final : public hal::IBatteryPmu {
     return hal_axp2101_read_gauge_pct(bus_);
   }
 
-  void enter_hibernate_or_alarm_sleep(int32_t sec_until_alarm) noexcept override {
-    enter_axp2101_hibernate_or_alarm_sleep(bus_, sec_until_alarm);
+  bool power_off_for_hibernate(int32_t &sec_until_alarm) noexcept override {
+    return hal_axp2101_power_off_for_hibernate(bus_, sec_until_alarm);
   }
 
  private:

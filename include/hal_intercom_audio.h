@@ -204,8 +204,15 @@ class IntercomPcmRing {
     tail_.store(0U, std::memory_order_relaxed);
     drops_.store(0U, std::memory_order_relaxed);
     ts_seq_.store(0U, std::memory_order_relaxed);
-    ts_anchor_idx_ = 0U;
-    ts_anchor_us_ = 0;
+    ts_anchor_idx_.store(0U, std::memory_order_relaxed);
+    ts_anchor_us_lo_.store(0U, std::memory_order_relaxed);
+    ts_anchor_us_hi_.store(0U, std::memory_order_relaxed);
+  }
+
+  // Consumer-safe flush: advances `tail_` to `head_` without touching producer-owned fields.
+  void flush_consumer() noexcept {
+    const uint32_t h = head_.load(std::memory_order_acquire);
+    tail_.store(h, std::memory_order_release);
   }
 
   size_t available() const noexcept {
@@ -233,11 +240,14 @@ class IntercomPcmRing {
       buf_[(h + static_cast<uint32_t>(i)) & kMask] = src[i];
     }
     if (capture_time_us > 0 && to_write == count) {
-      // Single-writer lock-free seqlock anchor for exact sample-to-timestamp interpolation.
+      // Single-writer lock-free seqlock anchor using 32-bit lock-free atomics + fences.
+      const uint64_t ts_bits = static_cast<uint64_t>(capture_time_us);
       const uint32_t s = ts_seq_.load(std::memory_order_relaxed);
-      ts_seq_.store(s + 1U, std::memory_order_release);
-      ts_anchor_idx_ = h;
-      ts_anchor_us_ = capture_time_us;
+      ts_seq_.store(s + 1U, std::memory_order_relaxed);
+      std::atomic_thread_fence(std::memory_order_release);
+      ts_anchor_idx_.store(h, std::memory_order_relaxed);
+      ts_anchor_us_lo_.store(static_cast<uint32_t>(ts_bits & 0xFFFFFFFFULL), std::memory_order_relaxed);
+      ts_anchor_us_hi_.store(static_cast<uint32_t>(ts_bits >> 32U), std::memory_order_relaxed);
       ts_seq_.store(s + 2U, std::memory_order_release);
     }
     head_.store(h + static_cast<uint32_t>(to_write), std::memory_order_release);
@@ -265,10 +275,13 @@ class IntercomPcmRing {
       for (int tries = 0; tries < 4; ++tries) {
         const uint32_t s1 = ts_seq_.load(std::memory_order_acquire);
         if ((s1 & 1U) != 0U) continue;
-        a_idx = ts_anchor_idx_;
-        a_us = ts_anchor_us_;
-        const uint32_t s2 = ts_seq_.load(std::memory_order_acquire);
+        a_idx = ts_anchor_idx_.load(std::memory_order_relaxed);
+        const uint32_t lo = ts_anchor_us_lo_.load(std::memory_order_relaxed);
+        const uint32_t hi = ts_anchor_us_hi_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        const uint32_t s2 = ts_seq_.load(std::memory_order_relaxed);
         if (s1 == s2) {
+          a_us = static_cast<int64_t>((static_cast<uint64_t>(hi) << 32U) | static_cast<uint64_t>(lo));
           if (a_us > 0) {
             const int32_t diff_samples = static_cast<int32_t>(t - a_idx);
             out_capture_time_us =
@@ -299,8 +312,9 @@ class IntercomPcmRing {
   std::atomic<uint32_t> tail_{0U};
   std::atomic<uint32_t> drops_{0U};
   std::atomic<uint32_t> ts_seq_{0U};
-  uint32_t ts_anchor_idx_{0U};
-  int64_t ts_anchor_us_{0};
+  std::atomic<uint32_t> ts_anchor_idx_{0U};
+  std::atomic<uint32_t> ts_anchor_us_lo_{0U};
+  std::atomic<uint32_t> ts_anchor_us_hi_{0U};
 };
 
 // ------------------------------------------------------------------------------
@@ -363,10 +377,13 @@ class EchoRefTimeline {
   int16_t last_est_latency_ms_{0};
   bool hw_locked_{false};
 
-  // Speaker callback task-owned state (single-writer seqlock):
+  // Speaker callback task-owned state (single-writer lock-free 32-bit-split seqlock):
   mutable std::atomic<uint32_t> cb_seq_{0U};
-  uint64_t cb_played_48k_{0ULL};
-  int64_t cb_last_end_ts_us_{0};
+  uint64_t cb_played_writer_48k_{0ULL};
+  std::atomic<uint32_t> cb_played_lo_{0U};
+  std::atomic<uint32_t> cb_played_hi_{0U};
+  std::atomic<uint32_t> cb_last_end_ts_lo_{0U};
+  std::atomic<uint32_t> cb_last_end_ts_hi_{0U};
 };
 
 // ------------------------------------------------------------------------------

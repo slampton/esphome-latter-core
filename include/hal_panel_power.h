@@ -127,7 +127,7 @@ inline constexpr uint32_t kPanelDcsSlpoutMs = 120U;
 // Milliseconds until the last SLPOUT has settled for state `st` (0 = settled).
 inline constexpr uint32_t panel_dcs_settle_left_for(const PanelDcsState &st, uint32_t now_ms) {
   if (st.slpout_ms == 0) return 0U;
-  const uint32_t since = now_ms - st.slpout_ms;
+  const uint32_t since = monotonic_elapsed_ms(now_ms, st.slpout_ms);
   return (since >= kPanelDcsSlpoutMs) ? 0U : (kPanelDcsSlpoutMs - since);
 }
 
@@ -382,7 +382,8 @@ inline bool hal_pwm_prof_should_log(uint32_t on_duty, uint32_t max_duty, uint32_
       : static_cast<uint32_t>((static_cast<int64_t>(on_duty) >= last_logged_on)
                                   ? (static_cast<int64_t>(on_duty) - last_logged_on)
                                   : (last_logged_on - static_cast<int64_t>(on_duty)));
-  if (first || on_off_edge || delta >= step_thresh || (now_ms - last_log_ms) >= 350U) {
+  if (first || on_off_edge || delta >= step_thresh ||
+      monotonic_elapsed_ms(now_ms, last_log_ms) >= 350U) {
     last_logged_on = static_cast<int64_t>(on_duty);
     last_log_ms = now_ms;
     return true;

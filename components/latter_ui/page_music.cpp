@@ -1259,8 +1259,9 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
   float live_pos_sec = static_cast<float>(ms.interpolated_position_ms(ctx.now_ms)) * 0.001f;
   if (scrub_open && rs.music.pos_sync_time != 0U) {
     live_pos_sec = rs.music.pos_base;
-    if (trk.is_playing && ctx.now_ms > rs.music.pos_sync_time) {
-      live_pos_sec += static_cast<float>(ctx.now_ms - rs.music.pos_sync_time) * 0.001f;
+    const uint32_t sync_el = monotonic_elapsed_ms(ctx.now_ms, rs.music.pos_sync_time);
+    if (trk.is_playing && sync_el < 0x80000000U) {
+      live_pos_sec += static_cast<float>(sync_el) * 0.001f;
     }
     if (dur_sec > 0.0f && live_pos_sec > dur_sec) live_pos_sec = dur_sec;
   }
@@ -1511,7 +1512,9 @@ class MusicAppModule final : public IApp {
         (static_cast<uint32_t>(prefs.album_sort_order & 0x03U) << 13) |
         (static_cast<uint32_t>(prefs.artist_album_sort_order & 0x03U) << 15) |
         (static_cast<uint32_t>(prefs.podcast_sort_order & 0x03U) << 17) |
-        (static_cast<uint32_t>(prefs.music_auto_open & 0x03U) << 19);
+        (static_cast<uint32_t>(prefs.music_auto_open & 0x03U) << 19) |
+        (ms.has_volume ? (1U << 21) : 0U) |
+        (!rs.music.inflight_art_url.empty() ? (1U << 22) : 0U);
     mu_sig = (mu_sig ^ mu_flags) * 16777619U;
     if (!mode_bar_anim().is_animating()) {
       mu_sig = (mu_sig ^ static_cast<uint32_t>(rs.music.mode_bar_win_start + 1)) * 16777619U;

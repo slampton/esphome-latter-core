@@ -754,13 +754,19 @@ class SystemAppModule final : public IApp {
         sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.pct)) * 16777619U;
       }
       sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
-    } else if (rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
-      const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
-      const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
-      const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
-      sy_sig = (sy_sig ^ static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF))) * 16777619U;
-      sy_sig = (sy_sig ^ static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
-                                               (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28))) * 16777619U;
+    } else if (rs.nav.system_menu_mode == SystemMenuMode::UPDATE ||
+               rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
+      for (unsigned char c : ctx.fw_latest_ver.sv()) sy_sig = (sy_sig ^ c) * 16777619U;
+      for (unsigned char c : ctx.fw_release_summary.sv()) sy_sig = (sy_sig ^ c) * 16777619U;
+      sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.update_check_state + 1)) * 16777619U;
+      if (rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
+        const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
+        const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
+        const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
+        sy_sig = (sy_sig ^ static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF))) * 16777619U;
+        sy_sig = (sy_sig ^ static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
+                                                 (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28))) * 16777619U;
+      }
     }
     return sy_sig | 1U;
   }

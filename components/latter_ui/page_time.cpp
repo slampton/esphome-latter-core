@@ -771,7 +771,7 @@ LATTER_NOINLINE void render_time_alarm_editor(Rgb565Surface &it, const UiFrameCo
   const int col_x = x_start + hh_span + dp_px(2);
   const int mm_x = x_start + hh_span + col_span;
 
-  const uint32_t latest_in = std::max(touch_last_tap_ms(), touch_gesture().last_touch_ms);
+  const uint32_t latest_in = latest_monotonic_ts(touch_last_tap_ms(), touch_gesture().last_touch_ms, ctx.now_ms);
   const bool blink_dim = alarm_editor_blink_dim(ctx.now_ms, latest_in);
   const Color active_col = blink_dim ? mix_color_q8(ctx.col_bg, ctx.col_slate, 84) : ctx.col_white;
   const Color hh_col = hh_focused ? active_col : ctx.col_slate;

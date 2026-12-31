@@ -272,8 +272,9 @@ inline bool battery_motion_allowed(bool usb_on, uint32_t now_ms, uint32_t last_t
   return true;
 #else
   if (usb_on) return true;
-  const uint32_t last = std::max({last_screen_wake_ms(), last_user_touch_ms(), last_touch_ms});
-  return (now_ms - last) < kBatteryMotionWindowMs;
+  const uint32_t last_wt = latest_monotonic_ts(last_screen_wake_ms(), last_user_touch_ms(), now_ms);
+  const uint32_t last = latest_monotonic_ts(last_wt, last_touch_ms, now_ms);
+  return (last != 0U) && (monotonic_elapsed_ms(now_ms, last) < kBatteryMotionWindowMs);
 #endif
 }
 

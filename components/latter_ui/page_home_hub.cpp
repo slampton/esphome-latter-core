@@ -999,7 +999,10 @@ class HomeHubAppModule final : public IApp {
     const uint32_t flags =
         (rs.intercom.cam_call_active ? 1U : 0U) |
         (rs.intercom.cam_listen_active ? 2U : 0U) |
-        (!rs.intercom.cam_intercom_status.empty() ? 16U : 0U) |
+        (is_feedback_active(ctx.now_ms, rs.intercom.cam_status_ms, 3200U,
+                            rs.intercom.cam_intercom_status)
+             ? 16U
+             : 0U) |
         (rs.voice.vad_active ? 256U : 0U) |
         (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
         (hh.more_open ? (1U << 20) : 0U) |

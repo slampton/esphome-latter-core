@@ -195,12 +195,32 @@ inline void reset_clip_rect() {
 }
 
 inline void set_clip_y_band(int y0, int y1) {
-  set_clip_rect(0, y0, SCREEN_W - 1, y1);
+  set_clip_rect(active_clip_x0_ref(), y0, active_clip_x1_ref(), y1);
 }
 
 inline void reset_clip_y_band() {
   reset_clip_rect();
 }
+
+struct ScopedClipRect {
+  int x0;
+  int y0;
+  int x1;
+  int y1;
+  ScopedClipRect() noexcept
+      : x0(active_clip_x0_ref()),
+        y0(active_clip_y0_ref()),
+        x1(active_clip_x1_ref()),
+        y1(active_clip_y1_ref()) {}
+  ~ScopedClipRect() noexcept {
+    active_clip_x0_ref() = x0;
+    active_clip_y0_ref() = y0;
+    active_clip_x1_ref() = x1;
+    active_clip_y1_ref() = y1;
+  }
+  ScopedClipRect(const ScopedClipRect &) = delete;
+  ScopedClipRect &operator=(const ScopedClipRect &) = delete;
+};
 
 inline bool row_in_clip_band(int y) {
   return y >= active_clip_y0_ref() && y <= active_clip_y1_ref();

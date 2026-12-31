@@ -305,7 +305,14 @@ ParsedWsUrl parse_ws_url(std::string_view url) {
       out.host = std::string(authority);
     }
   }
-  out.valid = !out.host.empty() && !out.path.empty();
+  auto has_ctrl_or_space = [](std::string_view sv) noexcept -> bool {
+    for (unsigned char ch : sv) {
+      if (ch <= 0x20U || ch >= 0x7FU) return true;
+    }
+    return false;
+  };
+  out.valid = !out.host.empty() && !out.path.empty() &&
+              !has_ctrl_or_space(out.host) && !has_ctrl_or_space(out.path);
   return out;
 }
 
@@ -534,10 +541,18 @@ EchoRefTimeline::CbSnap EchoRefTimeline::read_cb_snap_() const noexcept {
   for (int tries = 0; tries < 6; ++tries) {
     const uint32_t s1 = cb_seq_.load(std::memory_order_acquire);
     if ((s1 & 1U) != 0U) continue;
-    out.played_48k = cb_played_48k_;
-    out.end_ts_us = cb_last_end_ts_us_;
-    const uint32_t s2 = cb_seq_.load(std::memory_order_acquire);
-    if (s1 == s2) return out;
+    const uint32_t p_lo = cb_played_lo_.load(std::memory_order_relaxed);
+    const uint32_t p_hi = cb_played_hi_.load(std::memory_order_relaxed);
+    const uint32_t t_lo = cb_last_end_ts_lo_.load(std::memory_order_relaxed);
+    const uint32_t t_hi = cb_last_end_ts_hi_.load(std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const uint32_t s2 = cb_seq_.load(std::memory_order_relaxed);
+    if (s1 == s2) {
+      out.played_48k = (static_cast<uint64_t>(p_hi) << 32U) | static_cast<uint64_t>(p_lo);
+      out.end_ts_us =
+          static_cast<int64_t>((static_cast<uint64_t>(t_hi) << 32U) | static_cast<uint64_t>(t_lo));
+      return out;
+    }
   }
   return out;
 }
@@ -558,10 +573,16 @@ void EchoRefTimeline::reset() noexcept {
 
 void EchoRefTimeline::on_speaker_played(uint32_t frames_48k, int64_t end_ts_us) noexcept {
   if (frames_48k == 0U || end_ts_us <= 0) return;
+  cb_played_writer_48k_ += static_cast<uint64_t>(frames_48k);
+  const uint64_t p_bits = cb_played_writer_48k_;
+  const uint64_t t_bits = static_cast<uint64_t>(end_ts_us);
   const uint32_t s = cb_seq_.load(std::memory_order_relaxed);
-  cb_seq_.store(s + 1U, std::memory_order_release);
-  cb_played_48k_ += static_cast<uint64_t>(frames_48k);
-  cb_last_end_ts_us_ = end_ts_us;
+  cb_seq_.store(s + 1U, std::memory_order_relaxed);
+  std::atomic_thread_fence(std::memory_order_release);
+  cb_played_lo_.store(static_cast<uint32_t>(p_bits & 0xFFFFFFFFULL), std::memory_order_relaxed);
+  cb_played_hi_.store(static_cast<uint32_t>(p_bits >> 32U), std::memory_order_relaxed);
+  cb_last_end_ts_lo_.store(static_cast<uint32_t>(t_bits & 0xFFFFFFFFULL), std::memory_order_relaxed);
+  cb_last_end_ts_hi_.store(static_cast<uint32_t>(t_bits >> 32U), std::memory_order_relaxed);
   cb_seq_.store(s + 2U, std::memory_order_release);
 }
 

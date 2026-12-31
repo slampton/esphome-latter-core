@@ -3334,12 +3334,13 @@ SkyBaseCacheSlot *ensure_static_sky_base_slot_(
   }
   SkyBaseCacheSlot *victim = pick_sky_cache_victim_(pool, nullptr);
   if (!ensure_sky_cache_slot_buf_(pool, victim, bytes, fb, nullptr)) return nullptr;
-  const int saved_y0 = clip_y0(), saved_y1 = clip_y1();
-  reset_clip_y_band();
-  active_frame_buf16() = victim->buf.px;
-  bake_static_sky_base(it, cx, cy, cond, is_night, moon_cycle, cel_cx, cel_cy, show_celestial);
-  active_frame_buf16() = fb;
-  set_clip_y_band(saved_y0, saved_y1);
+  {
+    ScopedClipRect clip_guard;
+    reset_clip_rect();
+    active_frame_buf16() = victim->buf.px;
+    bake_static_sky_base(it, cx, cy, cond, is_night, moon_cycle, cel_cx, cel_cy, show_celestial);
+    active_frame_buf16() = fb;
+  }
 #if !LATTER_ROUND_DISPLAY
   ui_psram_cache_writeback(victim->buf.px, bytes);
 #endif

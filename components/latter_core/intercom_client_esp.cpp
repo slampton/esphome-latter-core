@@ -69,7 +69,7 @@ namespace latter_core {
 namespace {
 
 constexpr const char *kIntercomTag = "latter_intercom";
-constexpr uint32_t kIntercomTaskStackBytes = 8192U;
+constexpr uint32_t kIntercomTaskStackBytes = 12288U;
 #ifdef tskIDLE_PRIORITY
 constexpr UBaseType_t kIntercomTaskPriority = tskIDLE_PRIORITY + 2U;
 #else
@@ -125,9 +125,11 @@ struct LatterIntercomClient::Impl {
   void *spk_ctx{nullptr};
   uint8_t spk_channels{1U};
 
-  // Lock-free 4096-sample (~256 ms @ 16 kHz) mic capture ring & HW-timestamped echo timeline (PSRAM).
+  // Lock-free 4096-sample (~256 ms @ 16 kHz) mic capture ring & session-scoped echo timeline (PSRAM).
   IntercomPcmRing<4096U> *mic_ring{nullptr};
   EchoRefTimeline *echo_ref{nullptr};
+  std::atomic<bool> echo_ref_live{false};
+  std::atomic<uint32_t> echo_ref_readers{0U};
   WsFrameDecoder *ws_dec{nullptr};
   IntercomUpsampler3x upsampler{};
   IntercomAecProcessor aec{};
@@ -157,18 +159,41 @@ struct LatterIntercomClient::Impl {
       void *mem = heap_caps_malloc(sizeof(IntercomPcmRing<4096U>), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       if (mem != nullptr) mic_ring = new (mem) IntercomPcmRing<4096U>();
     }
-    if (echo_ref == nullptr) {
-      void *mem = heap_caps_malloc(sizeof(EchoRefTimeline), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      if (mem != nullptr) echo_ref = new (mem) EchoRefTimeline();
-    }
     if (ws_dec == nullptr) {
       void *mem = heap_caps_malloc(sizeof(WsFrameDecoder), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
       if (mem != nullptr) ws_dec = new (mem) WsFrameDecoder();
     }
-    return ctrl_mtx != nullptr && mic_ring != nullptr && echo_ref != nullptr && ws_dec != nullptr;
+    return ctrl_mtx != nullptr && mic_ring != nullptr && ws_dec != nullptr;
   }
 
-  esp_transport_handle_t connect_and_handshake(const ParsedWsUrl &url) noexcept {
+  bool acquire_echo_ref() noexcept {
+    if (echo_ref != nullptr) {
+      echo_ref->reset();
+      echo_ref_live.store(true, std::memory_order_release);
+      return true;
+    }
+    void *mem = heap_caps_malloc(sizeof(EchoRefTimeline), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (mem == nullptr) return false;
+    echo_ref = new (mem) EchoRefTimeline();
+    echo_ref_live.store(true, std::memory_order_release);
+    return true;
+  }
+
+  void release_echo_ref() noexcept {
+    echo_ref_live.store(false, std::memory_order_release);
+    while (echo_ref_readers.load(std::memory_order_acquire) != 0U) {
+      vTaskDelay(1);
+    }
+    if (echo_ref != nullptr) {
+      echo_ref->~EchoRefTimeline();
+      heap_caps_free(echo_ref);
+      echo_ref = nullptr;
+    }
+  }
+
+  esp_transport_handle_t connect_and_handshake(const ParsedWsUrl &url,
+                                               char *hdr_buf,
+                                               size_t hdr_cap) noexcept {
     esp_transport_handle_t t = nullptr;
     if (url.use_tls) {
 #if LATTER_INTERCOM_HAS_SSL
@@ -203,19 +228,27 @@ struct LatterIntercomClient::Impl {
       return nullptr;
     }
 
-    // Read HTTP response headers until \r\n\r\n
-    char hdr_buf[1024];
+    // Read HTTP response headers until \r\n\r\n using caller-provided PSRAM scratch (off-stack).
     size_t hdr_len = 0U;
     size_t hdr_end = std::string::npos;
-    const uint32_t deadline = ic_now_ms() + static_cast<uint32_t>(kWsHandshakeTimeoutMs);
-    while (hdr_len + 1U < sizeof(hdr_buf) && !stop_requested.load(std::memory_order_acquire)) {
-      const uint32_t now = ic_now_ms();
-      if (now >= deadline) break;
-      const int rem_ms = std::min<int>(200, static_cast<int>(deadline - now));
-      const int r = esp_transport_read(t, hdr_buf + hdr_len,
-                                       static_cast<int>(sizeof(hdr_buf) - 1U - hdr_len), rem_ms);
+    const uint32_t hs_start_ms = ic_now_ms();
+    while (hdr_buf != nullptr && hdr_len + 1U < hdr_cap &&
+           !stop_requested.load(std::memory_order_acquire)) {
+      const uint32_t elapsed = monotonic_elapsed_ms(ic_now_ms(), hs_start_ms);
+      if (elapsed >= static_cast<uint32_t>(kWsHandshakeTimeoutMs)) break;
+      const uint32_t rem = static_cast<uint32_t>(kWsHandshakeTimeoutMs) - elapsed;
+      const int slice_ms = static_cast<int>(std::min<uint32_t>(50U, rem));
+      const int pr = esp_transport_poll_read(t, slice_ms);
+      if (pr < 0) break;
+      if (pr == 0) continue;
+      const int r = esp_transport_read(
+          t, hdr_buf + hdr_len, static_cast<int>(hdr_cap - 1U - hdr_len), 0);
       if (r < 0) break;
-      if (r == 0) continue;
+      if (r == 0) {
+        if (!url.use_tls) break;  // Plain TCP readable + 0 bytes == immediate FIN
+        vTaskDelay(1);
+        continue;
+      }
       hdr_len += static_cast<size_t>(r);
       hdr_buf[hdr_len] = '\0';
       const char *found = std::strstr(hdr_buf, "\r\n\r\n");
@@ -248,8 +281,8 @@ struct LatterIntercomClient::Impl {
     const ParsedWsUrl parsed = parse_ws_url(url_copy);
     if (!parsed.valid) return;
 
-    mic_ring->reset();
-    echo_ref->reset();
+    if (!acquire_echo_ref()) return;
+    mic_ring->flush_consumer();
     upsampler.reset();
     echo_sup.reset();
     speech_agc.reset();
@@ -300,6 +333,7 @@ struct LatterIntercomClient::Impl {
       heap_caps_free(spk_48k);
       aec.deinit();
       aec_active.store(false, std::memory_order_release);
+      release_echo_ref();
       return;
     }
 
@@ -313,7 +347,8 @@ struct LatterIntercomClient::Impl {
 
     while (!stop_requested.load(std::memory_order_acquire) &&
            session_gen.load(std::memory_order_acquire) == start_gen) {
-      esp_transport_handle_t t = connect_and_handshake(parsed);
+      esp_transport_handle_t t =
+          connect_and_handshake(parsed, reinterpret_cast<char *>(rx_tmp), 1024U);
       if (t == nullptr) {
         ++reconnects;
         stat_reconnects.store(reconnects, std::memory_order_relaxed);
@@ -327,9 +362,9 @@ struct LatterIntercomClient::Impl {
         continue;
       }
 
-      // Reset audio DSP buffers right after handshake completes so connect latency
-      // never poisons the mic ring, echo reference timeline, AEC FIFO, or suppressor/AGC.
-      mic_ring->reset();
+      // Flush audio DSP buffers right after handshake completes (consumer-only flush on mic_ring
+      // so the concurrent I2S mic producer task never races producer-owned head_/ts_ fields).
+      mic_ring->flush_consumer();
       echo_ref->reset();
       upsampler.reset();
       aec.flush_fifo();
@@ -349,6 +384,7 @@ struct LatterIntercomClient::Impl {
       uint64_t mic_pop_total_16k = 0ULL;
       uint16_t rx_recent_rms = 0U;
       uint32_t rx_recent_ms = 0U;
+      uint8_t zero_read_streak = 0U;
       while (link_ok && !stop_requested.load(std::memory_order_acquire) &&
              session_gen.load(std::memory_order_acquire) == start_gen) {
         const auto cur_mode = static_cast<IntercomDuplexMode>(duplex_mode.load(std::memory_order_acquire));
@@ -361,8 +397,10 @@ struct LatterIntercomClient::Impl {
           aec_active.store(aec.init(), std::memory_order_release);
         }
 
-        // 1. Poll & drain incoming WebSocket frames (clamped to decoder free space;
-        //    esp_transport_read()==0 is TLS WANT_READ / timeout, NOT disconnect).
+        // 1. Poll & drain incoming WebSocket frames (clamped to decoder free space).
+        //    On plain TCP, poll_read() > 0 followed by read() == 0 is immediate peer FIN/EOF.
+        //    On TLS, transient WANT_READ can return 0 briefly, so yield and treat 20 consecutive
+        //    zero reads on a readable socket as TLS EOF rather than spinning Core 1 at 100%.
         const size_t dec_space = ws_dec->free_space();
         if (dec_space > 0U) {
           const int pr = esp_transport_poll_read(t, kWsPollMs);
@@ -371,7 +409,9 @@ struct LatterIntercomClient::Impl {
             link_ok = false;
             break;
           }
-          if (pr > 0) {
+          if (pr == 0) {
+            zero_read_streak = 0U;
+          } else if (pr > 0) {
             const size_t want_read = std::min<size_t>(1024U, dec_space);
             const int r = esp_transport_read(
                 t, reinterpret_cast<char *>(rx_tmp), static_cast<int>(want_read), 0);
@@ -380,10 +420,27 @@ struct LatterIntercomClient::Impl {
               link_ok = false;
               break;
             }
-            if (r > 0 && !ws_dec->feed(rx_tmp, static_cast<size_t>(r))) {
-              disc_reason = "ws_feed";
-              link_ok = false;
-              break;
+            if (r == 0) {
+              if (!parsed.use_tls) {
+                disc_reason = "tcp_eof";
+                link_ok = false;
+                break;
+              }
+              if (++zero_read_streak >= 20U) {
+                disc_reason = "tls_eof";
+                link_ok = false;
+                break;
+              }
+              if (zero_read_streak >= 2U) {
+                vTaskDelay(1);
+              }
+            } else {
+              zero_read_streak = 0U;
+              if (!ws_dec->feed(rx_tmp, static_cast<size_t>(r))) {
+                disc_reason = "ws_feed";
+                link_ok = false;
+                break;
+              }
             }
           }
         }
@@ -580,6 +637,7 @@ struct LatterIntercomClient::Impl {
     aec.deinit();
     aec_active.store(false, std::memory_order_release);
     connected.store(false, std::memory_order_release);
+    release_echo_ref();
     heap_caps_free(rx_tmp);
     heap_caps_free(tx_ws_buf);
     heap_caps_free(tx_pkt_buf);
@@ -655,6 +713,9 @@ bool LatterIntercomClient::start(std::string_view ws_url,
       xSemaphoreGive(impl_->ctrl_mtx);
       return false;
     }
+    if (TaskHandle_t created = impl_->static_task.get_handle(); created != nullptr) {
+      impl_->task_handle.store(created, std::memory_order_release);
+    }
   } else if (TaskHandle_t h = impl_->task_handle.load(std::memory_order_acquire); h != nullptr) {
     xTaskNotifyGive(h);
   }
@@ -680,8 +741,9 @@ void LatterIntercomClient::stop() noexcept {
 void LatterIntercomClient::stop_and_wait(uint32_t timeout_ms) noexcept {
   stop();
   if (impl_ == nullptr) return;
-  const uint32_t deadline = ic_now_ms() + timeout_ms;
-  while (impl_->task_running.load(std::memory_order_acquire) && ic_now_ms() < deadline) {
+  const uint32_t wait_start_ms = ic_now_ms();
+  while (impl_->task_running.load(std::memory_order_acquire) &&
+         monotonic_elapsed_ms(ic_now_ms(), wait_start_ms) < timeout_ms) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -696,9 +758,13 @@ void LatterIntercomClient::on_mic_pcm16(const int16_t *samples,
 
 void LatterIntercomClient::on_speaker_played(uint32_t frames_48k,
                                              int64_t end_ts_us) noexcept {
-  if (impl_ == nullptr || impl_->echo_ref == nullptr || frames_48k == 0U || end_ts_us <= 0) return;
-  if (!impl_->task_running.load(std::memory_order_relaxed)) return;
-  impl_->echo_ref->on_speaker_played(frames_48k, end_ts_us);
+  if (impl_ == nullptr || frames_48k == 0U || end_ts_us <= 0) return;
+  if (!impl_->echo_ref_live.load(std::memory_order_acquire)) return;
+  impl_->echo_ref_readers.fetch_add(1U, std::memory_order_acq_rel);
+  if (impl_->echo_ref_live.load(std::memory_order_acquire) && impl_->echo_ref != nullptr) {
+    impl_->echo_ref->on_speaker_played(frames_48k, end_ts_us);
+  }
+  impl_->echo_ref_readers.fetch_sub(1U, std::memory_order_release);
 }
 
 bool LatterIntercomClient::is_running() const noexcept {

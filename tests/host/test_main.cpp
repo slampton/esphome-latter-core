@@ -1190,6 +1190,20 @@ bool suite_matches_filter(std::string_view suite_name, std::string_view filter_c
 }  // namespace latter_test
 
 int main(int argc, char **argv) {
+#ifdef LATTER_NO_GAMES_SMOKE_MAIN
+  (void)argc;
+  (void)argv;
+  static_assert(LATTER_HAS_GAMES == 0, "LATTER_NO_GAMES_SMOKE_MAIN requires LATTER_HAS_GAMES=0");
+  latter_ui::pending_game_sfx() = 0;
+  latter_ui::game_input().clear();
+  latter_ui::teardown_active_game_session();
+  const auto &gmod = latter_ui::games_app_module();
+  LATTER_CHECK(gmod.id() == latter_core::PageId::GAMES);
+  LATTER_CHECK(!latter_ui::active_game_needs_anim(1000U));
+  std::printf("[HOST TEST PASS] NO_GAMES_LINK %dx%d — LATTER_HAS_GAMES=0 link & smoke verified.\n",
+              latter_ui::SCREEN_W, latter_ui::SCREEN_H);
+  return 0;
+#else
   static constexpr latter_test::NamedTestSuite kSuites[] = {
       {"json_fuzz", latter_test::run_json_fuzz_tests},
       {"nvs_tlv_migration", latter_test::run_nvs_tlv_migration_tests},
@@ -1253,4 +1267,5 @@ int main(int argc, char **argv) {
       LATTER_ROUND_DISPLAY, LATTER_CORNER_R, LATTER_PANEL_PPI, LATTER_CHIP_P4,
       ran_count, std::size(kSuites));
   return 0;
+#endif
 }

@@ -1018,8 +1018,9 @@ def _configure_idf_components(config: dict[str, Any], esp32: Any) -> None:
     if has_aec:
         esp32.add_idf_component(name="espressif/esp-sr", ref="^3.0.0")
         esp32.include_builtin_idf_component("spiffs")
-        esp32.include_builtin_idf_component("esp_driver_jpeg")
-        esp32.include_builtin_idf_component("esp_driver_ppa")
+        if is_p4:
+            esp32.include_builtin_idf_component("esp_driver_jpeg")
+            esp32.include_builtin_idf_component("esp_driver_ppa")
         # Keep esp-sr strictly on lightweight WebRTC NS + standalone AEC (zero neural model partitions)
         esp32.add_idf_sdkconfig_option("CONFIG_SR_NSN_WEBRTC", True)
         esp32.add_idf_sdkconfig_option("CONFIG_SR_VADN_WEBRTC", True)

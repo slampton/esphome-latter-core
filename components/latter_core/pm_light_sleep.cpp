@@ -27,6 +27,10 @@
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <esp_timer.h>
+#include <soc/soc_caps.h>
+#ifdef USE_WIFI
+#include <esp_wifi.h>
+#endif
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4) && defined(CONFIG_PM_ENABLE)
 #error "ESP32-P4 must not enable esp32_power_management (40 MHz XTAL DFS retunes 200 MHz PSRAM across esp_hosted SDIO DMA; use fixed CPLL + quiet-loop pacing)"
@@ -519,7 +523,7 @@ void pm_apply(bool stay_awake, uint32_t wake_mask) {
     if (s_pm_grace_end_timer != nullptr) (void) esp_timer_stop(s_pm_grace_end_timer);
     st.awake = false;
     pm_sync_loop_and_lock(now_ms);
-    st.awake_ms_total += now_ms - st.awake_since_ms;
+    st.awake_ms_total += monotonic_elapsed_ms(now_ms, st.awake_since_ms);
     st.dump_pending = true;
   }
   if (profiler_enabled()) {
@@ -647,7 +651,7 @@ bool pm_sleep_stats(PmSleepStats &out, uint32_t now_ms) {
   last_us = cur_us;
   out.sleeps = st.sleeps;
   out.slept_us = total_us;
-  out.awake_ms = st.awake_ms_total + (st.awake ? now_ms - st.awake_since_ms : 0U);
+  out.awake_ms = st.awake_ms_total + (st.awake ? monotonic_elapsed_ms(now_ms, st.awake_since_ms) : 0U);
   out.timer_wakes = st.timer_wakes;
   out.gpio_wakes = st.gpio_wakes;
   out.wifi_wakes = st.wifi_wakes;
@@ -771,6 +775,56 @@ class Esp32PowerSleepHal final : public hal::IPowerSleepHal {
 
   void release_pwr_key_wake_pad() noexcept override {
     hal_release_pwr_key_wake_pad();
+  }
+
+  void prepare_for_deep_sleep() noexcept override {
+#ifdef USE_WIFI
+    // Mirror esphome#22715 (espressif/esp-idf#19443): leave the AP cleanly before
+    // esp_deep_sleep_start() or PMIC rail cut so esp_wifi_stop() never retransmits
+    // 32 duplicate PMF Disassociation frames.
+    wifi_ap_record_t ap_info;
+    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+      ESP_LOGD("power", "Disconnecting Wi-Fi station cleanly before hibernate/deep sleep");
+      (void)esp_wifi_disconnect();
+      esphome::delay(100);
+    }
+#endif
+  }
+
+  void enter_deep_sleep(int32_t sec_until_alarm) noexcept override {
+    BatteryModel &batt = battery_model();
+    if (batt.cutoff_tripped && sec_until_alarm > 0) {
+      ESP_LOGW("power", "Battery at cutoff: entering deep sleep without alarm wake (alarm in %lds)",
+               (long)sec_until_alarm);
+      sec_until_alarm = -1;
+    }
+#if defined(LATTER_PWR_KEY_PIN) && LATTER_PWR_KEY_DEEP_SLEEP_WAKE
+#if defined(SOC_PM_SUPPORT_EXT0_WAKEUP) && SOC_PM_SUPPORT_EXT0_WAKEUP
+    esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(LATTER_PWR_KEY_PIN),
+                                 LATTER_PWR_KEY_ACTIVE_HIGH ? 1 : 0);
+#elif defined(SOC_PM_SUPPORT_EXT1_WAKEUP) && SOC_PM_SUPPORT_EXT1_WAKEUP
+    esp_sleep_enable_ext1_wakeup_io(
+        1ULL << LATTER_PWR_KEY_PIN,
+        LATTER_PWR_KEY_ACTIVE_HIGH ? ESP_EXT1_WAKEUP_ANY_HIGH : ESP_EXT1_WAKEUP_ANY_LOW);
+#else
+#error "LATTER_PWR_KEY_DEEP_SLEEP_WAKE requires EXT0 or EXT1 wakeup support"
+#endif
+#endif
+    if (sec_until_alarm > 0 && sec_until_alarm <= 43200) {
+      const uint64_t wake_sec =
+          static_cast<uint64_t>((sec_until_alarm > 90) ? (sec_until_alarm - 90) : 15);
+      ESP_LOGD("power", "Armed alarm in %lds: entering timer-wake deep sleep (wake in %llus)",
+               (long)sec_until_alarm, (unsigned long long)wake_sec);
+      esp_sleep_enable_timer_wakeup(wake_sec * 1000000ULL);
+#if defined(LATTER_C6_RESET_PIN) && !defined(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
+      gpio_set_level(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN), 0);
+      gpio_hold_en(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN));
+#endif
+      esp_deep_sleep_start();
+      return;
+    }
+    esphome::delay(100);
+    esp_deep_sleep_start();
   }
 
   void note_imu(bool armed, uint32_t events) noexcept override {

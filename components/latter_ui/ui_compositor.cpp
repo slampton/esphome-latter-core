@@ -303,7 +303,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
     pending_rects.clear();
     has_pending_band = false;
     force_full = false;
-    frame_hits().clear();
+    frame_hits().clear_for_new_frame();
   };
 
   if (nav_changed || force_full || anim_or_scroll_active || live_sec_active || state_changed || gain_changed) {
@@ -336,7 +336,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
     pending_rects.clear();
     has_pending_band = false;
     force_full = false;
-    frame_hits().clear();
+    frame_hits().clear_for_new_frame();
     return true;
   }
 
@@ -349,7 +349,7 @@ bool DirtyBandTracker::begin_frame(int page, int subpage, uint32_t overlay_sig, 
       active_y1 = u.y1;
       active_full = (u.x0 == 0 && u.y0 == 0 && u.x1 == (SCREEN_W - 1) && u.y1 == (SCREEN_H - 1));
       active_idle_skip = false;
-      frame_hits().clear();
+      frame_hits().clear_for_new_frame();
       return true;
     }
     const bool page_shows_hhmm =
@@ -478,6 +478,24 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
       return ss_sig ^ (uh << 5);
     }
   }
+  if (intercom_call_takeover_active() && rs.nav.display_power_state == 0 &&
+      !rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
+      !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
+    const auto &ic = intercom_call_state();
+    uint32_t ic_sig = 2166136261U;
+    ic_sig = (ic_sig ^ (ic.state_rev + 1U)) * 16777619U;
+    ic_sig = (ic_sig ^ ((ic.muted ? 1U : 0U) | (ic.talking ? 2U : 0U))) * 16777619U;
+    for (unsigned char c : ic.state) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.duplex) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.peer_name) ic_sig = (ic_sig ^ c) * 16777619U;
+    for (unsigned char c : ic.peer_area) ic_sig = (ic_sig ^ c) * 16777619U;
+    const uint32_t theme_rgb = (static_cast<uint32_t>(ctx.theme_primary.r) << 16) |
+                               (static_cast<uint32_t>(ctx.theme_primary.g) << 8) |
+                               static_cast<uint32_t>(ctx.theme_primary.b);
+    ic_sig = (ic_sig ^ theme_rgb) * 16777619U;
+    ic_sig = (ic_sig ^ static_cast<uint32_t>(prefs.glass_style & 0x03U)) * 16777619U;
+    return ic_sig;
+  }
   const uint32_t batt_u8 = std::isnan(rs.hw_batt_level)
                                ? 255U
                                : static_cast<uint32_t>(std::clamp<int>(static_cast<int>(std::round(rs.hw_batt_level)), 0, 100));
@@ -524,24 +542,6 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
     }
     qa_sig = (qa_sig ^ static_cast<uint32_t>(prefs.glass_style & 0x03U)) * 16777619U;
     return qa_sig;
-  }
-  if (intercom_call_takeover_active() && rs.nav.display_power_state == 0 &&
-      !rs.nav.ota_in_progress && !rs.nav.is_hibernating &&
-      !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
-    const auto &ic = intercom_call_state();
-    uint32_t ic_sig = 2166136261U;
-    ic_sig = (ic_sig ^ (ic.state_rev + 1U)) * 16777619U;
-    ic_sig = (ic_sig ^ ((ic.muted ? 1U : 0U) | (ic.talking ? 2U : 0U))) * 16777619U;
-    for (unsigned char c : ic.state) ic_sig = (ic_sig ^ c) * 16777619U;
-    for (unsigned char c : ic.duplex) ic_sig = (ic_sig ^ c) * 16777619U;
-    for (unsigned char c : ic.peer_name) ic_sig = (ic_sig ^ c) * 16777619U;
-    for (unsigned char c : ic.peer_area) ic_sig = (ic_sig ^ c) * 16777619U;
-    const uint32_t theme_rgb = (static_cast<uint32_t>(ctx.theme_primary.r) << 16) |
-                               (static_cast<uint32_t>(ctx.theme_primary.g) << 8) |
-                               static_cast<uint32_t>(ctx.theme_primary.b);
-    ic_sig = (ic_sig ^ theme_rgb) * 16777619U;
-    ic_sig = (ic_sig ^ static_cast<uint32_t>(prefs.glass_style & 0x03U)) * 16777619U;
-    return ic_sig;
   }
   uint32_t sig = batt_u8 | (static_cast<uint32_t>(prefs.glass_style & 0x03U) << 29);
   {
@@ -608,8 +608,8 @@ bool compute_live_sec_active(const UiFrameContext &ctx) {
   } else {
     const auto &ic = intercom_call_state();
     const uint32_t elapsed_s =
-        (ic.local_active_since_ms > 0U && ctx.now_ms >= ic.local_active_since_ms)
-            ? ((ctx.now_ms - ic.local_active_since_ms) / 1000U)
+        (ic.local_active_since_ms > 0U)
+            ? (monotonic_elapsed_ms(ctx.now_ms, ic.local_active_since_ms) / 1000U)
             : 0U;
     if (dirty_band().last_overlay_sig != (1U << 12) || s_last_ic_elapsed_sec == 0xFFFFFFFFU) {
       s_last_ic_elapsed_sec = elapsed_s;
@@ -1476,7 +1476,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.time_anim_active =
       (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
   const uint32_t latest_in_20ms =
-      std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
+      latest_monotonic_ts(touch_gesture().last_touch_ms, last_screen_wake_ms(), now_ms);
   const uint8_t cur_clock_face_20 = effective_clock_face(prefs, rs, now_ms);
   in.clock_smooth_sweep =
       (rs.nav.gui_page == PageId::CLOCK) &&
@@ -1724,7 +1724,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
         (rs.nav.gui_page == PageId::TIME) &&
         (rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running);
     const uint32_t latest_in_clock =
-        std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
+        latest_monotonic_ts(touch_gesture().last_touch_ms, last_screen_wake_ms(), now_ms);
     const uint8_t cur_clock_face_250 = effective_clock_face(prefs, rs, now_ms);
     in.clock_sweep_due =
         (rs.nav.gui_page == PageId::CLOCK) &&
@@ -1889,7 +1889,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
        !ws_cad.sun_state.empty() && ws_cad.sun_state != "unknown" &&
        ws_cad.sun_state != "unavailable");
   const uint32_t latest_input_ms =
-      std::max(touch_gesture().last_touch_ms, last_screen_wake_ms());
+      latest_monotonic_ts(touch_gesture().last_touch_ms, last_screen_wake_ms(), ctx.now_ms);
   const bool motion_power_gui = rs.hw_usb_connected || rs.showcase.is_active(ctx.now_ms);
   out.on_home_main =
       (rs.nav.gui_page == PageId::HOME &&

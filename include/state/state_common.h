@@ -411,18 +411,17 @@ inline bool proto_parse_bool(std::string_view sv) {
 }
 
 
-inline bool apply_if_newer(uint32_t &cur_epoch, uint32_t &cur_rev, uint32_t in_epoch, uint32_t in_rev) {
-  if (in_epoch == 0 || in_rev == 0) return false;
-  if (in_epoch != cur_epoch) {
-    cur_epoch = in_epoch;
-    cur_rev = in_rev;
-    return true;
-  }
-  if (in_rev > cur_rev) {
-    cur_rev = in_rev;
-    return true;
-  }
-  return false;
+inline constexpr bool is_newer_epoch_rev(uint32_t cur_epoch, uint32_t cur_rev,
+                                         uint32_t in_epoch, uint32_t in_rev) noexcept {
+  if (in_epoch == 0U || in_rev == 0U) return false;
+  if (in_epoch != cur_epoch) return true;
+  return in_rev > cur_rev;
+}
+
+inline void commit_epoch_rev(uint32_t &cur_epoch, uint32_t &cur_rev,
+                             uint32_t in_epoch, uint32_t in_rev) noexcept {
+  cur_epoch = in_epoch;
+  cur_rev = in_rev;
 }
 
 inline constexpr uint64_t kFnv1a64Offset = 14695981039346656037ULL;

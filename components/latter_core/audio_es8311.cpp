@@ -310,7 +310,7 @@ void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool
 }
 
 void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210) {
-#if LATTER_DRV_CODEC_ES8311
+#if LATTER_DRV_CODEC_ES7210
   if (bus == nullptr || !has_es7210) return;
 #if defined(LATTER_IS_STATIONARY) && LATTER_IS_STATIONARY
   const uint8_t adc_wake_seq[][2] = {
@@ -334,30 +334,7 @@ void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210) {
 #else
   (void)bus;
   (void)has_es7210;
-#endif  // LATTER_DRV_CODEC_ES8311
-}
-
-void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210) {
-  if (bus == nullptr) return;
-#if LATTER_DRV_IMU_QMI8658
-  if (has_imu) {
-    hal_imu_qmi8658_hibernate(bus);
-  }
-#else
-  (void)has_imu;
-#endif
-#if LATTER_DRV_CODEC_ES8311
-  const uint8_t dac_sleep1[2] = {0x0D, 0xFF};
-  const uint8_t dac_sleep2[2] = {0x00, 0x80};
-  bus->write(0x18, dac_sleep1, 2);
-  bus->write(0x18, dac_sleep2, 2);
-  if (has_es7210) {
-    const uint8_t es7210_pwr[2] = {0x00, 0xFF};
-    bus->write(0x40, es7210_pwr, 2);
-  }
-#else
-  (void)has_es7210;
-#endif
+#endif  // LATTER_DRV_CODEC_ES7210
 }
 
 namespace {

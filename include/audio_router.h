@@ -675,7 +675,6 @@ void hal_reset_audio_codec_standby_state() noexcept;
 void hal_configure_es8311_soft_ramp(esphome::i2c::I2CBus *bus);
 void hal_set_es8311_es7210_standby(esphome::i2c::I2CBus *bus, bool standby, bool has_es7210 = true, int i2s_port = -1);
 void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210 = true);
-void hal_power_down_audio_and_imu_for_hibernate(esphome::i2c::I2CBus *bus, bool has_imu, bool has_es7210 = true);
 
 using DacMuteFn = void (*)(void *ctx, bool muted);
 void register_es8311_audio_codec(esphome::i2c::I2CBus *bus,

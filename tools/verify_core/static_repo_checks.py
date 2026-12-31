@@ -307,6 +307,20 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
         failures.append(
             f"[CAPABILITY TRAIT] {rel} branches PSRAM budgeting on LATTER_CHIP_P4 (use LATTER_PSRAM_MB < 16)"
         )
+    m_ts_minmax = re.search(
+        r"std::(?:min|max)\s*(?:<[^>]+>)?\s*\([^;()]*\b(?:last_[a-z0-9_]*_ms|touch_last_tap_ms|last_user_touch_ms|last_screen_wake_ms)\b",
+        clean_cpp,
+    )
+    if m_ts_minmax:
+        failures.append(
+            f"[ROLLOVER UNSAFE MINMAX] {rel} uses {m_ts_minmax.group(0).strip()!r} on monotonic uint32_t timestamps "
+            "(fails across 49.7-day wrap; use latest_monotonic_ts(a, b, now_ms))"
+        )
+    if re.search(r"\bapply_if_newer\s*\(", clean_cpp):
+        failures.append(
+            f"[PREMATURE REV GUARD] {rel} uses retired apply_if_newer() "
+            "(use is_newer_epoch_rev() before parse and commit_epoch_rev() after parse succeeds)"
+        )
 
 
 def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:

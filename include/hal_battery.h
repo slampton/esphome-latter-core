@@ -655,7 +655,7 @@ static_assert(rtc_days_in_month(2024, 2) == 29 && rtc_days_in_month(2025, 2) == 
 #ifdef USE_I2C
 void hal_axp2101_boot_battery_check(esphome::i2c::I2CBus *bus);
 void hal_init_axp2101(esphome::i2c::I2CBus *bus);
-void enter_axp2101_hibernate_or_alarm_sleep(esphome::i2c::I2CBus *bus, int32_t sec_until_alarm);
+bool hal_axp2101_power_off_for_hibernate(esphome::i2c::I2CBus *bus, int32_t &sec_until_alarm);
 float hal_axp2101_read_die_temp_c(esphome::i2c::I2CBus *bus, bool &ok);
 void hal_axp2101_thermal_charge_foldback(esphome::i2c::I2CBus *bus, bool is_charging);
 int hal_axp2101_read_gauge_pct(esphome::i2c::I2CBus *bus);

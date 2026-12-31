@@ -32,6 +32,8 @@ class IPowerSleepHal {
   virtual void release_deep_sleep_holds() noexcept = 0;
   virtual void apply_deep_sleep_holds() noexcept = 0;
   virtual void release_pwr_key_wake_pad() noexcept = 0;
+  virtual void prepare_for_deep_sleep() noexcept = 0;
+  virtual void enter_deep_sleep(int32_t sec_until_alarm) noexcept = 0;
   virtual void note_imu(bool armed, uint32_t events) noexcept = 0;
 };
 
@@ -46,6 +48,8 @@ class NullPowerSleepHal final : public IPowerSleepHal {
   void release_deep_sleep_holds() noexcept override {}
   void apply_deep_sleep_holds() noexcept override {}
   void release_pwr_key_wake_pad() noexcept override {}
+  void prepare_for_deep_sleep() noexcept override {}
+  void enter_deep_sleep(int32_t) noexcept override {}
   void note_imu(bool, uint32_t) noexcept override {}
 };
 

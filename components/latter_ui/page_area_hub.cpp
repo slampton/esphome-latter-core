@@ -1045,7 +1045,8 @@ class AreaAppModule final : public IApp {
     ar_sig = (ar_sig ^ static_cast<uint32_t>(qh)) * 16777619U;
     ar_sig = (ar_sig ^ home_hub_state().local_mutation_seq) * 16777619U;
     const bool on_light_detail = (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
-    const bool is_light_sliders = on_light_detail && (rs.area.light_insp_domain == "light");
+    const bool is_light_sliders =
+        on_light_detail && (rs.area.light_insp_domain == "light") && (rs.area.light_insp_mode == 1);
     ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_mode + 1)) * 16777619U;
     ar_sig = (ar_sig ^ static_cast<uint32_t>(rs.area.light_insp_active ? 1 : 0)) * 16777619U;
     if (!is_light_sliders) {

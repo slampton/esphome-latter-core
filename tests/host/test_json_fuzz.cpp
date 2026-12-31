@@ -243,6 +243,62 @@ void test_json_malformed_and_fuzz() {
     std::string_view d;
     (void)parse_proto_json_envelope(fuzz, 1, e, r, d);
   }
+
+  // H-9: parse_ascii_int must reject out-of-range float literals (2147483648.0 / 2147483647.9)
+  {
+    int iv = 0;
+    {
+      JsonCursor c("2147483648.0");
+      LATTER_CHECK(!c.read_int(iv));
+    }
+    {
+      JsonCursor c("2147483647.9");
+      LATTER_CHECK(!c.read_int(iv));
+    }
+    {
+      JsonCursor c("-2147483649.0");
+      LATTER_CHECK(!c.read_int(iv));
+    }
+    {
+      JsonCursor c("2147483647.0");
+      LATTER_CHECK(c.read_int(iv) && iv == 2147483647);
+    }
+    {
+      JsonCursor c("-2147483648.0");
+      LATTER_CHECK(c.read_int(iv) && iv == (-2147483647 - 1));
+    }
+  }
+
+  // H-8: decode_escaped_string_bounded must never leave uninitialized tail on multibyte truncation
+  //      and must not let an invalid UTF-8 lead byte swallow a following backslash escape.
+  {
+    char dirty[8];
+    std::memset(dirty, 0xAA, sizeof(dirty));
+    // "ab\xE2\x9C\x93" (2 ASCII + 3-byte UTF-8 checkmark) into cap=5 (max_len=4) must stop at "ab\0"
+    JsonCursor c("\"ab\xE2\x9C\x93z\"");
+    LATTER_CHECK(c.read_bounded_cstr(dirty, 5U));
+    LATTER_CHECK(std::strcmp(dirty, "ab") == 0);
+
+    // Invalid lead byte 0xC3 followed by \" must preserve the escaped quote without swallowing '\'
+    char out2[16];
+    std::memset(out2, 0xAA, sizeof(out2));
+    JsonCursor c2("\"\xC3\\\"ok\"");
+    LATTER_CHECK(c2.read_bounded_cstr(out2, 13U));
+    LATTER_CHECK(std::string_view(out2) == "\xC3\"ok");
+  }
+
+  // M-3: malformed single-frame payload must NOT poison (epoch, rev) for a subsequent valid retry
+  {
+    reset_all_proto_rev_guards();
+    weather_state() = WeatherState{};
+    // Malformed data object (temperature is an object, causing parse failure) with e=7, r=3
+    LATTER_CHECK(!parse_proto_weather_payload(R"({"v":1,"e":7,"r":3,"d":{"temperature":{}}})"));
+    // Valid retry with the SAME (e=7, r=3) must now succeed!
+    LATTER_CHECK(parse_proto_weather_payload(
+        R"({"v":1,"e":7,"r":3,"d":{"temperature":72.5,"condition":"sunny","sun_state":"above_horizon"}})"));
+    LATTER_CHECK(weather_state().condition == "sunny");
+    reset_all_proto_rev_guards();
+  }
 }
 
 }  // namespace
