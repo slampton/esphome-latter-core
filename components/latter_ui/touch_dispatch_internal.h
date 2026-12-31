@@ -356,6 +356,18 @@ inline int32_t resolve_touch_today_ymd(const UiTouchRuntime &rt) noexcept {
   return 20260101;
 }
 
+inline constexpr uint32_t kTimeoutRemoteDpadRepeatId = 0x4C410007U;
+
+inline latter_core::BrowseSlotItem *find_area_entity_slot_by_id(
+    latter_core::DeviceRuntimeState &rs, std::string_view entity_id) {
+  if (entity_id.empty()) return nullptr;
+  latter_core::BrowseSlotItem *slots = rs.area_entity_slots();
+  for (size_t i = 0; i < latter_core::DeviceRuntimeState::kCardSlotsPerPage; ++i) {
+    if (slots[i].id == entity_id) return &slots[i];
+  }
+  return nullptr;
+}
+
 int fetch_music_browse_for_current_view(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
 void fetch_area_entities_browse();
 void fetch_area_list_browse();

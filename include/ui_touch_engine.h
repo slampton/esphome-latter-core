@@ -680,6 +680,19 @@ class TouchGestureEngine {
   static int fetch_music_browse_for_current_view_(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
   static void do_fetch_area_browse_();
   static void do_fetch_area_list_browse_();
+  static bool open_entity_inspector_from_shortcut_(const latter_core::ShortcutItem &item,
+                                                   latter_core::ShortcutOrigin origin,
+                                                   latter_core::DeviceRuntimeState &rs,
+                                                   const UiTouchRuntime &rt,
+                                                   uint32_t now_ms);
+  static bool open_music_row_action_sheet_(int slot_idx, latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
+  static void do_music_toggle_mute_(const UiTouchRuntime &rt,
+                                    uint32_t now_ms, bool from_popover);
+  static int remote_key_for_widget_(uint16_t wid) noexcept;
+  static void do_remote_send_key_(int key_idx, int target_slot, bool long_press = false,
+                                  uint32_t now_override_ms = 0U);
+  static void do_remote_toggle_mute_(int act_slot, const UiTouchRuntime &rt,
+                                     uint32_t now_ms, bool from_popover);
 
  private:
   friend struct UiTouchRuntime;
@@ -751,11 +764,6 @@ class TouchGestureEngine {
                                       latter_core::DeviceRuntimeState &rs,
                                       const UiTouchRuntime &rt,
                                       uint32_t now_ms);
-  static bool open_entity_inspector_from_shortcut_(const latter_core::ShortcutItem &item,
-                                                   latter_core::ShortcutOrigin origin,
-                                                   latter_core::DeviceRuntimeState &rs,
-                                                   const UiTouchRuntime &rt,
-                                                   uint32_t now_ms);
   static void launch_dock_app_(int chosen_app, latter_core::DeviceRuntimeState &rs,
                                const UiTouchRuntime &rt, uint32_t now_ms);
   static void enter_settings_route_(latter_core::RouteId route_id,
@@ -781,13 +789,10 @@ class TouchGestureEngine {
                                         bool radio_mode, latter_core::DeviceRuntimeState &rs,
                                         uint32_t now_ms);
   static std::string resolve_music_speaker_entity_(const latter_core::DeviceRuntimeState &rs);
-  static bool open_music_row_action_sheet_(int slot_idx, latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
   static bool handle_music_back_step_(latter_core::DeviceRuntimeState &rs, const UiTouchRuntime &rt,
                                       uint32_t now_ms);
   static void do_music_step_volume_(int dir, const UiTouchRuntime &rt,
                                     uint32_t now_ms, bool from_render_frame = false);
-  static void do_music_toggle_mute_(const UiTouchRuntime &rt,
-                                    uint32_t now_ms, bool from_popover);
   static void enter_home_hub_tab_(int target_tab, latter_core::DeviceRuntimeState &rs,
                                   const UiTouchRuntime &rt, uint32_t now_ms);
   static const HomeActivityItem *resolve_home_activities_(
@@ -795,13 +800,8 @@ class TouchGestureEngine {
       const latter_core::PersistedDevicePrefs &prefs,
       const UiTouchRuntime &rt, int &out_count,
       std::vector<HomeActivityItem> &fallback_buf);
-  static int remote_key_for_widget_(uint16_t wid) noexcept;
-  static void do_remote_send_key_(int key_idx, int target_slot, bool long_press = false,
-                                  uint32_t now_override_ms = 0U);
   static void do_remote_step_volume_(int dir, int act_slot, const UiTouchRuntime &rt,
                                      uint32_t now_ms, bool from_render_frame = false);
-  static void do_remote_toggle_mute_(int act_slot, const UiTouchRuntime &rt,
-                                     uint32_t now_ms, bool from_popover);
 
   UiTouchRuntime rt_{};
   uint32_t last_touch_activity_ms_{0};

@@ -53,6 +53,9 @@ class ClockAppModule final : public IApp {
     for (char c : sim_sv) ch = (ch ^ static_cast<unsigned char>(c)) * 16777619U;
     return ch | 1U;
   }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    return ctx.prefs().show_clock_seconds;
+  }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_clock_page(it, ctx);
   }

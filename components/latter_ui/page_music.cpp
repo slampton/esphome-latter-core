@@ -1676,10 +1676,171 @@ class MusicAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = ((static_cast<int>(rs.music.view) & 0x07) << 5) |
+              ((static_cast<int>(rs.music.drilldown) & 0x07) << 2) |
+              (static_cast<int>(rs.music.takeover) & 0x03);
+    out_drill = 0;
+    if ((rs.music.view == MusicView::LIBRARY &&
+         rs.music.drilldown == MusicDrilldown::LIB_LIST) ||
+        (rs.music.view == MusicView::TRACK &&
+         rs.music.drilldown == MusicDrilldown::TRACK_ALBUM)) {
+      for (char ch : rs.music.selected_category_mode) {
+        out_drill = ((out_drill * 31) + static_cast<unsigned char>(ch)) & 0x7F;
+      }
+    } else {
+      out_drill = rs.music.mode_bar_win_start & 0x7F;
+    }
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &ms = media_state();
+    const auto &prefs = ctx.prefs();
+    if (dirty_band().last_page != PageId::MUSIC) {
+      last_np_pos_sec_ = 0xFFFFFFFFU;
+      last_np_dur_sec_ = -1;
+      last_audio_vol_pct_ = -1;
+    }
+    const bool is_playing_eff =
+        is_music_playing_effective(!ms.is_local, ctx.local_media_playing, ms.state, ctx.now_ms);
+    if (rs.music.takeover == MusicTakeover::VOLUME) {
+      last_np_pos_sec_ = 0xFFFFFFFFU;
+      last_np_dur_sec_ = -1;
+      if (rs.music.takeover_interacted_ms > 0U &&
+          monotonic_elapsed_ms(ctx.now_ms, rs.music.takeover_interacted_ms) >= 4800U) {
+        return true;
+      }
+      const int cur_vol =
+          ms.is_local
+              ? (std::clamp(ctx.spk_vol_pct, 0, 100) * 2)
+              : (((ms.media_caps & kMediaCapVolumeHalfStep) != 0U)
+                     ? std::clamp(rs.music.remote_vol_half_pct, 0, 200)
+                     : (std::clamp(rs.music.remote_vol_pct, 0, 100) * 2));
+      const int cur_sub = compute_active_subpage_id(rs);
+      if (dirty_band().last_page != PageId::MUSIC || dirty_band().last_subpage != cur_sub ||
+          last_audio_vol_pct_ < 0) {
+        last_audio_vol_pct_ = cur_vol;
+        return false;
+      }
+      if (cur_vol != last_audio_vol_pct_) {
+        last_audio_vol_pct_ = cur_vol;
+        const bool dock_or_scroll =
+            rs.nav.menu_scroll_active ||
+            any_dock_anim_active(PageId::MUSIC, 0, ctx.now_ms) ||
+            any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
+        if (dock_or_scroll) return true;
+        int vy0 = 0, vy1 = SCREEN_H - 1;
+        music_volume_dirty_band(vy0, vy1);
+        mark_dirty_band(vy0, vy1);
+      }
+      return false;
+    }
+    last_audio_vol_pct_ = -1;
+    if (rs.music.view == MusicView::LYRICS && rs.music.drilldown == MusicDrilldown::NONE) {
+      last_np_pos_sec_ = 0xFFFFFFFFU;
+      last_np_dur_sec_ = -1;
+      return is_music_lyrics_anim_active(ctx.now_ms, ctx.local_media_playing);
+    }
+    if (rs.music.view == MusicView::NOW_PLAYING && rs.music.drilldown == MusicDrilldown::NONE) {
+      if (rs.music.takeover == MusicTakeover::SCRUB) {
+        if (rs.music.takeover_interacted_ms > 0U &&
+            monotonic_elapsed_ms(ctx.now_ms, rs.music.takeover_interacted_ms) >= 4800U) {
+          return true;
+        }
+        if (is_playing_eff) {
+          const uint32_t cur_pos_sec = ms.interpolated_position_ms(ctx.now_ms) / 1000U;
+          if (cur_pos_sec != last_np_pos_sec_) {
+            last_np_pos_sec_ = cur_pos_sec;
+            const auto sg = compute_music_scrub_geom(
+                SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
+                LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
+            mark_dirty_band(std::max(0, sg.hdr_time_y - dp_px(16)),
+                            std::min(SCREEN_H - 1, sg.slider_y0 + sg.slider_h + dp_px(6)));
+          }
+        }
+        return false;
+      }
+      if (rs.music.takeover != MusicTakeover::NONE) {
+        last_np_pos_sec_ = 0xFFFFFFFFU;
+        last_np_dur_sec_ = -1;
+        return false;
+      }
+      const UiStrView ov_opt = ctx.music_overlay_style_opt.empty()
+                                   ? UiStrView(pref_music_overlay_style_cstr(prefs))
+                                   : ctx.music_overlay_style_opt;
+      const bool always_vis = (ov_opt == "Always Visible");
+      const bool show_controls = always_vis || rs.music.hud_active;
+      const bool show_metadata = always_vis || (ov_opt == "Art + Metadata") || rs.music.hud_active;
+      if (!show_metadata && !show_controls) {
+        last_np_pos_sec_ = 0xFFFFFFFFU;
+        last_np_dur_sec_ = -1;
+        return false;
+      }
+      const uint32_t cur_pos_sec = ms.interpolated_position_ms(ctx.now_ms) / 1000U;
+      const int cur_dur_sec = (ms.duration > 0.0f && !std::isnan(ms.duration))
+                                  ? static_cast<int>(ms.duration + 0.5f)
+                                  : 0;
+      const int cur_sub = compute_active_subpage_id(rs);
+      if (dirty_band().last_page != PageId::MUSIC || dirty_band().last_subpage != cur_sub ||
+          last_np_pos_sec_ == 0xFFFFFFFFU) {
+        last_np_pos_sec_ = cur_pos_sec;
+        last_np_dur_sec_ = cur_dur_sec;
+        return false;
+      }
+      if (cur_pos_sec != last_np_pos_sec_ || cur_dur_sec != last_np_dur_sec_) {
+        last_np_pos_sec_ = cur_pos_sec;
+        last_np_dur_sec_ = cur_dur_sec;
+        const bool dock_or_scroll =
+            rs.nav.menu_scroll_active ||
+            any_dock_anim_active(PageId::MUSIC, 0, ctx.now_ms) ||
+            any_vert_bounce_active(PageId::MUSIC, ctx.now_ms);
+        if (dock_or_scroll) return true;
+        mark_dirty_band(music_metadata_band_y0(), music_metadata_band_y1());
+      }
+      return false;
+    }
+    last_np_pos_sec_ = 0xFFFFFFFFU;
+    last_np_dur_sec_ = -1;
+    return false;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_music_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
   }
+  bool on_long_press(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    if (ev.widget_id >= WidgetId::MODE_BAR_SLOT_BASE &&
+        ev.widget_id < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+        static_cast<int>(ev.param) == kMusicVolumeModeSlot) {
+      if (music_has_mute_cap(media_state())) {
+        const uint32_t tkey = make_tap_target_key(PageId::MUSIC, ev.widget_id, ev.param);
+        if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+          TouchGestureEngine::do_music_toggle_mute_(rt, ev.now_ms, rs.music.takeover == MusicTakeover::VOLUME);
+          return true;
+        }
+      }
+      rt.schedule_disp();
+      return true;
+    }
+    if ((ev.widget_id >= WidgetId::LIST_SLOT_BASE &&
+         ev.widget_id < WidgetId::LIST_SLOT_BASE + kMaxListSlots) ||
+        (ev.widget_id >= WidgetId::MUSIC_ROW_PLAY_BASE &&
+         ev.widget_id < WidgetId::MUSIC_ROW_PLAY_BASE + kMaxListSlots)) {
+      if (TouchGestureEngine::open_music_row_action_sheet_(ev.param, rs, ev.now_ms)) {
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+    }
+    return false;
+  }
+
+ private:
+  mutable uint32_t last_np_pos_sec_{0xFFFFFFFFU};
+  mutable int last_np_dur_sec_{-1};
+  mutable int last_audio_vol_pct_{-1};
 };
 
 }  // namespace

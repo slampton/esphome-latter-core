@@ -415,7 +415,11 @@ void test_music_app_v3_d059() {
     const std::string mu_src = read_repo_file("../../components/latter_ui/page_music.cpp");
 
     const std::string te_src = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-    const std::string comp_src = read_repo_file("../../components/latter_ui/ui_compositor.cpp");
+    const std::string comp_src = read_repo_files({
+        "../../components/latter_ui/ui_compositor.cpp",
+        "../../components/latter_ui/ui_cadence_controller.cpp",
+        "../../components/latter_ui/page_music.cpp",
+    });
     const std::string gfx_art_src = read_repo_files({
         "../../components/latter_ui/ui_gfx.cpp",
         "../../components/latter_ui/ui_gfx_text_art.cpp",
@@ -429,6 +433,9 @@ void test_music_app_v3_d059() {
     const std::string sys_yaml = read_repo_files({
         "../../modules/system_core.yaml",
         "../../components/latter_core/latter_runtime.cpp",
+        "../../components/latter_core/latter_runtime_audio.cpp",
+        "../../components/latter_core/latter_runtime_media.cpp",
+        "../../components/latter_core/latter_runtime_power.cpp",
         "../../components/latter_core/device_sync_controllers.cpp",
     });
 

@@ -643,6 +643,9 @@ void test_frame_cadence_and_typed_prefs() {
   const std::string sys_yaml = read_repo_files({
       "../../modules/system_core.yaml",
       "../../components/latter_core/latter_runtime.cpp",
+      "../../components/latter_core/latter_runtime_audio.cpp",
+      "../../components/latter_core/latter_runtime_media.cpp",
+      "../../components/latter_core/latter_runtime_power.cpp",
   });
   LATTER_CHECK(sys_yaml.find("rt.get_select") == std::string::npos);
   LATTER_CHECK(sys_yaml.find("rt.toggle_switch") == std::string::npos);

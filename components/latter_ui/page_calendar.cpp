@@ -1420,10 +1420,40 @@ class CalendarAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.cal.subpage;
+    out_drill = (rs.cal.drilldown & 0x1F) | (rs.cal.delete_confirm_open ? 0x40 : 0);
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    if (cal_dictation_active(rs)) return true;
+    const int cur_sub = compute_active_subpage_id(rs);
+    const bool fb_vis = is_feedback_active(
+        ctx.now_ms, rs.cal.feedback_ms, kCalFeedbackDurationMs, rs.cal.feedback_text);
+    const bool loading_vis = is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms);
+    if (dirty_band().last_page != PageId::CALENDAR || dirty_band().last_subpage != cur_sub) {
+      last_fb_vis_ = fb_vis;
+      last_loading_ = loading_vis;
+    } else {
+      if (fb_vis != last_fb_vis_) {
+        last_fb_vis_ = fb_vis;
+        if (!fb_vis) mark_dirty_full();
+      }
+      if (loading_vis != last_loading_) {
+        last_loading_ = loading_vis;
+        if (!loading_vis) mark_dirty_full();
+      }
+    }
+    return false;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_time_cal_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
   }
+
+ private:
+  mutable bool last_fb_vis_{false};
+  mutable bool last_loading_{false};
 };
 
 }  // namespace

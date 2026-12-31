@@ -299,11 +299,12 @@ void test_battery_model_and_power_policy() {
   });
   const std::string comp_cpp = read_repo_files({
       "../../components/latter_ui/ui_compositor.cpp",
+      "../../components/latter_ui/ui_cadence_controller.cpp",
       "../../components/latter_ui/overlay_takeover.cpp",
   });
   const std::string ui_bridge_h = read_repo_file("../../components/latter_ui/latter_ui_bridge.h");
   const std::string ui_bridge_cpp = read_repo_file("../../components/latter_ui/latter_ui_bridge.cpp");
-  const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string weather_cpp = read_repo_files({
       "../../components/latter_ui/page_weather.cpp",
       "../../components/latter_ui/weather_sky_fx.cpp",
@@ -646,7 +647,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
                                          false, 250000U, true, false, false);
       LATTER_CHECK(!restart_ble.is_active() && !restart_ble.is_transport_up() && restart_ble.disables == dis_before + 1);
     }
-    const std::string rt_cpp_pol = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    const std::string rt_cpp_pol = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
     const std::string rt_h_pol = read_repo_file("../../components/latter_core/latter_runtime.h");
     const std::string radio_policy_h = read_repo_file("../../include/hal_radio_policy.h");
     LATTER_CHECK(rt_cpp_pol.find("ha_link_settling_active(") != std::string::npos);
@@ -853,7 +854,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
   const std::string touch_all_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
   const std::string touch_h = read_repo_file("../../include/hal_touch.h");
   const std::string touch_hal_cpp = read_repo_file("../../components/latter_core/touch_hal.cpp");
-  const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string pwr_cpp = read_repo_file("../../components/latter_core/pm_light_sleep.cpp");
 
   const auto on_up_pos = touch_eng_cpp.find("void TouchGestureEngine::on_touch_up(");
@@ -1181,7 +1182,7 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(latter_core::area_ctx_state().wallpaper_url.empty());
   LATTER_CHECK(latter_core::weather_state().sun_state.empty());
 
-  const std::string rt_cpp_hb = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp_hb = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   LATTER_CHECK(rt_cpp_hb.find("save_hibernate_snapshot();") != std::string::npos);
   LATTER_CHECK(rt_cpp_hb.find("reconcile_bedtime_schedule_hour(") != std::string::npos);
   LATTER_CHECK(rt_cpp_hb.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
@@ -1552,10 +1553,13 @@ void test_phase4_audio_session_and_music_pause_timeout() {
   ctrl.preempt_for_alert(520000U);
   LATTER_CHECK(ctrl.phase() == AudioSessionPhase::AlertRinging);
 
-  const std::string rt_cpp_av = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp_av = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string home_cpp = read_repo_file("../../components/latter_ui/page_home.cpp");
   const std::string touch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-  const std::string comp_cpp = read_repo_file("../../components/latter_ui/ui_compositor.cpp");
+  const std::string comp_cpp = read_repo_files({
+      "../../components/latter_ui/ui_compositor.cpp",
+      "../../components/latter_ui/ui_cadence_controller.cpp",
+  });
 
   LATTER_CHECK(rt_cpp_av.find("LatterRuntime::preempt_va_for_alert(") != std::string::npos);
   LATTER_CHECK(comp_cpp.find("paused_music_expiry_due_ms(") != std::string::npos);
@@ -1596,7 +1600,7 @@ void test_panel_dcs_timeout_isolation_and_wake_grace() {
   grace.arm(0xFFFFFFFFU - 599U, 600U);
   LATTER_CHECK(grace.until_ms == 1U && grace.active(0xFFFFFFFFU) && grace.active(0U) && !grace.active(1U));
 
-  const std::string rt_cpp_dcs = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp_dcs = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string rt_h_dcs = read_repo_file("../../components/latter_core/latter_runtime.h");
   const std::string pm_cpp = read_repo_glob("../../components/latter_core", "pm_", ".cpp");
 
@@ -1879,7 +1883,7 @@ void test_display_lifecycle_controller() {
     const std::string w2_va = read_repo_file("../../modules/voice_assistant.yaml");
     const std::string w2_ap = read_repo_file("../../modules/audio_pipeline.yaml");
     const std::string w2_dp = read_repo_file("../../modules/display_pipeline.yaml");
-    const std::string w2_rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    const std::string w2_rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
     const std::string w2_bridge = read_repo_file("../../include/esphome_bridge.h");
     const std::string w2_touch_h = read_repo_file("../../include/ui_touch_engine.h");
     const std::string w2_all_mods = w2_sys + w2_batt + w2_va + w2_ap + w2_dp;
@@ -2039,7 +2043,7 @@ void test_audio_path_and_intercom_arbitrator() {
       "../../modules/audio_pipeline.yaml",
       "../../modules/voice_assistant.yaml",
   });
-  const std::string rt_cpp_ic = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp_ic = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   LATTER_CHECK(av_yaml.find("id: va_echo_gate") == std::string::npos);
   LATTER_CHECK(av_yaml.find("id: send_doorbell_intercom_cmd") == std::string::npos);
   LATTER_CHECK(av_yaml.find("codecs: [FLAC, PCM]") != std::string::npos);
@@ -2118,7 +2122,7 @@ void test_profiler_timer_and_logging_policy() {
   const std::string prof_h = read_repo_file("../../include/latter_prof.h");
   const std::string disp_fw_yaml = read_repo_file("../../modules/latter_display_firmware.yaml");
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
-  const std::string rt_cpp_prof = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string rt_cpp_prof = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string dev_sync_cpp = read_repo_file("../../components/latter_core/device_sync_controllers.cpp");
   const std::string pwr_batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
   const std::string batt_svc_yaml = read_repo_file("../../modules/battery_service.yaml");
@@ -2876,7 +2880,7 @@ void test_compiled_camera_and_power_supervisors() {
     // 12. Track 3.3 + ESPHome 2026.12 platform upgrades: is_played_out(), wake_word_audio, task_core,
     // on_client_synced, api_keepalive, and single-key ESPPreferenceObject::sync()
     {
-      const std::string rt_cpp_t33 = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+      const std::string rt_cpp_t33 = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
       const std::string rt_h_t33 = read_repo_file("../../components/latter_core/latter_runtime.h");
       const std::string audio_pipe_yaml_chk = read_repo_file("../../modules/audio_pipeline.yaml");
       const std::string va_yaml_chk = read_repo_file("../../modules/voice_assistant.yaml");

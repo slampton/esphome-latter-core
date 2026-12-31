@@ -1197,6 +1197,10 @@ class GamesAppModule final : public IApp {
 #endif
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.active_game;
+    out_drill = 0;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_cameras_games_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);

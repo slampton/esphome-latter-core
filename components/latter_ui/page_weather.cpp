@@ -1115,6 +1115,10 @@ class WeatherAppModule final : public IApp {
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_weather_page(it, ctx);
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.sky_weather_subpage;
+    out_drill = 0;
+  }
   bool on_hit(const HitEvent &ev) override {
     if (ev.engine == nullptr) return false;
     auto &rs = runtime_state();

@@ -45,6 +45,7 @@ struct HitEvent {
   uint16_t widget_id{0U};
   bool is_long_press{false};
   TouchGestureEngine *engine{nullptr};
+  int16_t param{0};
 };
 
 struct PinchEvent {
@@ -125,12 +126,26 @@ class IApp {
   virtual void on_sleep_teardown() noexcept {}
   virtual void evict_psram() noexcept {}
 
-  // Per-app monotonic state revision & rendering
+  // Per-app monotonic state revision, live-second cadence & rendering
   virtual uint32_t state_rev(const UiFrameContext &ctx) const noexcept = 0;
+  virtual bool live_sec_active(const UiFrameContext &ctx) const noexcept {
+    (void)ctx;
+    return false;
+  }
   virtual void render(Rgb565Surface &it, const UiFrameContext &ctx) = 0;
 
-  // Per-app input dispatch
+  // Per-app touch context & input dispatch
+  virtual void touch_context_bits(const latter_core::DeviceRuntimeState &rs,
+                                  int &out_sub, int &out_drill) const noexcept {
+    (void)rs;
+    out_sub = 0;
+    out_drill = 0;
+  }
   virtual bool on_hit(const HitEvent &ev) {
+    (void)ev;
+    return false;
+  }
+  virtual bool on_long_press(const HitEvent &ev) {
     (void)ev;
     return false;
   }

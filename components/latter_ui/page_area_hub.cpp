@@ -1173,10 +1173,53 @@ class AreaAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.area_subpage;
+    out_drill = ((rs.area.browse_mode == "areas") ? 1 : 0) |
+                ((rs.area.more_cat_page & 0x07) << 1);
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const bool on_light_sliders =
+        (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL &&
+         rs.area.light_insp_domain == "light" &&
+         rs.area.light_insp_mode == 1);
+    if (!on_light_sliders) {
+      last_light_kelvin_ = -1;
+      last_light_bri_pct_ = -1;
+      return false;
+    }
+    const int cur_k = std::clamp(rs.area.light_insp_kelvin, kLightKelvinMin, kLightKelvinMax);
+    const int cur_b = std::clamp(rs.area.light_insp_bri_pct, 0, 100);
+    const int cur_sub = compute_active_subpage_id(rs);
+    if (dirty_band().last_page != PageId::AREA || dirty_band().last_subpage != cur_sub ||
+        last_light_kelvin_ < 0 || last_light_bri_pct_ < 0) {
+      last_light_kelvin_ = cur_k;
+      last_light_bri_pct_ = cur_b;
+      return false;
+    }
+    if (cur_k != last_light_kelvin_) {
+      last_light_kelvin_ = cur_k;
+      int ly0 = 0, ly1 = SCREEN_H - 1;
+      light_detail_slider_dirty_band(ly0, ly1);
+      mark_dirty_band(ly0, ly1);
+    }
+    if (cur_b != last_light_bri_pct_) {
+      last_light_bri_pct_ = cur_b;
+      int ly0 = 0, ly1 = SCREEN_H - 1;
+      light_detail_slider_dirty_band(ly0, ly1);
+      mark_dirty_band(ly0, ly1);
+    }
+    return false;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
   }
+
+ private:
+  mutable int last_light_kelvin_{-1};
+  mutable int last_light_bri_pct_{-1};
 };
 
 }  // namespace

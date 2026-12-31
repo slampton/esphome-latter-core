@@ -1019,6 +1019,19 @@ class CamerasAppModule final : public IApp {
     ev.rt->schedule_disp();
     return true;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.cameras.tab;
+    out_drill = (rs.cameras.hud_active ? 1 : 0) |
+                (rs.cameras.quick_reply_open ? 2 : 0) |
+                (((rs.cameras.quick_reply_open ? rs.cameras.quick_reply_page
+                                               : rs.cameras.grid_page) & 0x07) << 2);
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    return is_camera_view_active(rs) &&
+           rs.cameras.tab == CamerasTab::CAROUSEL &&
+           !rs.cameras.carousel_paused;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_cameras_games_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);

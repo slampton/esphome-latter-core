@@ -43,6 +43,9 @@ ESP32_ONLY_CORE_TUS: Final[frozenset[str]] = frozenset(
         "esphome_bridge.cpp",
         "imu_qmi8658.cpp",
         "latter_runtime.cpp",
+        "latter_runtime_audio.cpp",
+        "latter_runtime_media.cpp",
+        "latter_runtime_power.cpp",
         "touch_hal.cpp",
     }
 )

@@ -813,6 +813,15 @@ class SystemAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.system_menu_mode;
+    out_drill = 0;
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    return rs.nav.system_menu_mode == SystemMenuMode::UPDATE &&
+           rs.nav.update_check_state != static_cast<int>(UpdateCheckState::Idle);
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);

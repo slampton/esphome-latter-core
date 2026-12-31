@@ -816,14 +816,17 @@ def _check_post_wave8_invariants(failures: list[str]) -> None:
             )
 
     audio_pipe = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_pipeline.yaml"))
-    runtime_cpp = _read_opt(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
+    runtime_cpp = "\n".join(
+        _read_opt(p)
+        for p in sorted((ROOT / "components" / "latter_core").glob("latter_runtime*.cpp"))
+    )
     defined_sfx = sorted({int(m.group(1)) for m in re.finditer(r"\bid:\s*sound_sfx_(\d+)\b", audio_pipe)})
     if not defined_sfx:
         failures.append("[GAME SFX PC-04] No sound_sfx_<N> entries found in modules/audio_pipeline.yaml")
         return
     if '"audio-file://sound_sfx_"' not in runtime_cpp or f"<= {max(defined_sfx)}" not in runtime_cpp:
         failures.append(
-            f"[GAME SFX PC-04] components/latter_core/latter_runtime.cpp missing audio-file://sound_sfx_ dispatch or <= {max(defined_sfx)} bound"
+            f"[GAME SFX PC-04] components/latter_core/latter_runtime*.cpp missing audio-file://sound_sfx_ dispatch or <= {max(defined_sfx)} bound"
         )
     game_src = "\n".join(
         strip_cpp_strings_and_comments_cached(ROOT / "components" / "latter_ui" / fn)

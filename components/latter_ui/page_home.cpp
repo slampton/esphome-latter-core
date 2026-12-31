@@ -1679,6 +1679,61 @@ class HomeAppModule final : public IApp {
     sig ^= (dock_vis_bits * 0x85EBCA6BU);
     return sig | 1U;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.home_subpage;
+    out_drill = 0;
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    if (dirty_band().last_page != PageId::HOME || rs.nav.home_subpage != HomeSubpage::MAIN) {
+      last_home_live_sec_sig_ = 0xFFFFFFFFU;
+    }
+    if (ctx.home_wake_greeting &&
+        ((rs.nav.wake_greeting_pending && ctx.now.is_valid()) || is_wake_greeting_visible(ctx.now_ms, true))) {
+      return true;
+    }
+    if (is_doorbell_or_intercom_active()) return true;
+    const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+    bool has_live_timer_or_sw = rs.stopwatch.running || rs.timers.running;
+    for (int i = 0; !has_live_timer_or_sw && i < t_cnt; ++i) {
+      if (rs.timers.slots[i].running) has_live_timer_or_sw = true;
+    }
+    if (!has_live_timer_or_sw) {
+      last_home_live_sec_sig_ = 0xFFFFFFFFU;
+      return false;
+    }
+    if (rs.nav.home_subpage == HomeSubpage::ACTIVITY_OVERLAY) return true;
+    if (rs.nav.home_subpage != HomeSubpage::MAIN) return false;
+    uint32_t cur_sig = 2166136261U;
+    auto mix_u32 = [&](uint32_t v) {
+      cur_sig ^= v;
+      cur_sig *= 16777619U;
+    };
+    if (rs.timers.running) {
+      mix_u32(0x10U);
+      mix_u32(static_cast<uint32_t>(rs.timers.remaining_sec));
+    }
+    for (int i = 0; i < t_cnt; ++i) {
+      if (rs.timers.slots[i].running) {
+        mix_u32(static_cast<uint32_t>(0x20 + i));
+        mix_u32(static_cast<uint32_t>(rs.timers.slots[i].remaining_sec));
+      }
+    }
+    if (rs.stopwatch.running) {
+      const uint32_t sw_el_ms = monotonic_elapsed_ms(ctx.now_ms, rs.stopwatch.start_time_ms);
+      mix_u32(0x40U);
+      mix_u32(sw_el_ms / 1000U);
+    }
+    if (cur_sig == 0xFFFFFFFFU) cur_sig = 0xFFFFFFFEU;
+    if (cur_sig != last_home_live_sec_sig_) {
+      last_home_live_sec_sig_ = cur_sig;
+      int act_y0 = 0, act_y1 = 0;
+      if (home_activity_band(act_y0, act_y1)) {
+        mark_dirty_band(act_y0, act_y1);
+      }
+    }
+    return false;
+  }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_home_page(it, ctx);
   }
@@ -1721,6 +1776,9 @@ class HomeAppModule final : public IApp {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
   }
+
+ private:
+  mutable uint32_t last_home_live_sec_sig_{0xFFFFFFFFU};
 };
 
 }  // namespace

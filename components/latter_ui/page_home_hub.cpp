@@ -1098,6 +1098,30 @@ class HomeHubAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = home_hub_tab();
+    const int ic_pg = (rs.intercom.subtab == 0) ? rs.intercom.peer_page
+                                                : home_hub_state().broadcast_page;
+    out_drill = (home_hub_state().more_open ? 1 : 0) |
+                ((rs.intercom.subtab & 1) << 1) |
+                (rs.intercom.broadcast_dictation_active ? 4 : 0) |
+                (((out_sub == HomeHubTab::INTERCOM ? ic_pg
+                                                   : home_hub_state().entry_page) & 0x0F) << 3);
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    const auto &hub = home_hub_state();
+    const auto *active_al = hub.active_alarm();
+    const std::string_view hub_al_state =
+        (active_al != nullptr) ? std::string_view(active_al->state) : std::string_view{};
+    if (home_hub_tab() == HomeHubTab::ALARM &&
+        (rs.area.alarm_state == "arming" || rs.area.alarm_state == "pending" ||
+         rs.area.alarm_state == "triggered" || hub_al_state == "arming" ||
+         hub_al_state == "pending" || hub_al_state == "triggered")) {
+      return true;
+    }
+    return home_hub_tab() == HomeHubTab::INTERCOM && rs.intercom.broadcast_dictation_active;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);

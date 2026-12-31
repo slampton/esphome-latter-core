@@ -42,7 +42,7 @@ ALLOWED_PM_APPLY_CPP_OWNERS: Final[frozenset[str]] = frozenset(
     {"components/latter_core/pm_light_sleep.cpp"}
 )
 ALLOWED_HAL_POWER_APPLY_OWNERS: Final[frozenset[str]] = frozenset(
-    {"components/latter_core/latter_runtime.cpp"}
+    {"components/latter_core/latter_runtime_power.cpp"}
 )
 _DEFINES_CACHE: dict[Path, bool] = {}
 _DEFINES_CACHE_LOCK = threading.Lock()
@@ -632,10 +632,13 @@ def verify_board_hal_and_security(failures: list[str]) -> None:
         failures.append("[SOUND FILES] modules/audio_*.yaml must reference sounds/${audio_out_rate}/*.flac (no .wav)")
     if "rtttl:" in audio_combined:
         failures.append("[NO RTTTL] modules/audio_*.yaml + voice_assistant.yaml must not declare rtttl")
-    rt_cpp_txt = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
+    rt_cpp_txt = "\n".join(
+        read_text_cached(p)
+        for p in sorted((ROOT / "components" / "latter_core").glob("latter_runtime*.cpp"))
+    )
     if "play_alarm_sound" not in rt_cpp_txt or "resume_music_after_va" not in rt_cpp_txt:
         failures.append(
-            "[VOICE LIFECYCLE] components/latter_core/latter_runtime.cpp missing play_alarm_sound or resume_music_after_va"
+            "[VOICE LIFECYCLE] components/latter_core/latter_runtime*.cpp missing play_alarm_sound or resume_music_after_va"
         )
 
     board_files = sorted((ROOT / "boards").glob("*.yaml"))

@@ -168,9 +168,29 @@ class PinnedAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.pinned_menu_page;
+    out_drill = (rs.nav.pinned_return_page >= 0) ? 1 : 0;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+  }
+  bool on_long_press(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    if (ev.widget_id >= WidgetId::PINNED_CARD_BASE &&
+        ev.widget_id < WidgetId::PINNED_CARD_BASE + 16) {
+      const auto &sc = shortcuts_state();
+      const int idx = static_cast<int>(ev.param);
+      if (idx >= 0 && static_cast<size_t>(idx) < sc.pinned_items.size()) {
+        const ShortcutItem item_copy = sc.pinned_items[static_cast<size_t>(idx)];
+        if (item_copy.kind == ShortcutKind::ENTITY && item_copy.state != 2) {
+          return TouchGestureEngine::open_entity_inspector_from_shortcut_(
+              item_copy, ShortcutOrigin::PINNED_APP, runtime_state(), ev.engine->runtime(), ev.now_ms);
+        }
+      }
+    }
+    return false;
   }
 };
 

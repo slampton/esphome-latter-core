@@ -975,7 +975,7 @@ void test_sram_psram_budget_and_http_stall_guards() {
       "../../components/latter_ui/ui_widgets.cpp",
       "../../components/latter_ui/ui_widgets_icons_chrome.cpp",
   });
-  const std::string pm_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+  const std::string pm_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
   const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
   LATTER_CHECK(gfx_src.find("sample_surface ? sample_glass_mean(") != std::string::npos);
   LATTER_CHECK(wid_src.find("resolve_styled_glass(") != std::string::npos);
@@ -1124,7 +1124,7 @@ void test_proto_wire_escaping_and_base_fold() {
   // 8. Native LatterRuntime migration & zero-legacy source invariants
   {
     const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
-    const std::string rt_cpp = read_repo_file("../../components/latter_core/latter_runtime.cpp");
+    const std::string rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
     const std::string batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
     LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026123008L") != std::string::npos);
     LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);

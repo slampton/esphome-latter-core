@@ -1139,6 +1139,36 @@ class TimeAppModule final : public IApp {
     }
     return false;
   }
+  void touch_context_bits(const DeviceRuntimeState &rs, int &out_sub, int &out_drill) const noexcept override {
+    out_sub = rs.nav.time_subpage;
+    out_drill = 0;
+    if (out_sub == 1 && rs.timers.view_slot > 0) {
+      out_drill = rs.timers.view_slot;
+    } else if (out_sub == 2 && rs.alarms.edit_idx > 0) {
+      out_drill = rs.alarms.edit_idx;
+    }
+  }
+  bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
+    const auto &rs = ctx.state();
+    if (rs.nav.time_subpage == TimeSubpage::CLOCK) return true;
+    if (rs.nav.time_subpage == TimeSubpage::ALARMS) {
+      const uint32_t now_ep = ctx.now.is_valid()
+                                  ? static_cast<uint32_t>(ctx.now.timestamp)
+                                  : (ctx.now_ms / 1000U);
+      return rs.alarms.snooze_until > now_ep &&
+             (rs.alarms.snooze_until - now_ep) <= 86400U;
+    }
+    if (rs.nav.time_subpage == TimeSubpage::TIMERS) {
+      if (rs.timers.running) return true;
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      for (int i = 0; i < t_cnt; ++i) {
+        if (rs.timers.slots[i].running) return true;
+      }
+      return false;
+    }
+    if (rs.nav.time_subpage == TimeSubpage::STOPWATCH) return rs.stopwatch.running;
+    return false;
+  }
   bool on_hit(const HitEvent &ev) override {
     return ev.engine != nullptr &&
            ev.engine->handle_tap_time_cal_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);

@@ -808,6 +808,9 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   const std::string sys_yaml = read_repo_files({
       "../../modules/system_core.yaml",
       "../../components/latter_core/latter_runtime.cpp",
+      "../../components/latter_core/latter_runtime_audio.cpp",
+      "../../components/latter_core/latter_runtime_media.cpp",
+      "../../components/latter_core/latter_runtime_power.cpp",
       "../../components/latter_core/device_sync_controllers.cpp",
   });
   const std::string tools_cpp = read_repo_file("../../components/latter_ui/page_tools.cpp");
