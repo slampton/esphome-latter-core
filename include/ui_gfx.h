@@ -727,10 +727,44 @@ struct AaRoundRect {
     return true;
   }
 
-  int coverage(int px, float dy) const {
+  bool row_rel(int local_y, float &dy, int &ds0, int &ds1, int &de0, int &de1) const noexcept {
+    const int h_box = y_end - y0;
+    const int rel_last = x_last - x0;
+    if (local_y < 0 || local_y >= h_box || rel_last < 0) return false;
+    const float yc = static_cast<float>(local_y) + 0.5f;
+    const float h_f = static_cast<float>(h_box);
+    const float w_f = static_cast<float>(rel_last + 1);
+    dy = 0.0f;
+    if (yc < rad) dy = rad - yc;
+    else if (yc > h_f - rad) dy = yc - (h_f - rad);
+    ds0 = 0;
+    ds1 = rel_last;
+    de0 = 0;
+    de1 = rel_last;
+    if (dy <= 0.0f || rad <= 0.0f) return true;
+    if (dy >= r_out) return false;
+    const float xo = std::sqrt(r_out * r_out - dy * dy);
+    de0 = std::max(0, static_cast<int>(std::floor(rad - xo - 0.5f)));
+    de1 = std::min(rel_last, static_cast<int>(std::ceil((w_f - rad) + xo - 0.5f)));
+    if (dy < r_in) {
+      const float xi = std::sqrt(r_in * r_in - dy * dy);
+      ds0 = std::max(de0, static_cast<int>(std::ceil(rad - xi - 0.5f)));
+      ds1 = std::min(de1, static_cast<int>(std::floor((w_f - rad) + xi - 0.5f)));
+    } else {
+      ds0 = de1 + 1;
+      ds1 = de1;
+    }
+    return true;
+  }
+
+  int coverage_precomp(int px, float dy2_m_rad2) const noexcept {
     const float xc = static_cast<float>(px) + 0.5f;
     const float ox = std::max(0.0f, std::max(cxl - xc, xc - cxr));
-    return aa_coverage_8(0.5f - (ox * ox + dy * dy - rad2) * inv2r);
+    return aa_coverage_8(0.5f - (ox * ox + dy2_m_rad2) * inv2r);
+  }
+
+  int coverage(int px, float dy) const {
+    return coverage_precomp(px, dy * dy - rad2);
   }
 };
 
@@ -1125,8 +1159,18 @@ void evict_registered_psram_caches() noexcept;
 inline void prepare_online_art_psram_if_cold(bool already_loaded) noexcept {
 #if LATTER_PSRAM_MB < 16
   if (!already_loaded) {
-    art_canvas_drop_all();
-    evict_registered_psram_caches();
+    const size_t frame_bytes =
+        static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
+    if (psram_headroom_below(frame_bytes + 512U * 1024U, frame_bytes + 64U * 1024U)) {
+      art_canvas_trim_to_one();
+      evict_heavy_psram_caches();
+    }
+    if (psram_headroom_below(frame_bytes + 256U * 1024U, frame_bytes + 64U * 1024U)) {
+      art_canvas_drop_all();
+    }
+    if (psram_headroom_below(frame_bytes + 128U * 1024U, frame_bytes + 32U * 1024U)) {
+      evict_registered_psram_caches();
+    }
   }
 #else
   (void)already_loaded;

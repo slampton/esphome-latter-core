@@ -7242,6 +7242,220 @@ void test_p4_telemetry_perf_fixes_9geom() {
   reset_runtime_state();
 }
 
+void test_pocket_s3_perf_and_stagger_regressions_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Headroom-gated prepare_online_art_psram_if_cold():
+  //    Under healthy PSRAM headroom, cold art fetch must NOT evict heavy or light caches (e.g. cloud bank).
+  //    Under low headroom, the 3-tier ladder runs and reclaims both heavy and light caches.
+  {
+    static int s_probe_heavy = 0;
+    static int s_probe_light = 0;
+    auto probe_heavy = +[]() noexcept { ++s_probe_heavy; };
+    auto probe_light = +[]() noexcept { ++s_probe_light; };
+    (void)register_psram_cache_evictor(probe_heavy, true);
+    (void)register_psram_cache_evictor(probe_light, false);
+
+    s_probe_heavy = 0;
+    s_probe_light = 0;
+    set_host_psram_low_headroom_for_test(false);
+    prepare_online_art_psram_if_cold(false);
+    LATTER_CHECK(s_probe_heavy == 0 && s_probe_light == 0);
+
+    set_host_psram_low_headroom_for_test(true);
+    prepare_online_art_psram_if_cold(false);
+#if LATTER_PSRAM_MB < 16
+    LATTER_CHECK(s_probe_heavy >= 1 && s_probe_light >= 1);
+#else
+    LATTER_CHECK(s_probe_heavy == 0 && s_probe_light == 0);
+#endif
+    set_host_psram_low_headroom_for_test(false);
+  }
+
+  // 2. Volumetric VA (Nebula & Solaris) angular LUT + separable CPU upscale + Mode-2 big-endian S3 parity.
+  {
+    HostSurfaceFixture fix{};
+    const int saved_endian = active_frame_endian_mode();
+    SystemTakeoverState st{};
+    st.cx = SCREEN_CX;
+    st.cy = SCREEN_CY;
+    st.now_ms = 80000U;
+    st.va_active = true;
+    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+    st.col_white = UiColor{255, 255, 255};
+    st.col_solaris_gold = UiColor{255, 220, 30};
+
+    auto decode_frame = [&](int mode, std::vector<uint16_t> &out) {
+      out.resize(fix.pixels.size());
+      for (size_t i = 0U; i < fix.pixels.size(); ++i) {
+        out[i] = (mode == 2) ? decode_hw_rgb565_mode<2>(fix.pixels[i])
+                             : ((mode == 3) ? decode_hw_rgb565_mode<3>(fix.pixels[i])
+                                            : decode_hw_rgb565_mode<1>(fix.pixels[i]));
+      }
+    };
+
+    uint32_t seq_base_ms = 200000U;
+    for (const char *prof : {"Nebula", "Solaris"}) {
+      st.va_visual_profile_opt = prof;
+      for (int stage = 0; stage < 4; ++stage) {
+        st.va_vad_active = (stage == 1);
+        st.va_status_text = (stage == 2) ? "Thinking..." : ((stage == 3) ? "Responding..." : "Listening...");
+        st.va_tts_received = (stage == 3);
+
+        auto render_mode_sequence = [&](int mode, std::vector<uint16_t> &out) {
+          release_va_overlay_buffers();
+          fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+          // Jump > 350 ms so gap_reset zeroes static VA accumulators deterministically, then step 4 frames
+          seq_base_ms += 1000U;
+          for (int step = 0; step < 4; ++step) {
+            st.now_ms = seq_base_ms + static_cast<uint32_t>(step) * 60U;
+            fix.fill(0U);
+            frame_base_begin();
+            render_voice_assistant_overlay(fix.surf, st);
+          }
+          decode_frame(mode, out);
+        };
+
+        std::vector<uint16_t> ref_m1;
+        render_mode_sequence(1, ref_m1);
+        size_t lit = 0U;
+        for (size_t i = 0U; i < ref_m1.size(); i += 7U) {
+          if (ref_m1[i] != 0U) ++lit;
+        }
+        LATTER_CHECK(lit > 64U);
+
+        // Render Mode 2 (big-endian SPI S3) and Mode 3 (BR-swapped) and verify bit-exact decoded parity
+        for (int mode : {2, 3}) {
+          std::vector<uint16_t> cmp;
+          render_mode_sequence(mode, cmp);
+#if !LATTER_FB_PPA
+          LATTER_CHECK(cmp == ref_m1);
+#else
+          size_t cmp_lit = 0U;
+          for (size_t i = 0U; i < cmp.size(); i += 7U) {
+            if (cmp[i] != 0U) ++cmp_lit;
+          }
+          LATTER_CHECK(cmp_lit > 64U);
+#endif
+        }
+      }
+    }
+    active_frame_endian_mode() = saved_endian;
+    release_va_overlay_buffers();
+  }
+
+  // 3. Cross-call relative-x0 glass corner cache & narrow-rim inline blend parity across shifted orbs and size switches.
+  {
+    HostSurfaceFixture fix{};
+    const int saved_endian = active_frame_endian_mode();
+    const UiColor bg_c{28, 44, 70};
+    const UiColor rim_c{214, 228, 250};
+    const UiColor fill_c{16, 22, 34};
+
+    for (int mode : {1, 2, 3}) {
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      const uint16_t bg_hw = encode_hw_rgb565(bg_c);
+      struct Box { int x, y, w, h; float rad, rad_in; };
+      const Box seq[] = {
+          {24, 30, 55, 55, 27.5f, 26.5f},   // Orb 1 (populates 55x55 corner cache)
+          {92, 30, 55, 55, 27.5f, 26.5f},   // Orb 2 (cross-call x0-shifted cache hit)
+          {160, 44, 55, 55, 27.5f, 26.5f},  // Orb 3 (cross-call x0+y0-shifted cache hit)
+          {40, 120, 160, 44, 22.0f, 21.0f}, // Wide pill (invalidates cache key cleanly)
+          {220, 30, 55, 55, 27.5f, 26.5f},  // Back to 55x55 orb (re-populates cleanly)
+      };
+      for (const Box &b : seq) {
+        if (b.x + b.w > SCREEN_W || b.y + b.h > SCREEN_H) continue;
+        fix.fill(bg_hw);
+        dirty_band() = DirtyBandTracker{};
+        (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
+        frame_base_begin();
+        fill_round_rect_glass(fix.surf, b.x, b.y, b.w, b.h, b.rad, rim_c, 148, 86, 1);
+        fill_round_rect_glass(fix.surf, b.x + 1, b.y + 1, b.w - 2, b.h - 2, b.rad_in, fill_c, 118, 82, 0);
+        const std::vector<uint16_t> ref_two_pass = fix.pixels;
+
+        fix.fill(bg_hw);
+        frame_base_begin();
+        fill_round_rect_glass_rimmed(fix.surf, b.x, b.y, b.w, b.h, b.rad, rim_c, 148, 86, fill_c, 118, 82, b.rad_in);
+        LATTER_CHECK(fix.pixels == ref_two_pass);
+      }
+    }
+    active_frame_endian_mode() = saved_endian;
+  }
+
+  // 4. Staggered cold cloud baking: Frame 1 draws complete sky & flags pending, dock-only clipped
+  //    band preserves pending flag, and Frames 2..4 settle bit-exact with non-staggered full bake.
+  {
+    HostSurfaceFixture fix{};
+    populate_rich_host_state(fix.ctx);
+    auto &rs = runtime_state();
+    const bool prev_usb = rs.hw_usb_connected;
+    rs.hw_usb_connected = true;
+    fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+    const int cel_x = layout().celestial_x;
+    const int cel_y = layout().celestial_y;
+    const uint32_t t0 = 412000U;
+
+    // Non-staggered reference at t0
+    set_cloud_bake_stagger_for_test(false);
+    weather_cloud_cache_drop();
+    sky_base_cache_drop();
+    reset_clip_y_band();
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t0, "partlycloudy", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(!weather_cloud_bake_pending());
+    const std::vector<uint16_t> full_ref = fix.pixels;
+
+    // Cold staggered sequence at identical t0 (frozen sky phase)
+    weather_cloud_cache_drop();
+    set_cloud_bake_stagger_for_test(true);
+    fix.fill(0U);
+    frame_base_begin();
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t0, "partlycloudy", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(weather_cloud_bake_pending());
+    size_t f1_lit = 0U;
+    for (size_t i = 0U; i < fix.pixels.size(); i += 13U) {
+      if (fix.pixels[i] != 0U) ++f1_lit;
+    }
+    LATTER_CHECK(f1_lit > 64U);
+
+    // Dock-only clipped band below calm clouds must NOT bake sprites or clear weather_cloud_bake_pending()
+    frame_base_begin();
+    set_clip_y_band(SCREEN_H - 36, SCREEN_H - 1);
+    render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t0, "partlycloudy", false,
+                                    0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+    LATTER_CHECK(weather_cloud_bake_pending());
+    reset_clip_y_band();
+
+    // Frames 2..4 finish baking remaining 3 cumulus + 1 cirrus archetypes and converge bit-exact
+    int settled_frame = 0;
+    for (int f = 2; f <= 5; ++f) {
+      fix.fill(0U);
+      frame_base_begin();
+      render_weather_motion_wallpaper(fix.surf, fix.ctx.cx, fix.ctx.cy, t0, "partlycloudy", false,
+                                      0.5, cel_x, cel_y, 0.0f, 0.0f, true);
+      if (!weather_cloud_bake_pending()) {
+        settled_frame = f;
+        break;
+      }
+    }
+    LATTER_CHECK(settled_frame == 4);
+    LATTER_CHECK(fix.pixels == full_ref);
+
+    // Dropping cloud cache clears pending flag cleanly
+    weather_cloud_cache_drop();
+    LATTER_CHECK(!weather_cloud_bake_pending());
+    set_cloud_bake_stagger_for_test(false);
+    rs.hw_usb_connected = prev_usb;
+    sky_base_cache_drop();
+  }
+
+  reset_runtime_state();
+}
+
 void run_lpk2_fuzz_tests();
 
 void run_ui_rgb565_5geom_tests() {
@@ -7271,6 +7485,7 @@ void run_ui_rgb565_5geom_tests() {
   test_weather_sky_psram_eviction_uaf_guard_9geom();
   test_inline_icon_standard_and_context_switchers_9geom();
   test_p4_telemetry_perf_fixes_9geom();
+  test_pocket_s3_perf_and_stagger_regressions_9geom();
   run_lpk2_fuzz_tests();
 }
 

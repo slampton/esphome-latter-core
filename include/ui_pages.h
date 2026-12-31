@@ -168,6 +168,10 @@ void render_static_day_night_sky_base(Rgb565Surface &it, int cx, int cy, bool is
 void render_neutral_day_night_sky_base(Rgb565Surface &it, int cx, int cy, bool is_night);
 void sky_base_cache_drop() noexcept;
 void weather_cloud_cache_drop() noexcept;
+bool weather_cloud_bake_pending() noexcept;
+#ifndef USE_ESP32
+void set_cloud_bake_stagger_for_test(bool enable) noexcept;
+#endif
 void game_arena_drop() noexcept;
 
 void render_climate_controls_deck(Rgb565Surface &it,

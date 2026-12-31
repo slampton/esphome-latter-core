@@ -2729,7 +2729,59 @@ int glass_alpha_for_text(UiColor tint, UiColor backdrop, UiColor text, int min_a
   const float raw_lt = relative_luminance(text);
   const float lt = (raw_lt < 0.18f) ? relative_luminance(kChromeMuted) : raw_lt;
   const int start_a = std::max(0, std::min(256, min_alpha_q8));
-  for (int a = start_a; a < 256; a += 8) {
+  if (start_a >= 256) return 248;
+
+  const float lum_start = relative_luminance(mix_color_q8(backdrop, tint, start_a));
+  if (contrast_ratio(lt, lum_start) >= kGlassTextContrast) {
+    return start_a;
+  }
+
+  // When every RGB channel of tint <= backdrop and the starting mixed surface is already
+  // no brighter than the text luminance, mixing more tint monotonically lowers luminance
+  // and monotonically raises contrast_ratio(lt, lum(a)) across [start_a, 256].
+  const bool mono_dark =
+      (tint.r <= backdrop.r && tint.g <= backdrop.g && tint.b <= backdrop.b && lum_start <= lt);
+  if (mono_dark) {
+    const int k_max1 = (255 - start_a) / 8;
+    if (k_max1 > 0 &&
+        contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, start_a + k_max1 * 8))) >=
+            kGlassTextContrast) {
+      int lo = 1;
+      int hi = k_max1;
+      while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        const int a = start_a + mid * 8;
+        if (contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, a))) >= kGlassTextContrast) {
+          hi = mid;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      return start_a + lo * 8;
+    }
+    if (start_a > 248) return 248;
+    if (contrast_ratio(lt, lum_start) >= kGlassTextContrastMin) return start_a;
+    const int k_max2 = (248 - start_a) / 8;
+    if (k_max2 > 0 &&
+        contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, start_a + k_max2 * 8))) >=
+            kGlassTextContrastMin) {
+      int lo = 1;
+      int hi = k_max2;
+      while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        const int a = start_a + mid * 8;
+        if (contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, a))) >= kGlassTextContrastMin) {
+          hi = mid;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      return start_a + lo * 8;
+    }
+    return 248;
+  }
+
+  for (int a = start_a + 8; a < 256; a += 8) {
     if (contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, a))) >= kGlassTextContrast) {
       return a;
     }
@@ -3047,18 +3099,29 @@ namespace {
 
 constexpr int kMaxCornerCacheRows = 40;
 
+struct GlassCornerGeomKey {
+  int w{0}, h{0};
+  float o_rad{-1.0f};
+};
+
+struct GlassRimmedGeomKey {
+  int w{0}, h{0};
+  float o_rad{-1.0f}, in_rim_rad{-1.0f}, in_fill_rad{-1.0f};
+  bool has_in{false};
+};
+
 struct GlassCornerRow {
   float dy{0.0f};
-  int16_t s0{0}, s1{-1}, e0{0}, e1{-1};
+  int16_t ds0{0}, ds1{-1}, de0{0}, de1{-1};
   bool hit{false};
   bool valid{false};
 };
 
 struct GlassRimmedCornerRow {
   float dy{0.0f}, idy{0.0f}, fdy{0.0f};
-  int16_t s0{0}, s1{-1}, e0{0}, e1{-1};
-  int16_t hs0{1}, hs1{0}, ie0{0}, ie1{-1};
-  int16_t fs0{1}, fs1{0}, fe0{0}, fe1{-1};
+  int16_t ds0{0}, ds1{-1}, de0{0}, de1{-1};
+  int16_t dhs0{1}, dhs1{0}, die0{0}, die1{-1};
+  int16_t dfs0{1}, dfs1{0}, dfe0{0}, dfe1{-1};
   bool o_hit{false};
   bool in_hit{false};
   bool f_hit{false};
@@ -3066,6 +3129,10 @@ struct GlassRimmedCornerRow {
 };
 
 // Shared scratch tables hoisted out of template<int Mode> to reclaim 6.56 KB internal SRAM .bss.
+// Offsets are stored relative to x0/ix0 and keyed by (w, h, radii) so identical widgets
+// (Home dock orbs, stacked list cards, keypad grids) reuse cached corner rows across calls.
+GlassCornerGeomKey s_glass_corner_geom_key{};
+GlassRimmedGeomKey s_glass_rimmed_geom_key{};
 GlassCornerRow s_glass_corner_cache[kMaxCornerCacheRows]{};
 GlassRimmedCornerRow s_glass_rimmed_corner_cache[kMaxCornerCacheRows]{};
 
@@ -3076,6 +3143,19 @@ inline void build_bayer_row_bases(const uint8_t *th, uint32_t tr_a, uint32_t tg_
     base_rb[k] = ((tr_a + tk) << 16) | (tb_a + tk);
     base_g_s5[k] = (tg_a + tk) << 5;
   }
+}
+
+template <int Mode>
+inline void glass_mix_px_pre_mode(uint16_t &dst, uint32_t tr_a, uint32_t tg_a, uint32_t tb_a,
+                                  uint32_t ia, uint32_t t) noexcept {
+  const uint16_t p = decode_hw_rgb565_mode<Mode>(dst);
+  const uint32_t rb = (static_cast<uint32_t>(p & 0xF800U) << 5) | static_cast<uint32_t>(p & 0x001FU);
+  const uint32_t rb_sum = (((tr_a + t) << 16) | (tb_a + t)) + rb * ia;
+  const uint32_t g_sum = ((tg_a + t) << 5) + static_cast<uint32_t>(p & 0x07E0U) * ia;
+  const uint16_t out = static_cast<uint16_t>(((rb_sum >> 13) & 0xF800U) |
+                                             ((g_sum >> 8) & 0x07E0U) |
+                                             ((rb_sum >> 8) & 0x001FU));
+  dst = encode_hw_rgb565_mode<Mode>(out);
 }
 
 template <int Mode>
@@ -3132,8 +3212,11 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
   const uint32_t tb = (static_cast<uint32_t>(tint.b) * 31U * 256U + 127U) / 255U;
   auto &corner_cache = s_glass_corner_cache;
   const int max_rad_rows = static_cast<int>(std::ceil(o.rad));
-  const int clear_rows = std::min(max_rad_rows, kMaxCornerCacheRows);
-  for (int i = 0; i < clear_rows; ++i) corner_cache[i].valid = false;
+  if (s_glass_corner_geom_key.w != w || s_glass_corner_geom_key.h != h ||
+      s_glass_corner_geom_key.o_rad != o.rad) {
+    s_glass_corner_geom_key = {w, h, o.rad};
+    for (int i = 0; i < kMaxCornerCacheRows; ++i) corner_cache[i].valid = false;
+  }
   const bool flat_alpha = (a_top == a_bot);
   uint32_t flat_tr_a = 0U, flat_tg_a = 0U, flat_tb_a = 0U;
   if (flat_alpha && a_top > 0) {
@@ -3150,21 +3233,21 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
     bool o_hit = false;
     if (k_sym < max_rad_rows && k_sym < kMaxCornerCacheRows) {
       GlassCornerRow &c = corner_cache[k_sym];
-      int s0_l = 0, s1_l = -1, e0_l = 0, e1_l = -1;
       if (!c.valid) {
-        c.hit = o.row(py, c.dy, s0_l, s1_l, e0_l, e1_l);
-        c.s0 = static_cast<int16_t>(s0_l);
-        c.s1 = static_cast<int16_t>(s1_l);
-        c.e0 = static_cast<int16_t>(e0_l);
-        c.e1 = static_cast<int16_t>(e1_l);
+        int s0_l = 0, s1_l = -1, e0_l = 0, e1_l = -1;
+        c.hit = o.row_rel(k_sym, c.dy, s0_l, s1_l, e0_l, e1_l);
+        c.ds0 = static_cast<int16_t>(s0_l);
+        c.ds1 = static_cast<int16_t>(s1_l);
+        c.de0 = static_cast<int16_t>(e0_l);
+        c.de1 = static_cast<int16_t>(e1_l);
         c.valid = true;
       }
       o_hit = c.hit;
       dy = c.dy;
-      s0 = c.s0;
-      s1 = c.s1;
-      e0 = c.e0;
-      e1 = c.e1;
+      s0 = x0 + c.ds0;
+      s1 = x0 + c.ds1;
+      e0 = x0 + c.de0;
+      e1 = x0 + c.de1;
     } else {
       o_hit = o.row(py, dy, s0, s1, e0, e1);
     }
@@ -3187,23 +3270,33 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
     const uint32_t tr_a = flat_alpha ? flat_tr_a : ((tr * ua) >> 8);
     const uint32_t tg_a = flat_alpha ? flat_tg_a : ((tg * ua) >> 8);
     const uint32_t tb_a = flat_alpha ? flat_tb_a : ((tb * ua) >> 8);
+    const float o_dy2_m_r2 = dy * dy - o.rad2;
+    bool bases_ready = false;
     uint32_t base_rb[4], base_g_s5[4];
-    build_bayer_row_bases(th, tr_a, tg_a, tb_a, base_rb, base_g_s5);
     auto span = [&](int xa, int xb) {
       xa = std::max(xa, cx0);
       xb = std::min(xb, cx1);
-      if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, base_rb, base_g_s5);
+      if (xa > xb) return;
+      if (xb - xa < 4) {
+        for (int px = xa; px <= xb; ++px) {
+          glass_mix_px_pre_mode<Mode>(row[px], tr_a, tg_a, tb_a, ia, static_cast<uint32_t>(th[px & 3]) * 16U + 8U);
+        }
+        return;
+      }
+      if (!bases_ready) {
+        build_bayer_row_bases(th, tr_a, tg_a, tb_a, base_rb, base_g_s5);
+        bases_ready = true;
+      }
+      blend_swar_q8_span<Mode>(row, row, xa, xb, ia, base_rb, base_g_s5);
     };
     auto edge = [&](int px) {
-      if (px < cx0 || px > cx1) return;
-      const int cov = o.coverage(px, dy);
+      const int cov = o.coverage_precomp(px, o_dy2_m_r2);
       if (cov <= 0) return;
       const int ae = (a * (cov + (cov >> 7)) + 128) >> 8;
       if (ae > 0) glass_mix_px_mode<Mode>(row[px], tr, tg, tb, std::min(256, ae), th[px & 3] * 16 + 8);
     };
-    auto inner_edge = [&](int px, float idy) {
-      if (px < cx0 || px > cx1) return;
-      const int cov = 255 - in.coverage(px, idy);
+    auto inner_edge = [&](int px, float in_dy2_m_r2) {
+      const int cov = 255 - in.coverage_precomp(px, in_dy2_m_r2);
       if (cov <= 0) return;
       const int ae = (a * (cov + (cov >> 7)) + 128) >> 8;
       if (ae > 0) glass_mix_px_mode<Mode>(row[px], tr, tg, tb, std::min(256, ae), th[px & 3] * 16 + 8);
@@ -3216,11 +3309,18 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
       if (in_hit && hole > 1) {
         span(s0, std::min(s1, ie0 - 1));
         span(std::max(s0, ie1 + 1), s1);
+        const float in_dy2_m_r2 = idy * idy - in.rad2;
         if (hs1 >= hs0) {
-          for (int px = std::max(s0, ie0); px <= std::min(s1, hs0 - 1); px++) inner_edge(px, idy);
-          for (int px = std::max(s0, hs1 + 1); px <= std::min(s1, ie1); px++) inner_edge(px, idy);
+          for (int px = std::max(std::max(s0, ie0), cx0); px <= std::min(std::min(s1, hs0 - 1), cx1); px++) {
+            inner_edge(px, in_dy2_m_r2);
+          }
+          for (int px = std::max(std::max(s0, hs1 + 1), cx0); px <= std::min(std::min(s1, ie1), cx1); px++) {
+            inner_edge(px, in_dy2_m_r2);
+          }
         } else {
-          for (int px = std::max(s0, ie0); px <= std::min(s1, ie1); px++) inner_edge(px, idy);
+          for (int px = std::max(std::max(s0, ie0), cx0); px <= std::min(std::min(s1, ie1), cx1); px++) {
+            inner_edge(px, in_dy2_m_r2);
+          }
         }
       } else if (in_hit && hs1 >= hs0) {
         span(s0, std::min(s1, hs0 - 1));
@@ -3231,10 +3331,10 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
       } else {
         span(s0, s1);
       }
-      for (int px = e0; px < s0; px++) edge(px);
-      for (int px = s1 + 1; px <= e1; px++) edge(px);
+      for (int px = std::max(e0, cx0); px < std::min(s0, cx1 + 1); px++) edge(px);
+      for (int px = std::max(s1 + 1, cx0); px <= std::min(e1, cx1); px++) edge(px);
     } else {
-      for (int px = e0; px <= e1; px++) edge(px);
+      for (int px = std::max(e0, cx0); px <= std::min(e1, cx1); px++) edge(px);
     }
   }
 }
@@ -3296,8 +3396,18 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
   auto &corner_cache = s_glass_rimmed_corner_cache;
   const float max_r = has_in ? std::max(o.rad, 1.0f + std::max(in_rim.rad, in_fill.rad)) : o.rad;
   const int r_straight = static_cast<int>(std::ceil(max_r - 0.5f)) + 1;
-  const int clear_rimmed = std::min(r_straight, kMaxCornerCacheRows);
-  for (int i = 0; i < clear_rimmed; ++i) corner_cache[i].valid = false;
+  const bool key_match =
+      (s_glass_rimmed_geom_key.w == w &&
+       s_glass_rimmed_geom_key.h == h &&
+       s_glass_rimmed_geom_key.has_in == has_in &&
+       s_glass_rimmed_geom_key.o_rad == o.rad &&
+       (!has_in || (s_glass_rimmed_geom_key.in_rim_rad == in_rim.rad &&
+                    s_glass_rimmed_geom_key.in_fill_rad == in_fill.rad)));
+  if (!key_match) {
+    s_glass_rimmed_geom_key = {w, h, o.rad, has_in ? in_rim.rad : -1.0f,
+                               has_in ? in_fill.rad : -1.0f, has_in};
+    for (int i = 0; i < kMaxCornerCacheRows; ++i) corner_cache[i].valid = false;
+  }
   const int x_fill_lo = std::max(cx0, ix0);
   const int x_fill_hi = std::min(cx1, ix0 + iw - 1);
 
@@ -3347,33 +3457,36 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
     }
     if (!cr->valid) {
       int os0 = 0, os1 = -1, oe0 = 0, oe1 = -1;
-      cr->o_hit = o.row(py, cr->dy, os0, os1, oe0, oe1);
-      cr->s0 = static_cast<int16_t>(os0);
-      cr->s1 = static_cast<int16_t>(os1);
-      cr->e0 = static_cast<int16_t>(oe0);
-      cr->e1 = static_cast<int16_t>(oe1);
+      cr->o_hit = o.row_rel(k_sym, cr->dy, os0, os1, oe0, oe1);
+      cr->ds0 = static_cast<int16_t>(os0);
+      cr->ds1 = static_cast<int16_t>(os1);
+      cr->de0 = static_cast<int16_t>(oe0);
+      cr->de1 = static_cast<int16_t>(oe1);
       if (has_in) {
         int rhs0 = 1, rhs1 = 0, rie0 = 0, rie1 = -1;
-        cr->in_hit = in_rim.row(py, cr->idy, rhs0, rhs1, rie0, rie1);
-        cr->hs0 = static_cast<int16_t>(rhs0);
-        cr->hs1 = static_cast<int16_t>(rhs1);
-        cr->ie0 = static_cast<int16_t>(rie0);
-        cr->ie1 = static_cast<int16_t>(rie1);
+        cr->in_hit = in_rim.row_rel(k_sym - 1, cr->idy, rhs0, rhs1, rie0, rie1);
+        cr->dhs0 = static_cast<int16_t>(rhs0);
+        cr->dhs1 = static_cast<int16_t>(rhs1);
+        cr->die0 = static_cast<int16_t>(rie0);
+        cr->die1 = static_cast<int16_t>(rie1);
         if (same_in_geom) {
           cr->f_hit = cr->in_hit;
           cr->fdy = cr->idy;
-          cr->fs0 = cr->hs0;
-          cr->fs1 = cr->hs1;
-          cr->fe0 = cr->ie0;
-          cr->fe1 = cr->ie1;
+          cr->dfs0 = cr->dhs0;
+          cr->dfs1 = cr->dhs1;
+          cr->dfe0 = cr->die0;
+          cr->dfe1 = cr->die1;
         } else {
           int fhs0 = 1, fhs1 = 0, fie0 = 0, fie1 = -1;
-          cr->f_hit = in_fill.row(py, cr->fdy, fhs0, fhs1, fie0, fie1);
-          cr->fs0 = static_cast<int16_t>(fhs0);
-          cr->fs1 = static_cast<int16_t>(fhs1);
-          cr->fe0 = static_cast<int16_t>(fie0);
-          cr->fe1 = static_cast<int16_t>(fie1);
+          cr->f_hit = in_fill.row_rel(k_sym - 1, cr->fdy, fhs0, fhs1, fie0, fie1);
+          cr->dfs0 = static_cast<int16_t>(fhs0);
+          cr->dfs1 = static_cast<int16_t>(fhs1);
+          cr->dfe0 = static_cast<int16_t>(fie0);
+          cr->dfe1 = static_cast<int16_t>(fie1);
         }
+      } else {
+        cr->in_hit = false;
+        cr->f_hit = false;
       }
       cr->valid = true;
     }
@@ -3387,65 +3500,114 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
           glass_mix_px_mode<Mode>(row[o.x_last], rr, rg, rb, a_rim, th[o.x_last & 3] * 16 + 8);
         }
       } else {
+        const int s0 = x0 + cr->ds0;
+        const int s1 = x0 + cr->ds1;
+        const int e0 = x0 + cr->de0;
+        const int e1 = x0 + cr->de1;
         const uint32_t ua = static_cast<uint32_t>(a_rim);
         const uint32_t ia = static_cast<uint32_t>(256 - a_rim);
-        uint32_t r_base_rb[4], r_base_g_s5[4];
-        build_bayer_row_bases(th, (rr * ua) >> 8, (rg * ua) >> 8, (rb * ua) >> 8, r_base_rb, r_base_g_s5);
-        auto r_span = [&](int xa, int xb) {
-          xa = std::max(xa, cx0);
-          xb = std::min(xb, cx1);
-          if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, r_base_rb, r_base_g_s5);
-        };
+        const uint32_t rr_a = (rr * ua) >> 8;
+        const uint32_t rg_a = (rg * ua) >> 8;
+        const uint32_t rb_a = (rb * ua) >> 8;
+        const float o_dy2_m_r2 = cr->dy * cr->dy - o.rad2;
         auto r_edge = [&](int px) {
-          if (px < cx0 || px > cx1) return;
-          const int cov = o.coverage(px, cr->dy);
+          const int cov = o.coverage_precomp(px, o_dy2_m_r2);
           if (cov <= 0) return;
           const int ae = (a_rim * (cov + (cov >> 7)) + 128) >> 8;
           if (ae > 0) glass_mix_px_mode<Mode>(row[px], rr, rg, rb, std::min(256, ae), th[px & 3] * 16 + 8);
         };
-        if (cr->s1 >= cr->s0) {
-          if (cr->in_hit && cr->hs1 >= cr->hs0) {
-            r_span(cr->s0, std::min<int>(cr->s1, cr->hs0 - 1));
-            r_span(std::max<int>(cr->s0, cr->hs1 + 1), cr->s1);
+        if (s1 >= s0) {
+          if (cr->in_hit && cr->dhs1 >= cr->dhs0) {
+            const int hs0 = ix0 + cr->dhs0;
+            const int hs1 = ix0 + cr->dhs1;
+            const int la = std::max(s0, cx0);
+            const int lb = std::min(std::min(s1, hs0 - 1), cx1);
+            const int ra = std::max(std::max(s0, hs1 + 1), cx0);
+            const int rb_x = std::min(s1, cx1);
+            const int n_left = (la <= lb) ? (lb - la + 1) : 0;
+            const int n_right = (ra <= rb_x) ? (rb_x - ra + 1) : 0;
+            if (n_left + n_right > 4) {
+              uint32_t r_base_rb[4], r_base_g_s5[4];
+              build_bayer_row_bases(th, rr_a, rg_a, rb_a, r_base_rb, r_base_g_s5);
+              if (n_left > 0) blend_swar_q8_span<Mode>(row, row, la, lb, ia, r_base_rb, r_base_g_s5);
+              if (n_right > 0) blend_swar_q8_span<Mode>(row, row, ra, rb_x, ia, r_base_rb, r_base_g_s5);
+            } else {
+              for (int px = la; px <= lb; ++px) {
+                glass_mix_px_pre_mode<Mode>(row[px], rr_a, rg_a, rb_a, ia, static_cast<uint32_t>(th[px & 3]) * 16U + 8U);
+              }
+              for (int px = ra; px <= rb_x; ++px) {
+                glass_mix_px_pre_mode<Mode>(row[px], rr_a, rg_a, rb_a, ia, static_cast<uint32_t>(th[px & 3]) * 16U + 8U);
+              }
+            }
           } else {
-            r_span(cr->s0, cr->s1);
+            const int sa = std::max(s0, cx0);
+            const int sb = std::min(s1, cx1);
+            if (sa <= sb) {
+              if (sb - sa < 4) {
+                for (int px = sa; px <= sb; ++px) {
+                  glass_mix_px_pre_mode<Mode>(row[px], rr_a, rg_a, rb_a, ia, static_cast<uint32_t>(th[px & 3]) * 16U + 8U);
+                }
+              } else {
+                uint32_t r_base_rb[4], r_base_g_s5[4];
+                build_bayer_row_bases(th, rr_a, rg_a, rb_a, r_base_rb, r_base_g_s5);
+                blend_swar_q8_span<Mode>(row, row, sa, sb, ia, r_base_rb, r_base_g_s5);
+              }
+            }
           }
-          for (int px = cr->e0; px < cr->s0; ++px) r_edge(px);
-          for (int px = cr->s1 + 1; px <= cr->e1; ++px) r_edge(px);
+          for (int px = std::max(e0, cx0); px < std::min(s0, cx1 + 1); ++px) r_edge(px);
+          for (int px = std::max(s1 + 1, cx0); px <= std::min(e1, cx1); ++px) r_edge(px);
         } else {
-          for (int px = cr->e0; px <= cr->e1; ++px) r_edge(px);
+          for (int px = std::max(e0, cx0); px <= std::min(e1, cx1); ++px) r_edge(px);
         }
       }
     }
 
     if (cr->f_hit && a_fill > 0) {
-      const uint32_t ua = static_cast<uint32_t>(a_fill);
-      const uint32_t ia = static_cast<uint32_t>(256 - a_fill);
-      uint32_t f_base_rb[4], f_base_g_s5[4];
-      build_bayer_row_bases(th, (fr * ua) >> 8, (fg * ua) >> 8, (fb_c * ua) >> 8, f_base_rb, f_base_g_s5);
-      auto f_span = [&](int xa, int xb) {
-        xa = std::max(xa, cx0);
-        xb = std::min(xb, cx1);
-        if (xa <= xb) blend_swar_q8_span<Mode>(row, row, xa, xb, ia, f_base_rb, f_base_g_s5);
-      };
+      const int fs0 = ix0 + cr->dfs0;
+      const int fs1 = ix0 + cr->dfs1;
+      const int fe0 = ix0 + cr->dfe0;
+      const int fe1 = ix0 + cr->dfe1;
+      const float f_dy2_m_r2 = cr->fdy * cr->fdy - in_fill.rad2;
       auto f_edge = [&](int px) {
-        if (px < cx0 || px > cx1) return;
-        const int cov = in_fill.coverage(px, cr->fdy);
+        const int cov = in_fill.coverage_precomp(px, f_dy2_m_r2);
         if (cov <= 0) return;
         const int ae = (a_fill * (cov + (cov >> 7)) + 128) >> 8;
         if (ae > 0) glass_mix_px_mode<Mode>(row[px], fr, fg, fb_c, std::min(256, ae), th[px & 3] * 16 + 8);
       };
-      if (cr->fs1 >= cr->fs0) {
+      if (fs1 >= fs0) {
+        const uint32_t ua = static_cast<uint32_t>(a_fill);
+        const uint32_t ia = static_cast<uint32_t>(256 - a_fill);
+        const uint32_t fr_a = (fr * ua) >> 8;
+        const uint32_t fg_a = (fg * ua) >> 8;
+        const uint32_t fb_a = (fb_c * ua) >> 8;
+        bool f_bases_ready = false;
+        uint32_t f_base_rb[4], f_base_g_s5[4];
+        auto f_span = [&](int xa, int xb) {
+          xa = std::max(xa, cx0);
+          xb = std::min(xb, cx1);
+          if (xa > xb) return;
+          if (xb - xa < 4) {
+            for (int px = xa; px <= xb; ++px) {
+              glass_mix_px_pre_mode<Mode>(row[px], fr_a, fg_a, fb_a, ia, static_cast<uint32_t>(th[px & 3]) * 16U + 8U);
+            }
+            return;
+          }
+          if (!f_bases_ready) {
+            build_bayer_row_bases(th, fr_a, fg_a, fb_a, f_base_rb, f_base_g_s5);
+            f_bases_ready = true;
+          }
+          blend_swar_q8_span<Mode>(row, row, xa, xb, ia, f_base_rb, f_base_g_s5);
+        };
         if (ppa_core && py >= ppa_y0 && py <= ppa_y1) {
-          if (cr->fs0 < ppa_x0) f_span(cr->fs0, std::min<int>(cr->fs1, ppa_x0 - 1));
-          if (cr->fs1 > ppa_x1) f_span(std::max<int>(cr->fs0, ppa_x1 + 1), cr->fs1);
+          if (fs0 < ppa_x0) f_span(fs0, std::min(fs1, ppa_x0 - 1));
+          if (fs1 > ppa_x1) f_span(std::max(fs0, ppa_x1 + 1), fs1);
         } else {
-          f_span(cr->fs0, cr->fs1);
+          f_span(fs0, fs1);
         }
-        for (int px = cr->fe0; px < cr->fs0; ++px) f_edge(px);
-        for (int px = cr->fs1 + 1; px <= cr->fe1; ++px) f_edge(px);
+        for (int px = std::max(fe0, cx0); px < std::min(fs0, cx1 + 1); ++px) f_edge(px);
+        for (int px = std::max(fs1 + 1, cx0); px <= std::min(fe1, cx1); ++px) f_edge(px);
       } else {
-        for (int px = cr->fe0; px <= cr->fe1; ++px) f_edge(px);
+        for (int px = std::max(fe0, cx0); px <= std::min(fe1, cx1); ++px) f_edge(px);
       }
     }
   }

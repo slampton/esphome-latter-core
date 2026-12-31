@@ -3510,6 +3510,109 @@ void test_alert_overlay_occludes_home_sky_cadence() {
   reset_runtime_state();
 }
 
+void test_glass_alpha_binary_search_parity_and_cloud_stagger_schedule() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Bit-exact parity between monotonicity-guarded binary search in glass_alpha_for_text()
+  //    and the canonical linear scan across dark, bright, chromatic, and inverted inputs.
+  auto ref_glass_alpha_for_text = [](UiColor tint, UiColor backdrop, UiColor text, int min_alpha_q8) -> int {
+    const float raw_lt = relative_luminance(text);
+    const float lt = (raw_lt < 0.18f) ? relative_luminance(kChromeMuted) : raw_lt;
+    const int start_a = std::max(0, std::min(256, min_alpha_q8));
+    for (int a = start_a; a < 256; a += 8) {
+      if (contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, a))) >= kGlassTextContrast) {
+        return a;
+      }
+    }
+    for (int a = start_a; a <= 248; a += 8) {
+      if (contrast_ratio(lt, relative_luminance(mix_color_q8(backdrop, tint, a))) >= kGlassTextContrastMin) {
+        return a;
+      }
+    }
+    return 248;
+  };
+
+  const UiColor tints[] = {
+      kChromeGlassTint, kChromeModalBg, UiColor{20, 34, 52}, UiColor{180, 40, 200},
+      UiColor{20, 200, 30}, UiColor{220, 230, 245}, UiColor{0, 0, 0}, UiColor{255, 255, 255},
+  };
+  const UiColor backdrops[] = {
+      UiColor{0, 0, 0}, UiColor{32, 48, 72}, UiColor{96, 110, 130}, UiColor{160, 175, 190},
+      UiColor{245, 248, 255}, UiColor{255, 255, 255}, UiColor{255, 60, 40}, UiColor{40, 235, 120},
+  };
+  const UiColor texts[] = {
+      UiColor{255, 255, 255}, kChromeGlassSheen, kChromeMuted, UiColor{40, 40, 40},
+      UiColor{130, 130, 130}, UiColor{200, 210, 220},
+  };
+  const int mins[] = {-10, 0, 1, 64, 96, 104, 105, 116, 208, 240, 241, 248, 249, 255, 256, 300};
+  for (const UiColor tint : tints) {
+    for (const UiColor bg : backdrops) {
+      for (const UiColor txt : texts) {
+        for (int min_a : mins) {
+          LATTER_CHECK(glass_alpha_for_text(tint, bg, txt, min_a) ==
+                       ref_glass_alpha_for_text(tint, bg, txt, min_a));
+        }
+      }
+    }
+  }
+  uint32_t rng = 0xCAFEBABEU;
+  auto next_u8 = [&]() -> uint8_t {
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
+    return static_cast<uint8_t>(rng & 0xFFU);
+  };
+  for (int i = 0; i < 256; ++i) {
+    const UiColor tint{next_u8(), next_u8(), next_u8()};
+    const UiColor bg{next_u8(), next_u8(), next_u8()};
+    const UiColor txt{next_u8(), next_u8(), next_u8()};
+    const int min_a = static_cast<int>(next_u8()) - 8;
+    LATTER_CHECK(glass_alpha_for_text(tint, bg, txt, min_a) ==
+                 ref_glass_alpha_for_text(tint, bg, txt, min_a));
+  }
+
+  // 2. Staggered cloud baking forces <= 40 ms compositor follow-up even when battery motion has settled.
+  {
+    HostSurfaceFixture fix{};
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    prefs.weather_background = true;
+    rs.hw_usb_connected = false;
+    rs.nav.display_power_state = 0;
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.home_subpage = HomeSubpage::MAIN;
+    weather_state().condition = "partlycloudy";
+    weather_state().sun_state = "above_horizon";
+    weather_state().temperature = 64.0f;
+    populate_frame_context_state(fix.ctx);
+    fix.ctx.now_ms = 60000U;
+    touch_gesture().last_touch_ms = 1000U;
+
+    weather_cloud_cache_drop();
+    set_cloud_bake_stagger_for_test(true);
+    FrameRenderPlan plan{};
+    dirty_band() = DirtyBandTracker{};
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+    LATTER_CHECK(plan.weather_sky_active);
+    fix.fill(0U);
+    render_composed_frame(fix.surf, fix.ctx, plan);
+    LATTER_CHECK(weather_cloud_bake_pending());
+
+    // Even if plan.weather_sky_stepping was false on Frame 1, post-frame schedule sees pending bakes
+    // and requests a <= 40 ms follow-up tick to finish the remaining cloud archetypes.
+    FrameRenderPlan settled_plan = plan;
+    settled_plan.weather_sky_stepping = false;
+    const PostFrameSchedule sched = compute_post_frame_schedule(fix.ctx, settled_plan);
+    LATTER_CHECK((sched.weather_band || sched.weather_full) && sched.weather_gap_ms <= 40U);
+
+    set_cloud_bake_stagger_for_test(false);
+    weather_cloud_cache_drop();
+    reset_runtime_state();
+  }
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -3530,6 +3633,7 @@ void run_ui_layout_compositor_tests() {
   test_screensaver_and_clock_minute_rollover();
   test_dirty_rect_list_and_xy_scissor();
   test_alert_overlay_occludes_home_sky_cadence();
+  test_glass_alpha_binary_search_parity_and_cloud_stagger_schedule();
 }
 
 }  // namespace latter_test

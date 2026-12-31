@@ -1852,9 +1852,12 @@ inline float eval_cumulus_env(float px, float py, int arch) noexcept {
   return std::min(1.0f, env);
 }
 
+inline uint32_t load_cloud_density_q15_u32(const CloudTexel &t) noexcept {
+  return static_cast<uint32_t>(t.alpha) | (static_cast<uint32_t>(t.light_l) << 8);
+}
+
 inline float load_cloud_density_q15(const CloudTexel &t) noexcept {
-  const uint32_t q = static_cast<uint32_t>(t.alpha) | (static_cast<uint32_t>(t.light_l) << 8);
-  return static_cast<float>(q) * (1.0f / 32768.0f);
+  return static_cast<float>(load_cloud_density_q15_u32(t)) * (1.0f / 32768.0f);
 }
 
 // Two-pass in-place PSRAM sprite bake with dual-direction 6-step Beer-Lambert ray-marching (D-133, D-135).
@@ -1975,54 +1978,67 @@ LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, 
   }
 
   // Pass 2: bottom-to-top dual 6-step optical-depth ray march over untouched rows <= y - 3.
-  static constexpr float kMaxFxBound = static_cast<float>(kCumulusW - 1);
-  auto march_lum_u8 = [&](int x0_i, int y0_i, float step_px, float d, float amb_y) noexcept -> uint8_t {
-    float tau = 0.0f;
-    float fx = static_cast<float>(x0_i);
-    float fy = static_cast<float>(y0_i);
-    for (int s = 1; s <= 6; ++s) {
-      fx += step_px;
-      fy += kStepPy;
-      if (fx < 0.0f || fx >= kMaxFxBound || fy < 0.0f) break;
-      const int ix = static_cast<int>(fx);
-      const int iy = static_cast<int>(fy);
-      const float tx = fx - static_cast<float>(ix);
-      const float ty = fy - static_cast<float>(iy);
-      const CloudTexel *r0 = dst + static_cast<size_t>(iy) * static_cast<size_t>(kCumulusW);
-      const CloudTexel *r1 = r0 + kCumulusW;
-      const float d00 = load_cloud_density_q15(r0[ix]);
-      const float d01 = load_cloud_density_q15(r0[ix + 1]);
-      const float d10 = load_cloud_density_q15(r1[ix]);
-      const float d11 = load_cloud_density_q15(r1[ix + 1]);
-      const float top_d = d00 + (d01 - d00) * tx;
-      const float bot_d = d10 + (d11 - d10) * tx;
-      const float sd = top_d + (bot_d - top_d) * ty;
-      tau += sd * (0.35f + static_cast<float>(s) * 0.042f);
+  // Inner 6-step bilinear density accumulation runs in pure 32-bit Q8/Q15 integer arithmetic,
+  // with per-pixel powder/wisp constants hoisted across the left and right light rays.
+  static constexpr int32_t kAbsStepPxQ8 = static_cast<int32_t>(kAbsStepPx * 256.0f + 0.5f);
+  static constexpr int32_t kStepPyQ8 = -static_cast<int32_t>((-kStepPy) * 256.0f + 0.5f);
+  static constexpr int32_t kMaxFxQ8 = (kCumulusW - 1) << 8;
+  static_assert(kAbsStepPxQ8 >= (2 << 8) && kStepPyQ8 <= -(2 << 8));
+  static constexpr uint32_t kStepWQ10[6] = {401U, 444U, 487U, 530U, 573U, 616U};
+
+  auto march_lum_u8 = [&](int x0_i, int y0_i, int32_t step_px_q8,
+                          float base_lum, float beer_k) noexcept -> uint8_t {
+    uint32_t tau_q25 = 0U;
+    int32_t fx_q8 = x0_i << 8;
+    int32_t fy_q8 = y0_i << 8;
+    for (int s = 0; s < 6; ++s) {
+      fx_q8 += step_px_q8;
+      fy_q8 += kStepPyQ8;
+      if (fx_q8 < 0 || fx_q8 >= kMaxFxQ8 || fy_q8 < 0) break;
+      const int ix = fx_q8 >> 8;
+      const int iy = fy_q8 >> 8;
+      const CloudTexel *const r0 = dst + static_cast<size_t>(iy) * static_cast<size_t>(kCumulusW);
+      const CloudTexel *const r1 = r0 + kCumulusW;
+      const uint32_t d00 = load_cloud_density_q15_u32(r0[ix]);
+      const uint32_t d01 = load_cloud_density_q15_u32(r0[ix + 1]);
+      const uint32_t d10 = load_cloud_density_q15_u32(r1[ix]);
+      const uint32_t d11 = load_cloud_density_q15_u32(r1[ix + 1]);
+      if ((d00 | d01 | d10 | d11) == 0U) continue;
+      const uint32_t tx = static_cast<uint32_t>(fx_q8 & 255);
+      const uint32_t itx = 256U - tx;
+      const uint32_t ty = static_cast<uint32_t>(fy_q8 & 255);
+      const uint32_t ity = 256U - ty;
+      const uint32_t top_q15 = (d00 * itx + d01 * tx) >> 8;
+      const uint32_t bot_q15 = (d10 * itx + d11 * tx) >> 8;
+      const uint32_t sd_q15 = (top_q15 * ity + bot_q15 * ty) >> 8;
+      tau_q25 += sd_q15 * kStepWQ10[s];
     }
     // Beer-Lambert transmission + multi-scattering powder effect + lower-billow sky-bounce relief
-    const float beer = fast_exp_neg(tau * 1.28f);
-    const float powder = 1.0f - 0.46f * fast_exp_neg(d * 2.9f);
-    const float direct = beer * (0.62f + 0.38f * powder);
-    // Thin wispy fringes catch subtle silver-lining forward scatter
-    const float wisp_glow = (1.0f - wx_smoothstep(0.18f, 0.72f, d)) * 0.16f * beer;
-    const float lum = std::clamp(amb_y * 0.46f + direct * 0.74f + 0.05f * powder + wisp_glow, 0.0f, 1.0f);
+    const float beer = fast_exp_neg(static_cast<float>(tau_q25) * (1.28f / 33554432.0f));
+    const float lum = std::clamp(base_lum + beer * beer_k, 0.0f, 1.0f);
     return static_cast<uint8_t>(std::clamp<int>(static_cast<int>(lum * 255.0f + 0.5f), 0, 255));
   };
 
   for (int y = kCumulusH - 1; y >= 0; --y) {
     const float ny = static_cast<float>(y) * kInvHm1 - 1.0f;
     const float amb_y = 0.26f + 0.32f * wx_smoothstep(0.68f, -0.72f, ny);
+    const float amb_term = amb_y * 0.46f;
     CloudTexel *dst_row = dst + static_cast<size_t>(y) * static_cast<size_t>(kCumulusW);
     for (int x = kCumulusW - 1; x >= 0; --x) {
-      const float d = load_cloud_density_q15(dst_row[x]);
-      if (d <= 0.015f) {
+      const uint32_t d_q15 = load_cloud_density_q15_u32(dst_row[x]);
+      if (d_q15 <= 491U) {
         dst_row[x] = {0U, 0U, 0U};
         continue;
       }
+      const float d = static_cast<float>(d_q15) * (1.0f / 32768.0f);
       const float a = wx_smoothstep(0.020f, 0.32f, d);
       const uint8_t a_u8 = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(a * 255.0f + 0.5f), 0, 255));
-      const uint8_t lum_l = march_lum_u8(x, y, -kAbsStepPx, d, amb_y);
-      const uint8_t lum_r = march_lum_u8(x, y, +kAbsStepPx, d, amb_y);
+      const float powder = 1.0f - 0.46f * fast_exp_neg(d * 2.9f);
+      const float base_lum = amb_term + 0.05f * powder;
+      const float beer_k =
+          (0.62f + 0.38f * powder) * 0.74f + (1.0f - wx_smoothstep(0.18f, 0.72f, d)) * 0.16f;
+      const uint8_t lum_l = march_lum_u8(x, y, -kAbsStepPxQ8, base_lum, beer_k);
+      const uint8_t lum_r = march_lum_u8(x, y, +kAbsStepPxQ8, base_lum, beer_k);
       dst_row[x] = {a_u8, lum_l, lum_r};
     }
   }
@@ -2956,6 +2972,20 @@ void compute_active_cloud_layout(const WeatherCondFlags &f, bool is_night,
   }
 }
 
+bool &cloud_bake_stagger_enabled() noexcept {
+#ifdef USE_ESP32
+  static bool enabled = true;
+#else
+  static bool enabled = false;
+#endif
+  return enabled;
+}
+
+bool &cloud_bake_pending_flag() noexcept {
+  static bool pending = false;
+  return pending;
+}
+
 LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_t *fb,
                                                       const WeatherCondFlags &f, bool is_night,
                                                       float storm_cloud_glow,
@@ -2974,10 +3004,42 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
     return;
   }
 
+  int ray_y0 = cy1 + 1;
+  int ray_y1 = cy0 - 1;
+  if (draw_crepuscular_rays && cel_cx > 0 && cel_cy > 0) {
+    const float base_r = static_cast<float>(std::max(layout().celestial_r, 18));
+    const float max_ray_len = std::min(base_r * 3.3f, static_cast<float>(SCREEN_MIN_DIM) * 0.28f);
+    const int ray_r = static_cast<int>(std::ceil(max_ray_len * 1.12f)) + 2;
+    const int ray_max_y = ray_calm_cap ? std::min(cy1, (SCREEN_H * 45) / 100) : cy1;
+    ray_y0 = std::max(cy0, cel_cy - ray_r);
+    ray_y1 = std::min(ray_max_y, cel_cy + ray_r);
+  }
+
+  bool any_cloud_in_clip = false;
+  for (uint8_t i = 0; i < plan.cirrus_n && !any_cloud_in_clip; ++i) {
+    const int y0 = std::max(cy0, static_cast<int>(std::ceil(plan.cirrus[i].yf)));
+    const int y1 = std::min(cy1, static_cast<int>(std::floor(plan.cirrus[i].yf + static_cast<float>(plan.cirrus[i].ch - 1))));
+    if (y0 <= y1) any_cloud_in_clip = true;
+  }
+  for (uint8_t i = 0; i < plan.cumulus_n && !any_cloud_in_clip; ++i) {
+    const int y0 = std::max(cy0, static_cast<int>(std::ceil(plan.cumulus[i].yf)));
+    const int y1 = std::min(cy1, static_cast<int>(std::floor(plan.cumulus[i].yf + static_cast<float>(plan.cumulus[i].ch - 1))));
+    if (y0 <= y1) any_cloud_in_clip = true;
+  }
+  if (!any_cloud_in_clip) {
+    if (draw_crepuscular_rays && ray_y0 <= ray_y1) {
+      render_sun_crepuscular_rays(it, fb, cel_cx, cel_cy, ray_phase_s, ray_calm_cap, ray_y0, ray_y1);
+    }
+    return;
+  }
+
   const CloudTintSpec pal = resolve_cloud_tint(f, is_night, storm_cloud_glow);
   const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
 
   // Ensure sprite textures & spans once upfront and compute active vertical extent.
+  // On live ESP32 frames (or when stagger is enabled in tests), cap cold sprite baking to at
+  // most 1 cirrus + 1 cumulus per frame and substitute an already-baked archetype for deferred
+  // slots so touch/API stay responsive while remaining archetypes finish over follow-up frames.
   const CloudTexel *cirrus_tex[3]{};
   const CloudRowSpan *cirrus_spans[3]{};
   const CloudTexel *cumulus_tex[5]{};
@@ -2994,28 +3056,51 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
       if (y1 > union_y1) union_y1 = y1;
     }
   };
-
-  int ray_y0 = cy1 + 1;
-  int ray_y1 = cy0 - 1;
-  if (draw_crepuscular_rays && cel_cx > 0 && cel_cy > 0) {
-    const float base_r = static_cast<float>(std::max(layout().celestial_r, 18));
-    const float max_ray_len = std::min(base_r * 3.3f, static_cast<float>(SCREEN_MIN_DIM) * 0.28f);
-    const int ray_r = static_cast<int>(std::ceil(max_ray_len * 1.12f)) + 2;
-    const int ray_max_y = ray_calm_cap ? std::min(cy1, (SCREEN_H * 45) / 100) : cy1;
-    ray_y0 = std::max(cy0, cel_cy - ray_r);
-    ray_y1 = std::min(ray_max_y, cel_cy + ray_r);
-    if (ray_y0 <= ray_y1) {
-      if (ray_y0 < union_y0) union_y0 = ray_y0;
-      if (ray_y1 > union_y1) union_y1 = ray_y1;
-    }
+  if (ray_y0 <= ray_y1) {
+    if (ray_y0 < union_y0) union_y0 = ray_y0;
+    if (ray_y1 > union_y1) union_y1 = ray_y1;
   }
 
+  cloud_bake_pending_flag() = false;
+  const bool stagger = cloud_bake_stagger_enabled();
+  auto &bank = volumetric_cloud_bank();
+  int cirrus_baked_this_frame = 0;
+  int cumulus_baked_this_frame = 0;
+
   for (uint8_t i = 0; i < plan.cirrus_n; ++i) {
-    cirrus_tex[i] = ensure_cirrus_sprite(plan.cirrus[i].sprite_idx, &cirrus_spans[i]);
+    const int slot = plan.cirrus[i].sprite_idx & 1;
+    const uint8_t bit = static_cast<uint8_t>(1U << slot);
+    const bool already_baked = (bank.slab != nullptr) && ((bank.cirrus_mask & bit) != 0U);
+    if (already_baked || !stagger || cirrus_baked_this_frame == 0) {
+      cirrus_tex[i] = ensure_cirrus_sprite(slot, &cirrus_spans[i]);
+      if (!already_baked && cirrus_tex[i] != nullptr) ++cirrus_baked_this_frame;
+    } else if (bank.slab != nullptr && bank.cirrus_mask != 0U) {
+      const int fb_slot = ((bank.cirrus_mask & 1U) != 0U) ? 0 : 1;
+      cirrus_tex[i] = bank.cirrus(fb_slot);
+      cirrus_spans[i] = bank.cirrus_spans[fb_slot];
+      cloud_bake_pending_flag() = true;
+    }
     if (cirrus_tex[i] != nullptr) extend_union(plan.cirrus[i]);
   }
   for (uint8_t i = 0; i < plan.cumulus_n; ++i) {
-    cumulus_tex[i] = ensure_cumulus_sprite(plan.cumulus[i].sprite_idx, &cumulus_spans[i]);
+    const int slot = plan.cumulus[i].sprite_idx & 3;
+    const uint8_t bit = static_cast<uint8_t>(1U << slot);
+    const bool already_baked = (bank.slab != nullptr) && ((bank.cumulus_mask & bit) != 0U);
+    if (already_baked || !stagger || cumulus_baked_this_frame == 0) {
+      cumulus_tex[i] = ensure_cumulus_sprite(slot, &cumulus_spans[i]);
+      if (!already_baked && cumulus_tex[i] != nullptr) ++cumulus_baked_this_frame;
+    } else if (bank.slab != nullptr && bank.cumulus_mask != 0U) {
+      int fb_slot = 0;
+      for (int k = 0; k < kCumulusCount; ++k) {
+        if ((bank.cumulus_mask & static_cast<uint8_t>(1U << k)) != 0U) {
+          fb_slot = k;
+          break;
+        }
+      }
+      cumulus_tex[i] = bank.cumulus(fb_slot);
+      cumulus_spans[i] = bank.cumulus_spans[fb_slot];
+      cloud_bake_pending_flag() = true;
+    }
     if (cumulus_tex[i] != nullptr) {
       const float depth_f = static_cast<float>(plan.cumulus[i].depth_q8) * (1.0f / 255.0f);
       CloudTintSpec lt = pal;
@@ -3735,7 +3820,19 @@ void weather_cloud_cache_drop() noexcept {
   bank.blit_scratch = nullptr;
   bank.cumulus_mask = 0U;
   bank.cirrus_mask = 0U;
+  cloud_bake_pending_flag() = false;
 }
+
+bool weather_cloud_bake_pending() noexcept {
+  return cloud_bake_pending_flag();
+}
+
+#ifndef USE_ESP32
+void set_cloud_bake_stagger_for_test(bool enable) noexcept {
+  cloud_bake_stagger_enabled() = enable;
+  if (!enable) cloud_bake_pending_flag() = false;
+}
+#endif
 
 namespace {
 void sky_base_cache_evict() noexcept {

@@ -767,9 +767,11 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
   out.w_is_fog =
       w_has_motion &&
       evaluate_sky_is_fog(ctx.weather_sim_opt, ws_cad.condition, ws_cad.sun_state);
+  const bool cloud_bake_pending_plan = weather_cloud_bake_pending();
   out.weather_sky_stepping =
       out.weather_sky_active && weather_ready_cad && !rs.voice.wake_word_verifying &&
-      weather_sky_motion_stepping(motion_power_gui, ctx.now_ms, latest_input_ms, w_has_motion);
+      (cloud_bake_pending_plan ||
+       weather_sky_motion_stepping(motion_power_gui, ctx.now_ms, latest_input_ms, w_has_motion));
   const bool weather_sky_full_hint =
       out.weather_sky_stepping && (out.w_has_fast_motion || !out.on_home_main);
 
@@ -779,7 +781,9 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (clock_smooth_sweep_active(
            motion_power_gui, ctx.now_ms, latest_input_ms,
            cur_clock_face_plan, prefs.show_clock_seconds) ||
-       clock_face_needs_live_anim(cur_clock_face_plan, prefs, rs, ctx.now_ms, false));
+       clock_face_needs_live_anim(cur_clock_face_plan, prefs, rs, ctx.now_ms, false) ||
+       (cur_clock_face_plan == static_cast<uint8_t>(ClockFaceStyle::LiveWeather) &&
+        cloud_bake_pending_plan));
   const bool time_sw_hint =
       ((rs.nav.gui_page == PageId::TIME &&
         rs.nav.time_subpage == TimeSubpage::STOPWATCH) ||
@@ -1000,6 +1004,7 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
 
 PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const FrameRenderPlan &plan) {
   PostFrameSchedule out{};
+  const bool cloud_bake_pending = weather_cloud_bake_pending();
   if (plan.takeover_sig != 0U) {
     if (plan.takeover_sig == (1U << 11) &&
         is_qa_hib_snapback_active(ctx.state(), ctx.now_ms)) {
@@ -1013,11 +1018,16 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
           is_screensaver_camera_active(rs_ss, prefs_ss, cameras_state(), ctx.now_ms);
       const bool is_clock_ss =
           (ss_style == "Clock Face") || (ss_style == "Camera View" && !cam_ss_ready);
+      const bool ss_live_wx =
+          is_clock_ss &&
+          (effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms) ==
+           static_cast<uint8_t>(ClockFaceStyle::LiveWeather));
       const bool needs_ss_anim =
           !ss_style.empty() &&
           (ss_style != "Photo Frame") &&
           !cam_ss_ready &&
-          (!is_clock_ss || screensaver_clock_needs_anim_tick(prefs_ss, rs_ss, ctx.now_ms));
+          (!is_clock_ss || screensaver_clock_needs_anim_tick(prefs_ss, rs_ss, ctx.now_ms) ||
+           (ss_live_wx && cloud_bake_pending));
       if (needs_ss_anim && !rs_ss.voice.wake_word_verifying) {
         if (is_clock_ss) {
           const uint8_t ss_face = effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms);
@@ -1032,13 +1042,14 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
         const bool spk_busy = latter_runtime().is_speaker_busy();
         const uint32_t ss_gap = FrameCadenceController::screensaver_frame_gap_for(
             LATTER_CHIP_P4 != 0, usb_or_stat, spk_busy, plan.alert_ringing);
-        if (is_clock_ss &&
-            effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms) ==
-                static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+        if (ss_live_wx) {
           const auto &ws_ss = weather_state();
           const bool ss_fast = evaluate_sky_has_fast_motion(
               ctx.weather_sim_opt, ws_ss.condition, ws_ss.sun_state, ctx.now_ms);
           out.weather_gap_ms = weather_sky_frame_gap_ms(ss_gap, ss_fast);
+          if (cloud_bake_pending) {
+            out.weather_gap_ms = std::min<uint32_t>(out.weather_gap_ms, 40U);
+          }
         } else {
           out.weather_gap_ms = ss_gap;
         }
@@ -1065,11 +1076,14 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
              !rs.voice.wake_word_verifying) {
     if (act_sliding_now) {
       out.anim_full = true;
-    } else if (plan.weather_sky_stepping) {
+    } else if (plan.weather_sky_stepping || cloud_bake_pending) {
       const bool spk_busy = latter_runtime().is_speaker_busy();
       const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && latter_runtime().is_mww_running();
       const uint32_t target_gap_ms = min_ambient_frame_gap_ms(spk_busy, false, false, mww_busy);
       out.weather_gap_ms = weather_sky_frame_gap_ms(target_gap_ms, plan.w_has_fast_motion);
+      if (cloud_bake_pending) {
+        out.weather_gap_ms = std::min<uint32_t>(out.weather_gap_ms, 40U);
+      }
       out.record_ambient_ms = true;
       if (plan.on_home_main && !plan.w_has_fast_motion) {
         out.weather_band = true;
@@ -1085,15 +1099,20 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
   } else if (rs.nav.gui_page == PageId::CLOCK && !plan.va_visible && !plan.alert_ringing &&
              !rs.voice.wake_word_verifying) {
     const uint8_t clk_face = effective_clock_face(ctx.prefs(), rs, ctx.now_ms);
-    if (clock_face_needs_live_anim(clk_face, ctx.prefs(), rs, ctx.now_ms, false)) {
+    const bool clk_live_wx = (clk_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather));
+    if (clock_face_needs_live_anim(clk_face, ctx.prefs(), rs, ctx.now_ms, false) ||
+        (clk_live_wx && cloud_bake_pending)) {
       const bool spk_busy = latter_runtime().is_speaker_busy();
       const bool mww_busy = !spk_busy && !LATTER_CHIP_P4 && latter_runtime().is_mww_running();
       const uint32_t target_gap_ms = min_ambient_frame_gap_ms(spk_busy, false, false, mww_busy);
-      if (clk_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
+      if (clk_live_wx) {
         const auto &ws_clk = weather_state();
         const bool clk_fast = evaluate_sky_has_fast_motion(
             ctx.weather_sim_opt, ws_clk.condition, ws_clk.sun_state, ctx.now_ms);
         out.weather_gap_ms = weather_sky_frame_gap_ms(target_gap_ms, clk_fast);
+        if (cloud_bake_pending) {
+          out.weather_gap_ms = std::min<uint32_t>(out.weather_gap_ms, 40U);
+        }
       } else {
         out.weather_gap_ms = target_gap_ms;
       }

@@ -50,6 +50,7 @@ struct VaVolumetricBuffers {
   UiColor *emerald_rgb = nullptr;     // 64-entry mapped RGB for feather blend
   float *scratch_lut_a = nullptr;     // 128-entry PSRAM 1D radial LUT A (off loopTask stack)
   float *scratch_lut_b = nullptr;     // 128-entry PSRAM 1D radial LUT B (off loopTask stack)
+  float *ang_luts = nullptr;          // 3 x 257-entry PSRAM 1D angular LUTs (3 KB, off stack)
 };
 
 VaVolumetricBuffers &va_vol_buffers() noexcept {
@@ -81,6 +82,7 @@ void va_volumetric_cache_drop() noexcept {
   release(b.emerald_rgb);
   release(b.scratch_lut_a);
   release(b.scratch_lut_b);
+  release(b.ang_luts);
 }
 
 struct VaVolumetricPsramEvictorRegistrar {
@@ -156,6 +158,10 @@ bool ensure_vol_grids(VaVolumetricBuffers &b) noexcept {
   if (b.scratch_lut_b == nullptr) {
     b.scratch_lut_b = static_cast<float *>(ui_psram_calloc(128U, sizeof(float)));
     if (b.scratch_lut_b == nullptr) return false;
+  }
+  if (b.ang_luts == nullptr) {
+    b.ang_luts = static_cast<float *>(ui_psram_calloc(3U * 257U, sizeof(float)));
+    if (b.ang_luts == nullptr) return false;
   }
   return true;
 }
@@ -312,6 +318,301 @@ inline bool compute_vol_ppa_rect(int cx, int cy, float eff_r,
   return true;
 }
 
+// Separable row-memoized Q16 CPU bilinear upscale for Nebula (non-PPA panels).
+// Vertical interpolation runs once per scanline across visible grid columns into internal-SRAM
+// scratch; horizontal loop steps per-grid-cell intervals, skipping dark spans without touching pal_hw.
+LATTER_NOINLINE void upscale_nebula_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy, float eff_r,
+                                        const uint8_t *g_lum, const uint8_t *g_chr,
+                                        const uint16_t *pal_hw) noexcept {
+  constexpr int N = kVolGridN;
+  const int span_r = static_cast<int>(std::ceil(eff_r * 1.05f));
+  const int y0 = std::max(clip_y0(), cy - span_r);
+  const int y1 = std::min(clip_y1(), cy + span_r);
+  const int eff_x0 = std::max(0, clip_x0());
+  const int eff_x1 = std::min(SCREEN_W - 1, clip_x1());
+  if (y0 > y1 || eff_x0 > eff_x1) return;
+
+  const float inv_eff_r = 1.0f / std::fmax(1.0f, eff_r);
+  constexpr float kHalfN = static_cast<float>(N - 1) * 0.5f;
+  constexpr int32_t kMaxQ16 = (N - 2) * 65536 + 65535;
+  const int32_t fx_step = static_cast<int32_t>((inv_eff_r * kHalfN) * 65536.0f + 0.5f);
+
+  uint16_t v_lum[N];
+  uint16_t v_chr[N];
+
+  for (int py = y0; py <= y1; ++py) {
+    const int dy = py - cy;
+    const int hw = chord_half_span_int(span_r, dy);
+    const int x0 = std::max(eff_x0, cx - hw);
+    const int x1 = std::min(eff_x1, cx + hw);
+    if (x0 > x1) continue;
+
+    const int32_t fy_q16 = std::clamp<int32_t>(
+        static_cast<int32_t>(((static_cast<float>(dy) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f),
+        0, kMaxQ16);
+    const int gy0 = fy_q16 >> 16;
+    const uint32_t ty8 = static_cast<uint32_t>((fy_q16 >> 8) & 255);
+    const uint32_t ity8 = 256U - ty8;
+    const size_t r0_off = static_cast<size_t>(gy0) * static_cast<size_t>(N);
+    const size_t r1_off = r0_off + static_cast<size_t>(N);
+
+    int32_t fx_q16 = static_cast<int32_t>(((static_cast<float>(x0 - cx) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f);
+    const int32_t fx_end = fx_q16 + (x1 - x0) * fx_step;
+    const int gx_lo = std::clamp<int>(fx_q16 >> 16, 0, N - 2);
+    const int gx_hi = std::clamp<int>(fx_end >> 16, 0, N - 2);
+
+    const uint8_t *const gl0 = g_lum + r0_off;
+    const uint8_t *const gl1 = g_lum + r1_off;
+    const uint8_t *const gc0 = g_chr + r0_off;
+    const uint8_t *const gc1 = g_chr + r1_off;
+    for (int gx = gx_lo; gx <= gx_hi + 1; ++gx) {
+      v_lum[gx] = static_cast<uint16_t>((static_cast<uint32_t>(gl0[gx]) * ity8 +
+                                         static_cast<uint32_t>(gl1[gx]) * ty8) >> 6);
+      v_chr[gx] = static_cast<uint16_t>((static_cast<uint32_t>(gc0[gx]) * ity8 +
+                                         static_cast<uint32_t>(gc1[gx]) * ty8) >> 6);
+    }
+
+    const uint8_t *const b_row = kBayer4[py & 3];
+    int32_t dlum_b[4];
+    int32_t dchr_b[4];
+    for (int k = 0; k < 4; ++k) {
+      const int32_t d = (static_cast<int32_t>(b_row[k]) - 7) * 56;
+      dlum_b[k] = d + 512;
+      dchr_b[k] = (d >> 1) + 512;
+    }
+    uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+
+    auto emit_px = [&](int px, int32_t lum_q10, int32_t chr_q10) noexcept {
+      if (lum_q10 < 360) return;
+      const int k = px & 3;
+      const int li = std::clamp<int>((lum_q10 + dlum_b[k]) >> 10, 0, 63);
+      const int ci = std::clamp<int>((chr_q10 + dchr_b[k]) >> 10, 0, 63);
+      const uint16_t hw_px = pal_hw[(static_cast<size_t>(li) << 6) | static_cast<size_t>(ci)];
+      if (row != nullptr) row[px] = hw_px;
+      else fast_pixel(it, px, py, rgb565_hw_to_uicolor(hw_px));
+    };
+
+    int px = x0;
+    while (px <= x1 && fx_q16 < 0) {
+      emit_px(px, static_cast<int32_t>(v_lum[0]) << 6, static_cast<int32_t>(v_chr[0]) << 6);
+      ++px;
+      fx_q16 += fx_step;
+    }
+    while (px <= x1 && fx_q16 <= kMaxQ16) {
+      const int gx0 = fx_q16 >> 16;
+      const int32_t va0 = static_cast<int32_t>(v_lum[gx0]);
+      const int32_t va1 = static_cast<int32_t>(v_lum[gx0 + 1]);
+      if (va0 < 6 && va1 < 6) {
+        do {
+          ++px;
+          fx_q16 += fx_step;
+        } while (px <= x1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+        continue;
+      }
+      const int32_t va0_s6 = va0 << 6;
+      const int32_t dva = va1 - va0;
+      const int32_t vb0 = static_cast<int32_t>(v_chr[gx0]);
+      const int32_t vb0_s6 = vb0 << 6;
+      const int32_t dvb = static_cast<int32_t>(v_chr[gx0 + 1]) - vb0;
+      if (row != nullptr) {
+        do {
+          const int32_t tx6 = (fx_q16 >> 10) & 63;
+          const int32_t lum_q10 = va0_s6 + dva * tx6;
+          if (lum_q10 >= 360) {
+            const int32_t chr_q10 = vb0_s6 + dvb * tx6;
+            const int k = px & 3;
+            const int li = std::clamp<int>((lum_q10 + dlum_b[k]) >> 10, 0, 63);
+            const int ci = std::clamp<int>((chr_q10 + dchr_b[k]) >> 10, 0, 63);
+            row[px] = pal_hw[(static_cast<size_t>(li) << 6) | static_cast<size_t>(ci)];
+          }
+          ++px;
+          fx_q16 += fx_step;
+        } while (px <= x1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+      } else {
+        do {
+          const int32_t tx6 = (fx_q16 >> 10) & 63;
+          emit_px(px, va0_s6 + dva * tx6, vb0_s6 + dvb * tx6);
+          ++px;
+          fx_q16 += fx_step;
+        } while (px <= x1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+      }
+    }
+    if (px <= x1) {
+      const int32_t tail_lum = (static_cast<int32_t>(v_lum[N - 2]) << 6) +
+                               (static_cast<int32_t>(v_lum[N - 1]) - static_cast<int32_t>(v_lum[N - 2])) * 63;
+      const int32_t tail_chr = (static_cast<int32_t>(v_chr[N - 2]) << 6) +
+                               (static_cast<int32_t>(v_chr[N - 1]) - static_cast<int32_t>(v_chr[N - 2])) * 63;
+      for (; px <= x1; ++px) {
+        emit_px(px, tail_lum, tail_chr);
+      }
+    }
+  }
+}
+
+// Separable row-memoized Q16 CPU bilinear upscale for Solaris corona/aurora (non-PPA panels).
+// Splits each scanline around the opaque photosphere disc (zero per-pixel dx^2+dy^2 test) and
+// hoists display endian mode outside the inner pixel loop.
+LATTER_NOINLINE void upscale_solaris_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy,
+                                         float r_outer, float r_star,
+                                         const uint8_t *g_solar, const uint8_t *g_aurora,
+                                         const uint16_t *halo_raw, const uint16_t *em_raw) noexcept {
+  constexpr int N = kVolGridN;
+  const int span_r = static_cast<int>(std::ceil(r_outer * 1.03f));
+  const int y0 = std::max(clip_y0(), cy - span_r);
+  const int y1 = std::min(clip_y1(), cy + span_r);
+  const int eff_x0 = std::max(0, clip_x0());
+  const int eff_x1 = std::min(SCREEN_W - 1, clip_x1());
+  if (y0 > y1 || eff_x0 > eff_x1) return;
+
+  const float inv_r_outer = 1.0f / std::fmax(1.0f, r_outer);
+  constexpr float kHalfN = static_cast<float>(N - 1) * 0.5f;
+  constexpr int32_t kMaxQ16 = (N - 2) * 65536 + 65535;
+  const int32_t fx_step = static_cast<int32_t>((inv_r_outer * kHalfN) * 65536.0f + 0.5f);
+  const int opaque_r2 = static_cast<int>(r_star * r_star * 0.70f);
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+
+  uint16_t v_sol[N];
+  uint16_t v_aur[N];
+
+  for (int py = y0; py <= y1; ++py) {
+    const int dy = py - cy;
+    const int dy2 = dy * dy;
+    const int hw = chord_half_span_int(span_r, dy);
+    const int x0 = std::max(eff_x0, cx - hw);
+    const int x1 = std::min(eff_x1, cx + hw);
+    if (x0 > x1) continue;
+
+    const int32_t fy_q16 = std::clamp<int32_t>(
+        static_cast<int32_t>(((static_cast<float>(dy) * inv_r_outer + 1.0f) * kHalfN) * 65536.0f),
+        0, kMaxQ16);
+    const int gy0 = fy_q16 >> 16;
+    const uint32_t ty8 = static_cast<uint32_t>((fy_q16 >> 8) & 255);
+    const uint32_t ity8 = 256U - ty8;
+    const size_t r0_off = static_cast<size_t>(gy0) * static_cast<size_t>(N);
+    const size_t r1_off = r0_off + static_cast<size_t>(N);
+
+    const int32_t fx_row0 = static_cast<int32_t>(((static_cast<float>(x0 - cx) * inv_r_outer + 1.0f) * kHalfN) * 65536.0f);
+    const int32_t fx_end = fx_row0 + (x1 - x0) * fx_step;
+    const int gx_lo = std::clamp<int>(fx_row0 >> 16, 0, N - 2);
+    const int gx_hi = std::clamp<int>(fx_end >> 16, 0, N - 2);
+
+    const uint8_t *const gs0 = g_solar + r0_off;
+    const uint8_t *const gs1 = g_solar + r1_off;
+    const uint8_t *const ga0 = g_aurora + r0_off;
+    const uint8_t *const ga1 = g_aurora + r1_off;
+    for (int gx = gx_lo; gx <= gx_hi + 1; ++gx) {
+      v_sol[gx] = static_cast<uint16_t>((static_cast<uint32_t>(gs0[gx]) * ity8 +
+                                         static_cast<uint32_t>(gs1[gx]) * ty8) >> 6);
+      v_aur[gx] = static_cast<uint16_t>((static_cast<uint32_t>(ga0[gx]) * ity8 +
+                                         static_cast<uint32_t>(ga1[gx]) * ty8) >> 6);
+    }
+
+    const uint8_t *const b_row = kBayer4[py & 3];
+    int32_t d_b[4];
+    for (int k = 0; k < 4; ++k) {
+      d_b[k] = (static_cast<int32_t>(b_row[k]) - 7) * 56 + 512;
+    }
+    uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
+
+    auto write_raw = [&](int px, uint16_t raw_px) noexcept {
+      if (row != nullptr) {
+        if (endian_mode == 1 || endian_mode < 0) row[px] = raw_px;
+        else if (endian_mode == 2) row[px] = bswap16_u16(raw_px);
+        else row[px] = encode_hw_rgb565_raw(raw_px);
+      } else {
+        fast_pixel(it, px, py, rgb565_hw_to_uicolor(encode_hw_rgb565_raw(raw_px)));
+      }
+    };
+
+    auto render_seg = [&](int sx0, int sx1) noexcept {
+      if (sx0 > sx1) return;
+      int32_t fx_q16 = fx_row0 + (sx0 - x0) * fx_step;
+      int px = sx0;
+      auto emit_px = [&](int p, int32_t sol_q10, int32_t aur_q10) noexcept {
+        if (sol_q10 < 256 && aur_q10 < 256) return;
+        const int32_t d = d_b[p & 3];
+        const int si = std::clamp<int>((sol_q10 + d) >> 10, 0, 63);
+        const int ai = std::clamp<int>((aur_q10 + d) >> 10, 0, 63);
+        if (si > 0 || ai > 0) write_raw(p, add_rgb565_raw(halo_raw[si], em_raw[ai]));
+      };
+      while (px <= sx1 && fx_q16 < 0) {
+        emit_px(px, static_cast<int32_t>(v_sol[0]) << 6, static_cast<int32_t>(v_aur[0]) << 6);
+        ++px;
+        fx_q16 += fx_step;
+      }
+      while (px <= sx1 && fx_q16 <= kMaxQ16) {
+        const int gx0 = fx_q16 >> 16;
+        const int32_t vs0 = static_cast<int32_t>(v_sol[gx0]);
+        const int32_t vs1 = static_cast<int32_t>(v_sol[gx0 + 1]);
+        const int32_t va0 = static_cast<int32_t>(v_aur[gx0]);
+        const int32_t va1 = static_cast<int32_t>(v_aur[gx0 + 1]);
+        if (vs0 < 4 && vs1 < 4 && va0 < 4 && va1 < 4) {
+          do {
+            ++px;
+            fx_q16 += fx_step;
+          } while (px <= sx1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+          continue;
+        }
+        const int32_t vs0_s6 = vs0 << 6;
+        const int32_t dvs = vs1 - vs0;
+        const int32_t va0_s6 = va0 << 6;
+        const int32_t dva = va1 - va0;
+        if (row != nullptr && (endian_mode == 1 || endian_mode < 0)) {
+          do {
+            const int32_t tx6 = (fx_q16 >> 10) & 63;
+            const int32_t sol_q10 = vs0_s6 + dvs * tx6;
+            const int32_t aur_q10 = va0_s6 + dva * tx6;
+            if (sol_q10 >= 256 || aur_q10 >= 256) {
+              const int32_t d = d_b[px & 3];
+              const int si = std::clamp<int>((sol_q10 + d) >> 10, 0, 63);
+              const int ai = std::clamp<int>((aur_q10 + d) >> 10, 0, 63);
+              if (si > 0 || ai > 0) row[px] = add_rgb565_raw(halo_raw[si], em_raw[ai]);
+            }
+            ++px;
+            fx_q16 += fx_step;
+          } while (px <= sx1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+        } else if (row != nullptr && endian_mode == 2) {
+          do {
+            const int32_t tx6 = (fx_q16 >> 10) & 63;
+            const int32_t sol_q10 = vs0_s6 + dvs * tx6;
+            const int32_t aur_q10 = va0_s6 + dva * tx6;
+            if (sol_q10 >= 256 || aur_q10 >= 256) {
+              const int32_t d = d_b[px & 3];
+              const int si = std::clamp<int>((sol_q10 + d) >> 10, 0, 63);
+              const int ai = std::clamp<int>((aur_q10 + d) >> 10, 0, 63);
+              if (si > 0 || ai > 0) row[px] = bswap16_u16(add_rgb565_raw(halo_raw[si], em_raw[ai]));
+            }
+            ++px;
+            fx_q16 += fx_step;
+          } while (px <= sx1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+        } else {
+          do {
+            const int32_t tx6 = (fx_q16 >> 10) & 63;
+            emit_px(px, vs0_s6 + dvs * tx6, va0_s6 + dva * tx6);
+            ++px;
+            fx_q16 += fx_step;
+          } while (px <= sx1 && fx_q16 <= kMaxQ16 && (fx_q16 >> 16) == gx0);
+        }
+      }
+      if (px <= sx1) {
+        const int32_t tail_sol = (static_cast<int32_t>(v_sol[N - 2]) << 6) +
+                                 (static_cast<int32_t>(v_sol[N - 1]) - static_cast<int32_t>(v_sol[N - 2])) * 63;
+        const int32_t tail_aur = (static_cast<int32_t>(v_aur[N - 2]) << 6) +
+                                 (static_cast<int32_t>(v_aur[N - 1]) - static_cast<int32_t>(v_aur[N - 2])) * 63;
+        for (; px <= sx1; ++px) emit_px(px, tail_sol, tail_aur);
+      }
+    };
+
+    if (dy2 <= opaque_r2) {
+      const int hole_hw = static_cast<int>(std::sqrt(static_cast<float>(opaque_r2 - dy2)));
+      render_seg(x0, std::min(x1, cx - hole_hw - 1));
+      render_seg(std::max(x0, cx + hole_hw + 1), x1);
+    } else {
+      render_seg(x0, x1);
+    }
+  }
+}
+
 }  // namespace
 
 // ==============================================================================
@@ -416,6 +717,29 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   fast_sincos(swirl_k, stw_const, ct_const);
   constexpr float kInvHalfN = 2.0f / static_cast<float>(N - 1);
 
+  // Precompute 256-entry 1D angular LUTs once per frame (replaces 6 trig calls + 1 float div/cell)
+  float *const wobble_lut = b.ang_luts;
+  float *const inv_lobe_lut = b.ang_luts + 257U;
+  float *const dipole_lut = b.ang_luts + 514U;
+  constexpr float kIdxToAng = (2.0f * PI_F) / 256.0f;
+  constexpr float kAngToIdx = 256.0f / (2.0f * PI_F);
+  for (int i = 0; i < 256; ++i) {
+    const float a = (static_cast<float>(i) - 128.0f) * kIdxToAng;
+    const float a3 = 3.0f * a;
+    const float a5 = 5.0f * a;
+    const float wob = 0.032f * va_fast_sin_b(2.0f * a + t_w2) +
+                      0.022f * va_fast_sin_b(a3 + t_w3) +
+                      0.012f * va_fast_sin_b(a5 + t_w5);
+    const float lc = 0.88f + 0.12f * va_fast_sin_b(a3 + t_lc3) + 0.07f * va_fast_cos_b(a5 - t_w5);
+    const float ls = 0.965f - 0.035f * wob;
+    wobble_lut[i] = wob;
+    inv_lobe_lut[i] = 1.0f / va_lerp(lc, ls, w_speak);
+    dipole_lut[i] = 0.5f + 0.28f * va_fast_cos_b(a + t_dip);
+  }
+  wobble_lut[256] = wobble_lut[0];
+  inv_lobe_lut[256] = inv_lobe_lut[0];
+  dipole_lut[256] = dipole_lut[0];
+
   for (int gy = 0; gy < N; ++gy) {
     const float v = static_cast<float>(gy) * kInvHalfN - 1.0f;
     const float v2 = v * v;
@@ -440,17 +764,11 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float r = pc.r;
       const float ang = pc.ang;
 
-      // Prime-mode organic micro-undulation (max +/-6.5%, zero 4-fold cross symmetry)
-      const float a3 = 3.0f * ang;
-      const float a5 = 5.0f * ang;
-      const float wobble = 0.032f * va_fast_sin_b(2.0f * ang + t_w2) +
-                           0.022f * va_fast_sin_b(a3 + t_w3) +
-                           0.012f * va_fast_sin_b(a5 + t_w5);
+      // Prime-mode organic micro-undulation via 256-entry angular LUT (exact 2*PI periodic wrap)
+      const uint32_t ai = static_cast<uint32_t>(static_cast<int32_t>(ang * kAngToIdx + 384.5f)) & 255U;
+      const float wobble = wobble_lut[ai];
       const float r_eff = r * (1.0f - wobble * (0.4f + 0.6f * r));
-
-      const float lobe_cloud = 0.88f + 0.12f * va_fast_sin_b(a3 + t_lc3) + 0.07f * va_fast_cos_b(a5 - t_w5);
-      const float lobe_speak = 0.965f - 0.035f * wobble;
-      const float rn = r / va_lerp(lobe_cloud, lobe_speak, w_speak);
+      const float rn = r * inv_lobe_lut[ai];
       if (rn >= 1.03f) {
         if (can_ppa) {
           sprite_hw[idx] = black_hw;
@@ -525,7 +843,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float lum_in = std::fmax(0.0f, lum_raw * dust_mask * lum_scale);
       const float total_lum = std::clamp<float>(lum_in / (1.0f + lum_in * shoulder), 0.0f, 0.96f);
 
-      const float dipole = 0.5f + 0.28f * va_fast_cos_b(ang + t_dip);
+      const float dipole = dipole_lut[ai];
       float chroma = std::clamp<float>((warm_d + core_glow * 0.75f) / std::fmax(0.001f, base_cloud) * 0.78f + dipole * 0.22f - w_vad * 0.16f, 0.0f, 1.0f);
       if (has_speak && wave_sum > 0.02f) {
         float echo_chr;
@@ -564,64 +882,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   }
 
   if (!used_ppa) {
-    const int span_r = static_cast<int>(std::ceil(eff_r * 1.05f));
-    const int y0 = std::max(clip_y0(), cy - span_r);
-    const int y1 = std::min(clip_y1(), cy + span_r);
-    const float inv_eff_r = 1.0f / std::fmax(1.0f, eff_r);
-    constexpr float kHalfN = static_cast<float>(N - 1) * 0.5f;
-    constexpr int32_t kMaxQ16 = (N - 2) * 65536 + 65535;
-    const int32_t fx_step = static_cast<int32_t>((inv_eff_r * kHalfN) * 65536.0f + 0.5f);
-
-    for (int py = y0; py <= y1; ++py) {
-      const int dy = py - cy;
-      const int hw = chord_half_span_int(span_r, dy);
-      const int x0 = std::max(0, cx - hw);
-      const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int32_t fy_q16 = std::clamp<int32_t>(
-          static_cast<int32_t>(((static_cast<float>(dy) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f),
-          0, kMaxQ16);
-      const int gy0 = fy_q16 >> 16;
-      const uint32_t ty8 = static_cast<uint32_t>((fy_q16 >> 8) & 255);
-      const uint32_t ity8 = 256U - ty8;
-      const size_t r0_off = static_cast<size_t>(gy0) * static_cast<size_t>(N);
-      const size_t r1_off = r0_off + static_cast<size_t>(N);
-      const uint8_t *const b_row = kBayer4[py & 3];
-      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
-
-      int32_t fx_q16 = static_cast<int32_t>(((static_cast<float>(x0 - cx) * inv_eff_r + 1.0f) * kHalfN) * 65536.0f);
-      for (int px = x0; px <= x1; ++px, fx_q16 += fx_step) {
-        const int32_t fx_c = std::clamp<int32_t>(fx_q16, 0, kMaxQ16);
-        const int gx0 = fx_c >> 16;
-        const uint32_t tx8 = static_cast<uint32_t>((fx_c >> 8) & 255);
-        const uint32_t itx8 = 256U - tx8;
-        const uint32_t w00 = (itx8 * ity8) >> 8;
-        const uint32_t w10 = (tx8 * ity8) >> 8;
-        const uint32_t w01 = (itx8 * ty8) >> 8;
-        const uint32_t w11 = (tx8 * ty8) >> 8;
-        const size_t i00 = r0_off + static_cast<size_t>(gx0);
-        const size_t i01 = r1_off + static_cast<size_t>(gx0);
-
-        const uint32_t lum_q10 = static_cast<uint32_t>(g_lum[i00]) * w00 +
-                                 static_cast<uint32_t>(g_lum[i00 + 1U]) * w10 +
-                                 static_cast<uint32_t>(g_lum[i01]) * w01 +
-                                 static_cast<uint32_t>(g_lum[i01 + 1U]) * w11;
-        if (lum_q10 < 360U) continue;
-
-        const uint32_t chr_q10 = static_cast<uint32_t>(g_chr[i00]) * w00 +
-                                 static_cast<uint32_t>(g_chr[i00 + 1U]) * w10 +
-                                 static_cast<uint32_t>(g_chr[i01]) * w01 +
-                                 static_cast<uint32_t>(g_chr[i01 + 1U]) * w11;
-        const int32_t dith = (static_cast<int32_t>(b_row[px & 3]) - 7) * 56;
-        const int li = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(lum_q10) + dith + 512) >> 10, 0, 63));
-        const int ci = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(chr_q10) + (dith >> 1) + 512) >> 10, 0, 63));
-        const uint16_t hw_px = pal_hw[static_cast<size_t>(li) * 64U + static_cast<size_t>(ci)];
-        if (row != nullptr) {
-          row[px] = hw_px;
-        } else {
-          fast_pixel(it, px, py, rgb565_hw_to_uicolor(hw_px));
-        }
-      }
-    }
+    upscale_nebula_cpu(it, fb, cx, cy, eff_r, g_lum, g_chr, pal_hw);
   }
 
   // Pass 3: Native full-res feathered additive 6 plasma filaments + Orchid heart + 36 stars
@@ -820,6 +1081,22 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float sw_pc = swirl_acc * 0.35f;
   constexpr float kInvHalfN = 2.0f / static_cast<float>(N - 1);
 
+  // Precompute 257-entry 1D angular LUTs once per frame (replaces 4 trig calls/cell including 9*ang flutes)
+  float *const reach_ang_lut = b.ang_luts;
+  float *const flutes_lut = b.ang_luts + 257U;
+  float *const crown_ang_lut = b.ang_luts + 514U;
+  constexpr float kIdxToAng = (2.0f * PI_F) / 256.0f;
+  constexpr float kAngToIdx = 256.0f / (2.0f * PI_F);
+  for (int i = 0; i < 256; ++i) {
+    const float a = (static_cast<float>(i) - 128.0f) * kIdxToAng;
+    reach_ang_lut[i] = 0.08f * va_fast_sin_b(2.0f * a + sw_r2);
+    flutes_lut[i] = 0.42f + 0.58f * va_fast_sin_b(9.0f * a + 3.0f * va_fast_sin_b(2.0f * a + sw_f1) + sw_f2);
+    crown_ang_lut[i] = 0.62f + 0.38f * va_fast_sin_b(2.0f * a + sw_pc);
+  }
+  reach_ang_lut[256] = reach_ang_lut[0];
+  flutes_lut[256] = flutes_lut[0];
+  crown_ang_lut[256] = crown_ang_lut[0];
+
   for (int gy = 0; gy < N; ++gy) {
     const float v = static_cast<float>(gy) * kInvHalfN - 1.0f;
     const float v2 = v * v;
@@ -841,6 +1118,11 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const VolPolarCell pc = polar[idx];
       const float r = pc.r;
       const float ang = pc.ang;
+      const float as = ang * kAngToIdx + 384.0f;
+      const int32_t ai_i = static_cast<int32_t>(as);
+      const uint32_t ai0 = static_cast<uint32_t>(ai_i) & 255U;
+      const float af = as - static_cast<float>(ai_i);
+
       const float rn = std::clamp<float>((r - r_star_norm) * inv_annulus, 0.0f, 1.06f);
       const int lut_i = std::clamp<int>(static_cast<int>(rn * kInvRnMax * 127.0f + 0.5f), 0, 127);
       const float wave_val = rad_lut[lut_i];
@@ -853,7 +1135,8 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
               0.12f * va_fast_cos_b(8.0f * th_tw + sw_p8 - 2.0f * rn),
           0.0f, 1.0f);
       // Organic plume-warped exponential falloff dissolves into space with zero circular outer rim
-      const float reach = (0.64f + 0.28f * plume + 0.08f * va_fast_sin_b(2.0f * ang + sw_r2)) * reach_scale;
+      const float reach_ang = reach_ang_lut[ai0] + (reach_ang_lut[ai0 + 1U] - reach_ang_lut[ai0]) * af;
+      const float reach = (0.64f + 0.28f * plume + reach_ang) * reach_scale;
       const float rn_org = rn / reach;
       const float edge_fade = 1.0f - va_smoothstep(0.76f, 1.00f, rn);
       const float radial_fall = fast_exp_neg(exp_lut, rn_org * rn_org * 3.4f) * edge_fade;
@@ -873,9 +1156,10 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float db2 = (rt2 - 0.80f) * (1.0f / 0.13f);
       const float band2 = fast_exp_neg(exp_lut, db2 * db2) * 0.75f;
 
-      const float flutes = 0.42f + 0.58f * va_fast_sin_b(9.0f * ang + 3.0f * va_fast_sin_b(2.0f * ang + sw_f1) + sw_f2);
+      const float flutes = flutes_lut[ai0] + (flutes_lut[ai0 + 1U] - flutes_lut[ai0]) * af;
       const float p_rat = std::fabs(tv1) / std::fmax(0.05f, rt1);
-      const float polar_crown = va_lerp(0.62f + 0.38f * va_fast_sin_b(2.0f * ang + sw_pc), p_rat * p_rat * 1.25f, w_think * 0.9f);
+      const float crown_ang = crown_ang_lut[ai0] + (crown_ang_lut[ai0 + 1U] - crown_ang_lut[ai0]) * af;
+      const float polar_crown = va_lerp(crown_ang, p_rat * p_rat * 1.25f, w_think * 0.9f);
       const float aur_raw = (band1 + band2) * flutes * polar_crown * edge_fade * (base_aur_gain + 0.80f * aur_boost);
       const float aur_dens = aur_raw / (1.0f + aur_raw * 0.65f);
 
@@ -907,67 +1191,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
 
   const float inv_r_star2 = 1.0f / std::fmax(1.0f, r_star * r_star);
   if (!used_ppa) {
-    const int span_r = static_cast<int>(std::ceil(r_outer * 1.03f));
-    const int y0 = std::max(clip_y0(), cy - span_r);
-    const int y1 = std::min(clip_y1(), cy + span_r);
-    const float inv_r_outer = 1.0f / std::fmax(1.0f, r_outer);
-    constexpr float kHalfN = static_cast<float>(N - 1) * 0.5f;
-    constexpr int32_t kMaxQ16 = (N - 2) * 65536 + 65535;
-    const int32_t fx_step = static_cast<int32_t>((inv_r_outer * kHalfN) * 65536.0f + 0.5f);
-    const int opaque_r2 = static_cast<int>(r_star * r_star * 0.70f);
-
-    for (int py = y0; py <= y1; ++py) {
-      const int dy = py - cy;
-      const int dy2 = dy * dy;
-      const int hw = chord_half_span_int(span_r, dy);
-      const int x0 = std::max(0, cx - hw);
-      const int x1 = std::min(SCREEN_W - 1, cx + hw);
-      const int32_t fy_q16 = std::clamp<int32_t>(
-          static_cast<int32_t>(((static_cast<float>(dy) * inv_r_outer + 1.0f) * kHalfN) * 65536.0f),
-          0, kMaxQ16);
-      const int gy0 = fy_q16 >> 16;
-      const uint32_t ty8 = static_cast<uint32_t>((fy_q16 >> 8) & 255);
-      const uint32_t ity8 = 256U - ty8;
-      const size_t r0_off = static_cast<size_t>(gy0) * static_cast<size_t>(N);
-      const size_t r1_off = r0_off + static_cast<size_t>(N);
-      const uint8_t *const b_row = kBayer4[py & 3];
-      uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
-
-      int32_t fx_q16 = static_cast<int32_t>(((static_cast<float>(x0 - cx) * inv_r_outer + 1.0f) * kHalfN) * 65536.0f);
-      for (int px = x0; px <= x1; ++px, fx_q16 += fx_step) {
-        const int dx = px - cx;
-        if (dx * dx + dy2 <= opaque_r2) continue;
-        const int32_t fx_c = std::clamp<int32_t>(fx_q16, 0, kMaxQ16);
-        const int gx0 = fx_c >> 16;
-        const uint32_t tx8 = static_cast<uint32_t>((fx_c >> 8) & 255);
-        const uint32_t itx8 = 256U - tx8;
-        const uint32_t w00 = (itx8 * ity8) >> 8;
-        const uint32_t w10 = (tx8 * ity8) >> 8;
-        const uint32_t w01 = (itx8 * ty8) >> 8;
-        const uint32_t w11 = (tx8 * ty8) >> 8;
-        const size_t i00 = r0_off + static_cast<size_t>(gx0);
-        const size_t i01 = r1_off + static_cast<size_t>(gx0);
-
-        const uint32_t sol_q10 = static_cast<uint32_t>(g_solar[i00]) * w00 +
-                                 static_cast<uint32_t>(g_solar[i00 + 1U]) * w10 +
-                                 static_cast<uint32_t>(g_solar[i01]) * w01 +
-                                 static_cast<uint32_t>(g_solar[i01 + 1U]) * w11;
-        const uint32_t aur_q10 = static_cast<uint32_t>(g_aurora[i00]) * w00 +
-                                 static_cast<uint32_t>(g_aurora[i00 + 1U]) * w10 +
-                                 static_cast<uint32_t>(g_aurora[i01]) * w01 +
-                                 static_cast<uint32_t>(g_aurora[i01 + 1U]) * w11;
-        if (sol_q10 < 256U && aur_q10 < 256U) continue;
-        const int32_t dith = (static_cast<int32_t>(b_row[px & 3]) - 7) * 56;
-        const int si = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(sol_q10) + dith + 512) >> 10, 0, 63));
-        const int ai = static_cast<int>(std::clamp<int32_t>((static_cast<int32_t>(aur_q10) + dith + 512) >> 10, 0, 63));
-        if (si > 0 || ai > 0) {
-          const uint16_t raw_px = add_rgb565_raw(halo_raw[si], em_raw[ai]);
-          const uint16_t hw_px = encode_hw_rgb565_raw(raw_px);
-          if (row != nullptr) row[px] = hw_px;
-          else fast_pixel(it, px, py, rgb565_hw_to_uicolor(hw_px));
-        }
-      }
-    }
+    upscale_solaris_cpu(it, fb, cx, cy, r_outer, r_star, g_solar, g_aurora, halo_raw, em_raw);
   }
 
   // Pass 2b: 3D Boiling Jewel Photosphere (crisp granulation & limb darkening across all states)

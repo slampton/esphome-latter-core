@@ -892,6 +892,7 @@ class LatterRuntime final : public ILatterRuntime,
   void finish_announcement_after_mute_(uint32_t now_ms) noexcept;
   void execute_remote_art_fetch_check_() noexcept;
   void execute_wallpaper_fetch_check_() noexcept;
+  void stop_and_release_fetchers_impl_(bool keep_wallpaper, bool keep_remote_art) noexcept;
 
   bool has_active_va_flow_() const noexcept {
     return (this->va_pause_stage_ != VaPauseStage::Idle) ||

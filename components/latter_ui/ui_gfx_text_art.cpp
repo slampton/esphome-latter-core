@@ -88,7 +88,7 @@ void text_cache_drop() noexcept {
 
 struct MdiPsramEvictorRegistrar {
   MdiPsramEvictorRegistrar() noexcept {
-    register_psram_cache_evictor(&mdi_raster_cache_drop, true);
+    register_psram_cache_evictor(&mdi_raster_cache_drop, false);
   }
 };
 const MdiPsramEvictorRegistrar kMdiPsramEvictorRegistrar{};
@@ -2397,8 +2397,9 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     mirrored_to_fb = lut_mirrored || ((mirror_dst != nullptr) && !psram_coherent);
     if (miss_t0_us != 0ULL) {
       const uint32_t miss_ms = static_cast<uint32_t>((prof_now_us() - miss_t0_us) / 1000ULL);
-      LATTER_PROF_LOGI("[PROF:ART] cache_miss %dx%d->%dx%d path=%s dim=%d ms=%u",
-                       src_w, src_h, SCREEN_W, SCREEN_H, path_tag, dim_level,
+      const unsigned art_prof = static_cast<unsigned>((mode >> 4) & 0xFU);
+      LATTER_PROF_LOGI("[PROF:ART] cache_miss %dx%d->%dx%d path=%s dim=%d prof=%u ms=%u",
+                       src_w, src_h, SCREEN_W, SCREEN_H, path_tag, dim_level, art_prof,
                        static_cast<unsigned>(miss_ms));
     }
   }

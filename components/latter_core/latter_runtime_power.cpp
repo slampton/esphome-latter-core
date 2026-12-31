@@ -147,9 +147,17 @@ void LatterRuntime::turn_screen_off() noexcept {
   }
   video_client().stop();
   ui.release_screensaver_heavy_buffers();
-  ui.evict_heavy_psram_caches();
-  ui.art_canvas_trim_to_one();
-  this->stop_and_release_all_fetchers(true);
+  const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  const size_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+  const bool psram_tight = (psram_free < 1024U * 1024U) || (psram_largest < 512U * 1024U);
+  if (psram_tight) {
+    ui.evict_heavy_psram_caches();
+    ui.art_canvas_trim_to_one();
+  }
+  const bool keep_remote_art =
+      !psram_tight && (rs.nav.gui_page == PageId::MUSIC) &&
+      rs.music.inflight_art_url.empty() && !rs.music.loaded_art_url.empty();
+  this->stop_and_release_fetchers_impl_(true, keep_remote_art);
   this->sync_audio_hw(kHwHintNone);
   this->apply_power_policy();
 }

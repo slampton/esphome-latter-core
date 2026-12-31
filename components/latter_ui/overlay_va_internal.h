@@ -210,6 +210,25 @@ inline void fast_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, UiC
     }
     return;
   }
+  if (fb != nullptr && endian_mode == 2) {
+    for (;;) {
+      if (x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1) {
+        uint16_t &dst = fb[static_cast<size_t>(y0) * SCREEN_W + static_cast<size_t>(x0)];
+        dst = bswap16_u16(add_rgb565_raw(bswap16_u16(dst), fg_raw));
+      }
+      if (x0 == x1 && y0 == y1) break;
+      const int e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x0 += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+    return;
+  }
   for (;;) {
     if (x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1) {
       if (fb != nullptr) {
@@ -315,6 +334,26 @@ inline void fast_glow_disc_add(Rgb565Surface &it, int cx, int cy, int r, UiColor
         const uint32_t idx = std::min<uint32_t>(63U, (d2 * inv_r2_q18) >> 18);
         const uint16_t fg_raw = raw_lut[idx];
         if (fg_raw != 0U) row[px] = add_rgb565_raw(row[px], fg_raw);
+      }
+    }
+    return;
+  }
+  if (fb != nullptr && endian_mode == 2) {
+    for (int py = y0; py <= y1; ++py) {
+      const int dy = py - cy;
+      const int hw = chord_half_span_int(r, dy);
+      const int x0 = std::max(eff_x0, cx - hw);
+      const int x1 = std::min(eff_x1, cx + hw);
+      if (x0 > x1) continue;
+      const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
+      uint16_t *const row = fb + static_cast<size_t>(py) * SCREEN_W;
+      for (int px = x0; px <= x1; ++px) {
+        const int dx = px - cx;
+        const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
+        if (d2 >= r2) continue;
+        const uint32_t idx = std::min<uint32_t>(63U, (d2 * inv_r2_q18) >> 18);
+        const uint16_t fg_raw = raw_lut[idx];
+        if (fg_raw != 0U) row[px] = bswap16_u16(add_rgb565_raw(bswap16_u16(row[px]), fg_raw));
       }
     }
     return;

@@ -661,6 +661,11 @@ void LatterRuntime::sync_camera_stream() noexcept {
 void LatterRuntime::stop_camera_stream() noexcept { video_client().stop(); }
 
 void LatterRuntime::stop_and_release_all_fetchers(bool keep_wallpaper) noexcept {
+  this->stop_and_release_fetchers_impl_(keep_wallpaper, false);
+}
+
+void LatterRuntime::stop_and_release_fetchers_impl_(bool keep_wallpaper,
+                                                    bool keep_remote_art) noexcept {
   this->stop_remote_art_fetch();
   this->stop_wallpaper_fetch();
   this->cancel_scheduled_timeout(kTimeoutFetchSsPhotoId);
@@ -668,10 +673,7 @@ void LatterRuntime::stop_and_release_all_fetchers(bool keep_wallpaper) noexcept 
   this->cancel_scheduled_timeout(kTimeoutFetchOnDemandCamId);
   auto &rs = runtime_state();
   cam_download_in_progress() = false;
-  this->inflight_art_started_ms_ = 0U;
   this->inflight_ss_started_ms_ = 0U;
-  rs.music.inflight_art_url.clear();
-  rs.music.loaded_art_url.clear();
   rs.music.inflight_screensaver_photo_url.clear();
   rs.music.loaded_screensaver_photo_url.clear();
   rs.alert.loaded_camera_url.clear();
@@ -680,7 +682,12 @@ void LatterRuntime::stop_and_release_all_fetchers(bool keep_wallpaper) noexcept 
   rs.cameras.loaded_snapshot_entity.clear();
   rs.cameras.loaded_snapshot_is_grid = false;
   auto &ui = ui_bridge();
-  ui.release_remote_album_art();
+  if (!keep_remote_art) {
+    this->inflight_art_started_ms_ = 0U;
+    rs.music.inflight_art_url.clear();
+    rs.music.loaded_art_url.clear();
+    ui.release_remote_album_art();
+  }
   this->release_screensaver_photo_art();
   ui.release_camera_snapshot_art();
   if (!keep_wallpaper) {

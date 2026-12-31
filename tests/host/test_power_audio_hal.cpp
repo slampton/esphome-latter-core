@@ -1911,9 +1911,16 @@ void test_display_lifecycle_controller() {
     // Single bedtime schedule evaluator across all YAML modules
     LATTER_CHECK(w2_all_mods.find("bedtime_schedule_tracker().evaluate_hour(") == std::string::npos);
 
-    // PSRAM eviction ladders consolidated to ui_bridge() helpers
+    // PSRAM eviction ladders consolidated to ui_bridge() helpers + headroom-gated sleep retention & MDI tier
     LATTER_CHECK(w2_rt_cpp.find("prepare_online_art_psram_if_cold(") != std::string::npos);
     LATTER_CHECK(w2_rt_cpp.find("trim_psram_for_va_session()") != std::string::npos);
+    LATTER_CHECK(w2_rt_cpp.find("stop_and_release_fetchers_impl_(") != std::string::npos);
+    LATTER_CHECK(w2_rt_cpp.find("psram_tight") != std::string::npos);
+    const std::string w2_ui_gfx_h = read_repo_file("../../include/ui_gfx.h");
+    const std::string w2_text_art = read_repo_file("../../components/latter_ui/ui_gfx_text_art.cpp");
+    LATTER_CHECK(w2_ui_gfx_h.find("psram_headroom_below(") != std::string::npos);
+    LATTER_CHECK(w2_text_art.find("register_psram_cache_evictor(&mdi_raster_cache_drop, false)") != std::string::npos);
+    LATTER_CHECK(w2_text_art.find("prof=%u") != std::string::npos);
   }
 }
 
