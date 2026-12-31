@@ -78,7 +78,7 @@ jobs:
             ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config $probe" config "$probe"
           done
 
-      - name: Validate 5 Flagship Device Configs
+      - name: Validate 6 Flagship Device Configs
         run: |
           for dev in devices/*.yaml; do
             echo "Validating $dev..."
