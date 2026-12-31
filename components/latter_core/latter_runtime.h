@@ -194,6 +194,7 @@ struct SpeakerAdapter {
   size_t (*play_fn)(void *, const uint8_t *, size_t, uint32_t){nullptr};
   void (*stop_fn)(void *){nullptr};
   void (*duck_fn)(void *, uint8_t, uint32_t){nullptr};
+  void (*add_output_cb_fn)(void *){nullptr};
 };
 
 struct MicAdapter {
@@ -516,6 +517,20 @@ class LatterRuntime final : public ILatterRuntime,
         static_cast<SrcT *>(c)->apply_ducking(db, dur_ms);
       }
     };
+    if (slot == MixerSlot::Intercom) {
+      a.add_output_cb_fn = +[](void *c) {
+        if constexpr (requires(SrcT *s) {
+                        s->add_audio_output_callback([](uint32_t, int64_t) {});
+                      }) {
+          static_cast<SrcT *>(c)->add_audio_output_callback(
+              [](uint32_t frames, int64_t end_ts_us) {
+                intercom_audio_client().on_speaker_played(frames, end_ts_us);
+              });
+        } else {
+          (void)c;
+        }
+      };
+    }
   }
 
   template <typename MicT>
@@ -542,9 +557,14 @@ class LatterRuntime final : public ILatterRuntime,
         static_cast<MicT *>(c)->add_data_callback([](const auto &cap) {
           if (cap.stream_info.get_bits_per_sample() == 16 &&
               cap.stream_info.get_channels() == 1 && !cap.data.empty()) {
+            int64_t cap_ts_us = 0;
+            if constexpr (requires { cap.capture_time_us; }) {
+              cap_ts_us = cap.capture_time_us;
+            }
             intercom_audio_client().on_mic_pcm16(
                 reinterpret_cast<const int16_t *>(cap.data.data()),
-                cap.data.size() / sizeof(int16_t));
+                cap.data.size() / sizeof(int16_t),
+                cap_ts_us);
           }
         });
       };

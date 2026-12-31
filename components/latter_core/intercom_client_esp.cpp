@@ -91,17 +91,6 @@ inline uint32_t ic_now_ms() noexcept {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000LL);
 }
 
-uint16_t compute_pcm_rms(const int16_t *pcm, size_t n) noexcept {
-  if (pcm == nullptr || n == 0U) return 0U;
-  uint64_t acc = 0ULL;
-  for (size_t i = 0U; i < n; ++i) {
-    const int32_t s = pcm[i];
-    acc += static_cast<uint64_t>(s * s);
-  }
-  const double mean = static_cast<double>(acc) / static_cast<double>(n);
-  return static_cast<uint16_t>(std::min<double>(32767.0, std::sqrt(mean)));
-}
-
 bool write_all(esp_transport_handle_t t, const uint8_t *buf, size_t len) noexcept {
   size_t off = 0U;
   while (off < len) {
@@ -136,12 +125,13 @@ struct LatterIntercomClient::Impl {
   void *spk_ctx{nullptr};
   uint8_t spk_channels{1U};
 
-  // Lock-free 4096-sample (~256 ms @ 16 kHz) mic capture ring (PSRAM allocated on start).
+  // Lock-free 4096-sample (~256 ms @ 16 kHz) mic capture ring & HW-timestamped echo timeline (PSRAM).
   IntercomPcmRing<4096U> *mic_ring{nullptr};
-  EchoRefDelayLine *echo_ref{nullptr};
+  EchoRefTimeline *echo_ref{nullptr};
   WsFrameDecoder *ws_dec{nullptr};
   IntercomUpsampler3x upsampler{};
   IntercomAecProcessor aec{};
+  IntercomEchoSuppressor echo_sup{};
   IntercomSpeechAgc speech_agc{};
 
   std::atomic<uint32_t> stat_tx_frames{0U};
@@ -150,9 +140,14 @@ struct LatterIntercomClient::Impl {
   std::atomic<uint32_t> stat_mic_drops{0U};
   std::atomic<uint32_t> stat_reconnects{0U};
   std::atomic<uint16_t> stat_raw_mic_rms{0U};
+  std::atomic<uint16_t> stat_post_aec_rms{0U};
   std::atomic<uint16_t> stat_mic_rms{0U};
   std::atomic<uint16_t> stat_spk_rms{0U};
-  std::atomic<uint16_t> stat_agc_gain_x10{50U};
+  std::atomic<uint16_t> stat_agc_gain_x10{35U};
+  std::atomic<uint8_t> stat_sup_gain_pct{100U};
+  std::atomic<int16_t> stat_ref_lat_ms{0};
+  std::atomic<bool> stat_ref_hw_locked{false};
+  std::atomic<bool> stat_aec_converged{false};
 
   bool ensure_init() noexcept {
     if (ctrl_mtx == nullptr) {
@@ -163,8 +158,8 @@ struct LatterIntercomClient::Impl {
       if (mem != nullptr) mic_ring = new (mem) IntercomPcmRing<4096U>();
     }
     if (echo_ref == nullptr) {
-      void *mem = heap_caps_malloc(sizeof(EchoRefDelayLine), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-      if (mem != nullptr) echo_ref = new (mem) EchoRefDelayLine();
+      void *mem = heap_caps_malloc(sizeof(EchoRefTimeline), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      if (mem != nullptr) echo_ref = new (mem) EchoRefTimeline();
     }
     if (ws_dec == nullptr) {
       void *mem = heap_caps_malloc(sizeof(WsFrameDecoder), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -254,8 +249,9 @@ struct LatterIntercomClient::Impl {
     if (!parsed.valid) return;
 
     mic_ring->reset();
-    echo_ref->reset(kIntercomDefaultEchoDelaySamples);
+    echo_ref->reset();
     upsampler.reset();
+    echo_sup.reset();
     speech_agc.reset();
 
     const auto init_mode = static_cast<IntercomDuplexMode>(duplex_mode.load(std::memory_order_acquire));
@@ -274,9 +270,14 @@ struct LatterIntercomClient::Impl {
     stat_mic_drops.store(0U, std::memory_order_relaxed);
     stat_reconnects.store(0U, std::memory_order_relaxed);
     stat_raw_mic_rms.store(0U, std::memory_order_relaxed);
+    stat_post_aec_rms.store(0U, std::memory_order_relaxed);
     stat_mic_rms.store(0U, std::memory_order_relaxed);
     stat_spk_rms.store(0U, std::memory_order_relaxed);
     stat_agc_gain_x10.store(speech_agc.gain_x10(), std::memory_order_relaxed);
+    stat_sup_gain_pct.store(100U, std::memory_order_relaxed);
+    stat_ref_lat_ms.store(0, std::memory_order_relaxed);
+    stat_ref_hw_locked.store(false, std::memory_order_relaxed);
+    stat_aec_converged.store(false, std::memory_order_relaxed);
 
     // Heap-allocated frame scratch buffers (keeps task stack tiny and predictable).
     auto *rx_tmp = static_cast<uint8_t *>(heap_caps_malloc(1024U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -327,11 +328,12 @@ struct LatterIntercomClient::Impl {
       }
 
       // Reset audio DSP buffers right after handshake completes so connect latency
-      // never poisons the mic ring, echo delay line, AEC FIFO, or AGC envelope.
+      // never poisons the mic ring, echo reference timeline, AEC FIFO, or suppressor/AGC.
       mic_ring->reset();
-      echo_ref->reset(kIntercomDefaultEchoDelaySamples);
+      echo_ref->reset();
       upsampler.reset();
       aec.flush_fifo();
+      echo_sup.reset();
       speech_agc.reset();
 
       connected.store(true, std::memory_order_release);
@@ -344,6 +346,9 @@ struct LatterIntercomClient::Impl {
       bool link_ok = true;
       const char *disc_reason = "stop";
       bool was_tx = false;
+      uint64_t mic_pop_total_16k = 0ULL;
+      uint16_t rx_recent_rms = 0U;
+      uint32_t rx_recent_ms = 0U;
       while (link_ok && !stop_requested.load(std::memory_order_acquire) &&
              session_gen.load(std::memory_order_acquire) == start_gen) {
         const auto cur_mode = static_cast<IntercomDuplexMode>(duplex_mode.load(std::memory_order_acquire));
@@ -396,7 +401,6 @@ struct LatterIntercomClient::Impl {
                                               pcm_bytes, sample_cnt) &&
                   sample_cnt > 0U && sample_cnt <= kIntercomFrameSamples) {
                 std::memcpy(ref_pcm, pcm_bytes, sample_cnt * sizeof(int16_t));
-                echo_ref->push_far_end(ref_pcm, sample_cnt);
                 const bool duck_rx =
                     (cur_mode == IntercomDuplexMode::Ptt) && is_talking && !is_muted;
                 const size_t out_vals = upsampler.process(
@@ -407,9 +411,18 @@ struct LatterIntercomClient::Impl {
                   const size_t written = spk_write_fn(
                       spk_ctx, reinterpret_cast<const uint8_t *>(spk_48k), want_bytes, 15U);
                   if (written < want_bytes) ++rx_drops;
+                  const size_t bytes_per_frame_48k = sizeof(int16_t) * spk_channels;
+                  const uint32_t accepted_48k =
+                      static_cast<uint32_t>(written / bytes_per_frame_48k);
+                  if (accepted_48k > 0U) {
+                    echo_ref->push_written(ref_pcm, sample_cnt, accepted_48k);
+                  }
                 }
                 ++rx_frames;
-                stat_spk_rms.store(compute_pcm_rms(ref_pcm, sample_cnt), std::memory_order_relaxed);
+                const uint16_t pkt_rms = compute_intercom_pcm_rms(ref_pcm, sample_cnt);
+                stat_spk_rms.store(pkt_rms, std::memory_order_relaxed);
+                rx_recent_rms = pkt_rms;
+                rx_recent_ms = ic_now_ms();
               }
             } else if (frame.opcode == WsOpcode::Ping) {
               const size_t pong_len = ws_encode_client_frame(
@@ -433,10 +446,14 @@ struct LatterIntercomClient::Impl {
           }
         }
 
-        // 2. Drain 20 ms mic frames -> 2x pre-gain -> optional AEC/NS -> Speech AGC -> binary WS TX
+        // 2. Drain 20 ms mic frames -> HW-timestamped AEC/NS -> Echo Suppressor -> Far-End-Safe AGC -> WS TX
         while (link_ok && mic_ring->available() >= kIntercomFrameSamples) {
-          mic_ring->pop(mic_pcm, kIntercomFrameSamples);
-          echo_ref->pop_reference(ref_pcm, kIntercomFrameSamples);
+          int64_t mic_ts_us = 0;
+          const size_t popped = mic_ring->pop_timed(mic_pcm, kIntercomFrameSamples, mic_ts_us);
+          const uint64_t frame_mic_idx = mic_pop_total_16k;
+          mic_pop_total_16k += static_cast<uint64_t>(popped);
+          const bool ref_locked =
+              echo_ref->pop_aligned(frame_mic_idx, mic_ts_us, ref_pcm, kIntercomFrameSamples);
           const bool should_tx =
               !is_muted &&
               (cur_mode == IntercomDuplexMode::FullDuplex ||
@@ -444,16 +461,16 @@ struct LatterIntercomClient::Impl {
           if (!should_tx) {
             if (was_tx) {
               aec.flush_fifo();
+              echo_sup.reset();
               speech_agc.reset();
               was_tx = false;
             }
             continue;
           }
           was_tx = true;
-          // Linear +6 dB pre-gain (matching micro_wake_word & voice_assistant gain_factor: 2)
-          // keeps AEC's adaptive echo model strictly time-invariant while lifting SNR above NS floor.
-          apply_intercom_mic_pregain(mic_pcm, kIntercomFrameSamples, 2);
-          const uint16_t raw_rms = compute_pcm_rms(mic_pcm, kIntercomFrameSamples);
+          // Feed unclipped linear mic samples directly into AEC (no pre-AEC digital clipping).
+          const uint16_t raw_rms = compute_intercom_pcm_rms(mic_pcm, kIntercomFrameSamples);
+          const uint16_t ref_rms = compute_intercom_pcm_rms(ref_pcm, kIntercomFrameSamples);
           const bool use_aec =
               (cur_mode == IntercomDuplexMode::FullDuplex) && aec_active.load(std::memory_order_relaxed);
           if (use_aec) {
@@ -461,7 +478,20 @@ struct LatterIntercomClient::Impl {
           } else {
             std::memcpy(aec_out, mic_pcm, kIntercomFramePcmBytes);
           }
-          const uint16_t tx_rms = speech_agc.process(aec_out, kIntercomFrameSamples);
+          const uint16_t rx_in_flight =
+              (rx_recent_ms != 0U && monotonic_elapsed_ms(ic_now_ms(), rx_recent_ms) <= 120U)
+                  ? rx_recent_rms
+                  : 0U;
+          const IntercomEchoSuppressor::Result sup =
+              (cur_mode == IntercomDuplexMode::FullDuplex)
+                  ? echo_sup.process(aec_out, kIntercomFrameSamples, raw_rms, ref_rms,
+                                     rx_in_flight, use_aec)
+                  : IntercomEchoSuppressor::Result{
+                        compute_intercom_pcm_rms(aec_out, kIntercomFrameSamples),
+                        compute_intercom_pcm_rms(aec_out, kIntercomFrameSamples),
+                        false, false, 100U};
+          const uint16_t tx_rms =
+              speech_agc.process(aec_out, kIntercomFrameSamples, sup.far_end_active);
           const uint8_t flags = static_cast<uint8_t>(
               kIntercomFlagTalking | (use_aec ? kIntercomFlagAecOn : 0U));
           const size_t pkt_len = pack_intercom_audio_frame(
@@ -477,8 +507,13 @@ struct LatterIntercomClient::Impl {
           }
           ++tx_frames;
           stat_raw_mic_rms.store(raw_rms, std::memory_order_relaxed);
+          stat_post_aec_rms.store(sup.post_aec_rms, std::memory_order_relaxed);
           stat_mic_rms.store(tx_rms, std::memory_order_relaxed);
           stat_agc_gain_x10.store(speech_agc.gain_x10(), std::memory_order_relaxed);
+          stat_sup_gain_pct.store(sup.gain_pct, std::memory_order_relaxed);
+          stat_ref_hw_locked.store(ref_locked, std::memory_order_relaxed);
+          stat_aec_converged.store(sup.aec_converged, std::memory_order_relaxed);
+          stat_ref_lat_ms.store(echo_ref->last_est_latency_ms(), std::memory_order_relaxed);
         }
 
         stat_tx_frames.store(tx_frames, std::memory_order_relaxed);
@@ -488,18 +523,23 @@ struct LatterIntercomClient::Impl {
         stat_reconnects.store(reconnects, std::memory_order_relaxed);
 
         const uint32_t now = ic_now_ms();
-        if (now - last_prof_ms >= 5000U) {
+        if (monotonic_elapsed_ms(now, last_prof_ms) >= 5000U) {
           last_prof_ms = now;
           const uint16_t gx10 = stat_agc_gain_x10.load(std::memory_order_relaxed);
           LATTER_PROF_LOGI(
-              "[PROF:INTERCOM] tx=%lu rx=%lu rx_drop=%lu mic_drop=%lu aec=%d rms=%u/%u raw=%u agc=%u.%ux int=%uKB psram=%uKB",
+              "[PROF:INTERCOM] tx=%lu rx=%lu rx_drop=%lu mic_drop=%lu aec=%d lock=%d conv=%d lat=%dms raw=%u post=%u rms=%u/%u sup=%u%% agc=%u.%ux int=%uKB psram=%uKB",
               static_cast<unsigned long>(tx_frames), static_cast<unsigned long>(rx_frames),
               static_cast<unsigned long>(rx_drops),
               static_cast<unsigned long>(mic_ring->dropped_samples()),
               aec_active.load(std::memory_order_relaxed) ? 1 : 0,
+              stat_ref_hw_locked.load(std::memory_order_relaxed) ? 1 : 0,
+              stat_aec_converged.load(std::memory_order_relaxed) ? 1 : 0,
+              static_cast<int>(stat_ref_lat_ms.load(std::memory_order_relaxed)),
+              static_cast<unsigned>(stat_raw_mic_rms.load(std::memory_order_relaxed)),
+              static_cast<unsigned>(stat_post_aec_rms.load(std::memory_order_relaxed)),
               static_cast<unsigned>(stat_mic_rms.load(std::memory_order_relaxed)),
               static_cast<unsigned>(stat_spk_rms.load(std::memory_order_relaxed)),
-              static_cast<unsigned>(stat_raw_mic_rms.load(std::memory_order_relaxed)),
+              static_cast<unsigned>(stat_sup_gain_pct.load(std::memory_order_relaxed)),
               static_cast<unsigned>(gx10 / 10U), static_cast<unsigned>(gx10 % 10U),
               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024U),
               static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024U));
@@ -646,10 +686,19 @@ void LatterIntercomClient::stop_and_wait(uint32_t timeout_ms) noexcept {
   }
 }
 
-void LatterIntercomClient::on_mic_pcm16(const int16_t *samples, size_t count) noexcept {
+void LatterIntercomClient::on_mic_pcm16(const int16_t *samples,
+                                        size_t count,
+                                        int64_t capture_time_us) noexcept {
   if (impl_ == nullptr || impl_->mic_ring == nullptr || samples == nullptr || count == 0U) return;
   if (!impl_->task_running.load(std::memory_order_relaxed)) return;
-  impl_->mic_ring->push(samples, count);
+  impl_->mic_ring->push_timed(samples, count, capture_time_us);
+}
+
+void LatterIntercomClient::on_speaker_played(uint32_t frames_48k,
+                                             int64_t end_ts_us) noexcept {
+  if (impl_ == nullptr || impl_->echo_ref == nullptr || frames_48k == 0U || end_ts_us <= 0) return;
+  if (!impl_->task_running.load(std::memory_order_relaxed)) return;
+  impl_->echo_ref->on_speaker_played(frames_48k, end_ts_us);
 }
 
 bool LatterIntercomClient::is_running() const noexcept {
@@ -673,9 +722,14 @@ IntercomAudioStats LatterIntercomClient::stats() const noexcept {
   out.mic_drops = impl_->stat_mic_drops.load(std::memory_order_relaxed);
   out.reconnects = impl_->stat_reconnects.load(std::memory_order_relaxed);
   out.last_raw_mic_rms = impl_->stat_raw_mic_rms.load(std::memory_order_relaxed);
+  out.last_post_aec_rms = impl_->stat_post_aec_rms.load(std::memory_order_relaxed);
   out.last_mic_rms = impl_->stat_mic_rms.load(std::memory_order_relaxed);
   out.last_spk_rms = impl_->stat_spk_rms.load(std::memory_order_relaxed);
   out.last_agc_gain_x10 = impl_->stat_agc_gain_x10.load(std::memory_order_relaxed);
+  out.last_sup_gain_pct = impl_->stat_sup_gain_pct.load(std::memory_order_relaxed);
+  out.last_ref_lat_ms = impl_->stat_ref_lat_ms.load(std::memory_order_relaxed);
+  out.ref_hw_locked = impl_->stat_ref_hw_locked.load(std::memory_order_relaxed);
+  out.aec_converged = impl_->stat_aec_converged.load(std::memory_order_relaxed);
   out.running = is_running();
   out.connected = is_connected();
   out.aec_active = aec_active();
@@ -744,7 +798,9 @@ void LatterIntercomClient::stop_and_wait(uint32_t) noexcept {
   stop();
 }
 
-void LatterIntercomClient::on_mic_pcm16(const int16_t *, size_t) noexcept {}
+void LatterIntercomClient::on_mic_pcm16(const int16_t *, size_t, int64_t) noexcept {}
+
+void LatterIntercomClient::on_speaker_played(uint32_t, int64_t) noexcept {}
 
 bool LatterIntercomClient::is_running() const noexcept {
   return impl_ != nullptr && impl_->running;

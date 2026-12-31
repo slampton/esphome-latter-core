@@ -356,6 +356,9 @@ void LatterRuntime::on_boot_late() noexcept {
   }
   {
     auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
+    if (ic_mix.add_output_cb_fn != nullptr) {
+      ic_mix.add_output_cb_fn(ic_mix.ctx);
+    }
     if (ic_mix.play_fn != nullptr) {
       intercom_audio_client().bind_speaker_sink(
           +[](void *ctx, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {

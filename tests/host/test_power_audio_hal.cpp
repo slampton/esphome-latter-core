@@ -1057,7 +1057,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123005L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026123006L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();

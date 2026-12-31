@@ -39,9 +39,8 @@ inline constexpr size_t kIntercomUpsampleRatio = 3U;  // 16 kHz -> 48 kHz
 inline constexpr size_t kIntercomOutFrameSamples = kIntercomFrameSamples * kIntercomUpsampleRatio;  // 960
 inline constexpr size_t kIntercomMaxWsPayloadBytes = 2048U;
 
-// Default calibrated echo-reference delay: ~48 ms (768 samples @ 16 kHz) matching
-// intercom_mixing_input (120 ms cap, ~20-40 ms fill) + I2S DMA latency.
-inline constexpr size_t kIntercomDefaultEchoDelaySamples = 768U;
+// Compute RMS amplitude of 16-bit PCM samples (clamped to 32767).
+uint16_t compute_intercom_pcm_rms(const int16_t *pcm, size_t count) noexcept;
 
 struct IntercomAudioFrameHeader {
   uint8_t magic;
@@ -204,6 +203,9 @@ class IntercomPcmRing {
     head_.store(0U, std::memory_order_relaxed);
     tail_.store(0U, std::memory_order_relaxed);
     drops_.store(0U, std::memory_order_relaxed);
+    ts_seq_.store(0U, std::memory_order_relaxed);
+    ts_anchor_idx_ = 0U;
+    ts_anchor_us_ = 0;
   }
 
   size_t available() const noexcept {
@@ -216,10 +218,11 @@ class IntercomPcmRing {
     return CapacityPow2 - available();
   }
 
-  // Push samples from producer (e.g. mic I2S callback); drops excess cleanly without blocking.
-  size_t push(const int16_t *src, size_t count) noexcept {
+  // Push samples with optional hardware capture timestamp of `src[0]` (`esp_timer_get_time()` us, or 0).
+  // Lock-free SPSC; drops excess cleanly without blocking the I2S mic task.
+  size_t push_timed(const int16_t *src, size_t count, int64_t capture_time_us = 0) noexcept {
     if (src == nullptr || count == 0U) return 0U;
-    uint32_t h = head_.load(std::memory_order_relaxed);
+    const uint32_t h = head_.load(std::memory_order_relaxed);
     const uint32_t t = tail_.load(std::memory_order_acquire);
     const size_t space = CapacityPow2 - static_cast<size_t>(h - t);
     const size_t to_write = (count <= space) ? count : space;
@@ -229,22 +232,60 @@ class IntercomPcmRing {
     for (size_t i = 0U; i < to_write; ++i) {
       buf_[(h + static_cast<uint32_t>(i)) & kMask] = src[i];
     }
+    if (capture_time_us > 0 && to_write == count) {
+      // Single-writer lock-free seqlock anchor for exact sample-to-timestamp interpolation.
+      const uint32_t s = ts_seq_.load(std::memory_order_relaxed);
+      ts_seq_.store(s + 1U, std::memory_order_release);
+      ts_anchor_idx_ = h;
+      ts_anchor_us_ = capture_time_us;
+      ts_seq_.store(s + 2U, std::memory_order_release);
+    }
     head_.store(h + static_cast<uint32_t>(to_write), std::memory_order_release);
     return to_write;
   }
 
-  // Pop samples from consumer (audio task).
-  size_t pop(int16_t *dst, size_t count) noexcept {
+  size_t push(const int16_t *src, size_t count) noexcept {
+    return push_timed(src, count, 0);
+  }
+
+  // Pop samples on consumer (audio task) and reconstruct exact capture timestamp of `dst[0]` (0 if unknown).
+  size_t pop_timed(int16_t *dst, size_t count, int64_t &out_capture_time_us) noexcept {
+    out_capture_time_us = 0;
     if (dst == nullptr || count == 0U) return 0U;
     const uint32_t h = head_.load(std::memory_order_acquire);
-    uint32_t t = tail_.load(std::memory_order_relaxed);
+    const uint32_t t = tail_.load(std::memory_order_relaxed);
     const size_t avail = static_cast<size_t>(h - t);
     const size_t to_read = (count <= avail) ? count : avail;
     for (size_t i = 0U; i < to_read; ++i) {
       dst[i] = buf_[(t + static_cast<uint32_t>(i)) & kMask];
     }
+    if (to_read > 0U) {
+      uint32_t a_idx = 0U;
+      int64_t a_us = 0;
+      for (int tries = 0; tries < 4; ++tries) {
+        const uint32_t s1 = ts_seq_.load(std::memory_order_acquire);
+        if ((s1 & 1U) != 0U) continue;
+        a_idx = ts_anchor_idx_;
+        a_us = ts_anchor_us_;
+        const uint32_t s2 = ts_seq_.load(std::memory_order_acquire);
+        if (s1 == s2) {
+          if (a_us > 0) {
+            const int32_t diff_samples = static_cast<int32_t>(t - a_idx);
+            out_capture_time_us =
+                a_us + (static_cast<int64_t>(diff_samples) * 1000000LL) /
+                           static_cast<int64_t>(kIntercomSampleRate);
+          }
+          break;
+        }
+      }
+    }
     tail_.store(t + static_cast<uint32_t>(to_read), std::memory_order_release);
     return to_read;
+  }
+
+  size_t pop(int16_t *dst, size_t count) noexcept {
+    int64_t unused_ts = 0;
+    return pop_timed(dst, count, unused_ts);
   }
 
   uint32_t dropped_samples() const noexcept {
@@ -257,37 +298,75 @@ class IntercomPcmRing {
   std::atomic<uint32_t> head_{0U};
   std::atomic<uint32_t> tail_{0U};
   std::atomic<uint32_t> drops_{0U};
+  std::atomic<uint32_t> ts_seq_{0U};
+  uint32_t ts_anchor_idx_{0U};
+  int64_t ts_anchor_us_{0};
 };
 
 // ------------------------------------------------------------------------------
-// Calibrated Software Echo Reference Delay Line (for On-Device AEC)
+// Hardware-Timestamped Echo Reference Aligner (DAC ISR -> Mic ISR Timeline)
 // ------------------------------------------------------------------------------
-class EchoRefDelayLine {
+// Pairs ESPHome `SourceSpeaker::add_audio_output_callback(frames_48k, end_ts_us)`
+// (I2S TX DMA ISR `esp_timer_get_time()`) with `ResamplerMicrophone`'s
+// `AudioCapture::capture_time_us` (I2S RX DMA ISR `esp_timer_get_time()`) on the
+// shared full-duplex I2S bus so linear AEC receives a rock-steady, sample-contiguous,
+// causally-leading reference with zero Wi-Fi/mixer/DMA jitter and zero crystal drift.
+class EchoRefTimeline {
  public:
-  static constexpr size_t kCap = 4096U;  // 256 ms @ 16 kHz
+  static constexpr size_t kCap = 16384U;                      // 1024 ms @ 16 kHz (32 KB PSRAM)
+  static constexpr size_t kMask = kCap - 1U;
+  static constexpr int64_t kCausalLeadUs = 12000;             // 12 ms causal lead -> echo at ~+15 ms
+  static constexpr int64_t kMaxStepLockErrorSamples = 96;     // 6 ms anti-jitter deadband
+  static constexpr int64_t kMaxAnchorAgeUs = 250000;          // 250 ms anchor staleness bound
+  static constexpr size_t kFallbackDelaySamples = 1760U;      // 110 ms fallback before first DMA ISR
 
-  void reset(size_t delay_samples = kIntercomDefaultEchoDelaySamples) noexcept {
-    delay_samples_ = (delay_samples < kCap - 320U) ? delay_samples : (kCap - 320U);
-    write_pos_ = 0U;
-    read_pos_ = 0U;
-    filled_ = 0U;
-    std::memset(buf_, 0, sizeof(buf_));
-    // Pre-fill `delay_samples_` zeros so reads align cleanly to DAC/mixer acoustic delay.
-    write_pos_ = delay_samples_;
-    filled_ = delay_samples_;
-    rx_active_ = false;
-  }
+  // Reset session-side cursors on audio task (never mutates single-writer speaker callback state).
+  void reset() noexcept;
 
-  void push_far_end(const int16_t *pcm, size_t count) noexcept;
-  void pop_reference(int16_t *out_ref, size_t count) noexcept;
+  // Called from I2S speaker task (`intercom_mixing_input->add_audio_output_callback`).
+  // Strictly single-writer lock-free seqlock.
+  void on_speaker_played(uint32_t frames_48k, int64_t end_ts_us) noexcept;
+
+  // Called from intercom audio task right after `spk_write_fn` accepts `accepted_frames_48k`.
+  void push_written(const int16_t *pcm_16k,
+                    size_t count_16k,
+                    uint32_t accepted_frames_48k) noexcept;
+
+  // Called from intercom audio task for each popped mic frame starting at `mic_pop_total_16k`
+  // with hardware timestamp `mic_ts_us` (or 0 if unavailable). Returns true when HW-locked.
+  bool pop_aligned(uint64_t mic_pop_total_16k,
+                   int64_t mic_ts_us,
+                   int16_t *out_ref,
+                   size_t count) noexcept;
+
+  bool is_hw_locked() const noexcept { return hw_locked_; }
+  int16_t last_est_latency_ms() const noexcept { return last_est_latency_ms_; }
+  uint32_t resync_count() const noexcept { return resync_count_; }
 
  private:
+  struct CbSnap {
+    uint64_t played_48k{0ULL};
+    int64_t end_ts_us{0};
+  };
+  CbSnap read_cb_snap_() const noexcept;
+
   int16_t buf_[kCap]{};
-  size_t delay_samples_{kIntercomDefaultEchoDelaySamples};
-  size_t write_pos_{0U};
-  size_t read_pos_{0U};
-  size_t filled_{0U};
-  bool rx_active_{false};
+
+  // Intercom task-owned state:
+  uint64_t written_48k_{0ULL};
+  uint64_t written_16k_{0ULL};
+  uint64_t base_played_48k_{0ULL};
+  int64_t base_end_ts_us_{0};
+  int64_t ref_offset_{0};
+  uint64_t fallback_read_16k_{0ULL};
+  uint32_t resync_count_{0U};
+  int16_t last_est_latency_ms_{0};
+  bool hw_locked_{false};
+
+  // Speaker callback task-owned state (single-writer seqlock):
+  mutable std::atomic<uint32_t> cb_seq_{0U};
+  uint64_t cb_played_48k_{0ULL};
+  int64_t cb_last_end_ts_us_{0};
 };
 
 // ------------------------------------------------------------------------------
@@ -331,26 +410,85 @@ class IntercomAecProcessor {
   size_t accum_in_{0U};
   size_t accum_out_read_{0U};
   size_t accum_out_avail_{0U};
-  int16_t out_fifo_[1024]{};
+  int16_t out_fifo_[1536]{};
   bool active_{false};
 };
 
 // ------------------------------------------------------------------------------
-// Speech-Gated TX AGC, 80 Hz DC/Rumble HPF & Soft-Clip Limiter (Pure C++20)
+// Closed-Loop Acoustic Echo Suppressor & Double-Talk Gate (Pure C++20)
 // ------------------------------------------------------------------------------
-// Runs post-AEC/NS on every 16 kHz TX frame (both P4 Full-Duplex and S3 PTT)
-// so conservatively gained hardware ADCs (e.g. ES7210 24 dB) deliver crisp,
-// TTS-matched speech loudness (~-18 dBFS) without pumping room silence.
+// Runs post-AEC and pre-AGC on every 20 ms TX frame to guarantee strictly < 0 dB
+// round-trip loop gain even during AEC cold-start convergence, speaker distortion,
+// or non-AEC hardware, while seamlessly opening for true full-duplex double-talk
+// once linear AEC proves sustained ERLE.
+class IntercomEchoSuppressor {
+ public:
+  static constexpr float kFarActiveRms = 70.0f;           // ~-53 dBFS far-end activity threshold
+  static constexpr float kSuppressFloor = 0.025f;         // -32 dB residual echo comfort floor
+  static constexpr float kFarAttackAlpha = 0.75f;         // Instant 1-frame speaker onset tracking
+  static constexpr float kFarDecayFactor = 0.84f;         // ~220 ms room RT60 + DMA tail decay
+  static constexpr float kMinConvergeErle = 2.8f;         // >= 9 dB linear ERLE proves AEC lock
+  static constexpr uint16_t kConvergeFramesReq = 4U;      // 80 ms sustained ERLE to unlock DT
+  static constexpr uint16_t kConvergeFramesCap = 25U;     // 500 ms max confidence credit
+  static constexpr uint8_t kSuppressHoldFrames = 6U;      // 120 ms inter-syllable echo tail hold
+  static constexpr uint8_t kHowlBreakerFrames = 12U;      // 240 ms sustained dual-high -> emergency cut
+
+  struct Result {
+    uint16_t out_rms{0U};
+    uint16_t post_aec_rms{0U};
+    bool far_end_active{false};
+    bool aec_converged{false};
+    uint8_t gain_pct{100U};
+  };
+
+  void reset() noexcept {
+    far_env_ = 0.0f;
+    res_ratio_ema_ = 0.20f;
+    gain_ = 1.0f;
+    converged_frames_ = 0U;
+    hold_frames_ = 0U;
+    howl_streak_ = 0U;
+  }
+
+  Result process(int16_t *pcm,
+                 size_t count,
+                 uint16_t pre_aec_rms,
+                 uint16_t ref_rms,
+                 uint16_t rx_in_flight_rms,
+                 bool aec_active) noexcept;
+
+  bool is_aec_converged() const noexcept { return converged_frames_ >= kConvergeFramesReq; }
+  uint8_t gain_pct() const noexcept {
+    const float p = gain_ * 100.0f + 0.5f;
+    return (p <= 0.0f) ? 0U : (p >= 100.0f ? 100U : static_cast<uint8_t>(p));
+  }
+
+ private:
+  float far_env_{0.0f};
+  float res_ratio_ema_{0.20f};
+  float gain_{1.0f};
+  uint16_t converged_frames_{0U};
+  uint8_t hold_frames_{0U};
+  uint8_t howl_streak_{0U};
+};
+
+// ------------------------------------------------------------------------------
+// Far-End-Protected Speech-Gated TX AGC, 80 Hz HPF & Soft-Clip Limiter (C++20)
+// ------------------------------------------------------------------------------
+// Runs post-AEC and post-EchoSuppressor on every 16 kHz TX frame. Freezes upward
+// gain adaptation and caps gain <= kMaxFarActiveGain whenever far-end audio is
+// active so residual echo can never trigger closed-loop AGC runaway.
 class IntercomSpeechAgc {
  public:
-  static constexpr float kTargetRms = 4200.0f;       // ~-17.8 dBFS conversational voice target
-  static constexpr float kNominalGain = 5.0f;        // +14 dB idle ready gain (first syllable loud)
-  static constexpr float kMinGain = 0.5f;            // -6 dB close-mic attenuation
-  static constexpr float kMaxGain = 16.0f;           // +24 dB far-field makeup gain (+30 dB w/ 2x pre-gain)
-  static constexpr float kSpeechGateRms = 36.0f;     // -59 dBFS speech threshold (above idle floor)
-  static constexpr uint8_t kHangoverFrames = 30U;    // 600 ms @ 20 ms/frame inter-word gain hold
-  static constexpr float kSoftKnee = 24000.0f;       // Transparent linear below -2.7 dBFS
-  static constexpr float kHardCeiling = 32000.0f;    // Asymptotic soft-limiter ceiling
+  static constexpr float kTargetRms = 2800.0f;        // ~-21.4 dBFS VoIP/telephony target
+  static constexpr float kNominalGain = 3.5f;         // +10.9 dB idle ready gain
+  static constexpr float kMinGain = 0.5f;             // -6 dB close-mic attenuation
+  static constexpr float kMaxGain = 8.0f;             // +18.1 dB near-end far-field makeup ceiling
+  static constexpr float kMaxFarActiveGain = 2.5f;    // +8.0 dB closed-loop ceiling during far-end RX
+  static constexpr float kSpeechGateRms = 75.0f;      // -52.8 dBFS speech threshold (above room floor)
+  static constexpr uint8_t kHangoverFrames = 25U;     // 500 ms @ 20 ms/frame inter-word hold
+  static constexpr float kSoftKnee = 24000.0f;        // Transparent linear below -2.7 dBFS
+  static constexpr float kHardCeiling = 32000.0f;     // Asymptotic soft-limiter ceiling
 
   void reset() noexcept {
     hpf_prev_x_ = 0.0f;
@@ -360,7 +498,7 @@ class IntercomSpeechAgc {
   }
 
   // Process `count` 16 kHz mono PCM16 samples in-place. Returns post-AGC frame RMS.
-  uint16_t process(int16_t *pcm, size_t count) noexcept;
+  uint16_t process(int16_t *pcm, size_t count, bool far_end_active = false) noexcept;
 
   float current_gain() const noexcept { return gain_; }
   uint16_t gain_x10() const noexcept {
@@ -375,10 +513,6 @@ class IntercomSpeechAgc {
   uint8_t hangover_{0U};
 };
 
-// Apply linear pre-gain (e.g. 2x / +6 dB matching micro_wake_word & voice_assistant gain_factor)
-// with int16 saturation before AEC/NS so linear echo estimation stays strictly time-invariant.
-void apply_intercom_mic_pregain(int16_t *pcm, size_t count, int32_t gain_factor = 2) noexcept;
-
 // ------------------------------------------------------------------------------
 // Full-Duplex Binary WebSocket Audio Client (pImpl: ESP32 task vs host stub)
 // ------------------------------------------------------------------------------
@@ -386,15 +520,20 @@ struct IntercomAudioStats {
   bool running{false};
   bool connected{false};
   bool aec_active{false};
+  bool ref_hw_locked{false};
+  bool aec_converged{false};
   uint32_t tx_frames{0U};
   uint32_t rx_frames{0U};
   uint32_t rx_drops{0U};
   uint32_t mic_drops{0U};
   uint32_t reconnects{0U};
   uint16_t last_raw_mic_rms{0U};
+  uint16_t last_post_aec_rms{0U};
   uint16_t last_mic_rms{0U};
   uint16_t last_spk_rms{0U};
-  uint16_t last_agc_gain_x10{50U};
+  uint16_t last_agc_gain_x10{35U};
+  uint8_t last_sup_gain_pct{100U};
+  int16_t last_ref_lat_ms{0};
 };
 
 using IntercomSpeakerWriteFn = size_t (*)(void *ctx,
@@ -422,7 +561,12 @@ class LatterIntercomClient {
   void stop_and_wait(uint32_t timeout_ms = 600U) noexcept;
 
   // Lock-free mic capture push (called from latter_mic I2S/resampler task).
-  void on_mic_pcm16(const int16_t *samples, size_t count) noexcept;
+  void on_mic_pcm16(const int16_t *samples,
+                    size_t count,
+                    int64_t capture_time_us = 0) noexcept;
+
+  // Lock-free speaker DAC completion callback (called from intercom_mixing_input output cb).
+  void on_speaker_played(uint32_t frames_48k, int64_t end_ts_us) noexcept;
 
   bool is_running() const noexcept;
   bool is_connected() const noexcept;

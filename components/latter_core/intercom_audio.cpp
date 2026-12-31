@@ -518,55 +518,276 @@ size_t IntercomUpsampler3x::process(const int16_t *in_pcm,
   return out_idx;
 }
 
-void EchoRefDelayLine::push_far_end(const int16_t *pcm, size_t count) noexcept {
-  if (pcm == nullptr || count == 0U) return;
-  // When far-end audio starts/resumes after silence, restore the calibrated acoustic
-  // speaker-to-mic delay floor so linear AEC stays time-aligned instead of collapsing to 0 ms.
-  if (!rx_active_ && filled_ < delay_samples_) {
-    const size_t pad = delay_samples_ - filled_;
-    for (size_t i = 0U; i < pad; ++i) {
-      buf_[write_pos_] = 0;
-      write_pos_ = (write_pos_ + 1U) % kCap;
-      ++filled_;
-    }
-  }
-  rx_active_ = true;
+uint16_t compute_intercom_pcm_rms(const int16_t *pcm, size_t count) noexcept {
+  if (pcm == nullptr || count == 0U) return 0U;
+  uint64_t acc = 0ULL;
   for (size_t i = 0U; i < count; ++i) {
-    buf_[write_pos_] = pcm[i];
-    write_pos_ = (write_pos_ + 1U) % kCap;
-    if (filled_ < kCap) {
-      ++filled_;
-    } else {
-      read_pos_ = (read_pos_ + 1U) % kCap;
-    }
+    const int32_t s = pcm[i];
+    acc += static_cast<uint64_t>(s * s);
   }
+  const double mean = static_cast<double>(acc) / static_cast<double>(count);
+  return static_cast<uint16_t>(std::min<double>(32767.0, std::sqrt(mean)));
 }
 
-void EchoRefDelayLine::pop_reference(int16_t *out_ref, size_t count) noexcept {
-  if (out_ref == nullptr || count == 0U) return;
+EchoRefTimeline::CbSnap EchoRefTimeline::read_cb_snap_() const noexcept {
+  CbSnap out{};
+  for (int tries = 0; tries < 6; ++tries) {
+    const uint32_t s1 = cb_seq_.load(std::memory_order_acquire);
+    if ((s1 & 1U) != 0U) continue;
+    out.played_48k = cb_played_48k_;
+    out.end_ts_us = cb_last_end_ts_us_;
+    const uint32_t s2 = cb_seq_.load(std::memory_order_acquire);
+    if (s1 == s2) return out;
+  }
+  return out;
+}
+
+void EchoRefTimeline::reset() noexcept {
+  const CbSnap snap = read_cb_snap_();
+  std::memset(buf_, 0, sizeof(buf_));
+  written_48k_ = 0ULL;
+  written_16k_ = 0ULL;
+  base_played_48k_ = snap.played_48k;
+  base_end_ts_us_ = snap.end_ts_us;
+  ref_offset_ = 0;
+  fallback_read_16k_ = 0ULL;
+  resync_count_ = 0U;
+  last_est_latency_ms_ = 0;
+  hw_locked_ = false;
+}
+
+void EchoRefTimeline::on_speaker_played(uint32_t frames_48k, int64_t end_ts_us) noexcept {
+  if (frames_48k == 0U || end_ts_us <= 0) return;
+  const uint32_t s = cb_seq_.load(std::memory_order_relaxed);
+  cb_seq_.store(s + 1U, std::memory_order_release);
+  cb_played_48k_ += static_cast<uint64_t>(frames_48k);
+  cb_last_end_ts_us_ = end_ts_us;
+  cb_seq_.store(s + 2U, std::memory_order_release);
+}
+
+void EchoRefTimeline::push_written(const int16_t *pcm_16k,
+                                   size_t count_16k,
+                                   uint32_t accepted_frames_48k) noexcept {
+  if (pcm_16k == nullptr || count_16k == 0U || accepted_frames_48k == 0U) return;
+  if (written_16k_ == 0ULL) {
+    // Absorb any pre-session drain callbacks before sample 0 of this call enters the DAC.
+    const CbSnap snap = read_cb_snap_();
+    base_played_48k_ = snap.played_48k;
+    base_end_ts_us_ = snap.end_ts_us;
+  }
+  written_48k_ += static_cast<uint64_t>(accepted_frames_48k);
+  const uint64_t target_16k = written_48k_ / static_cast<uint64_t>(kIntercomUpsampleRatio);
+  const uint64_t raw_delta = (target_16k > written_16k_) ? (target_16k - written_16k_) : 0ULL;
+  const size_t to_store = static_cast<size_t>(std::min<uint64_t>(raw_delta, count_16k));
+  for (size_t i = 0U; i < to_store; ++i) {
+    buf_[static_cast<size_t>(written_16k_ + static_cast<uint64_t>(i)) & kMask] = pcm_16k[i];
+  }
+  // If rounding created a tiny gap, pad with last sample so written_16k_ stays exact.
+  for (uint64_t i = static_cast<uint64_t>(to_store); i < raw_delta; ++i) {
+    buf_[static_cast<size_t>(written_16k_ + i) & kMask] = pcm_16k[count_16k - 1U];
+  }
+  written_16k_ = target_16k;
+}
+
+bool EchoRefTimeline::pop_aligned(uint64_t mic_pop_total_16k,
+                                  int64_t mic_ts_us,
+                                  int16_t *out_ref,
+                                  size_t count) noexcept {
+  if (out_ref == nullptr || count == 0U) return hw_locked_;
+  const CbSnap snap = read_cb_snap_();
+  if (written_16k_ == 0ULL) {
+    base_played_48k_ = snap.played_48k;
+    base_end_ts_us_ = snap.end_ts_us;
+    std::memset(out_ref, 0, count * sizeof(int16_t));
+    return false;
+  }
+
+  const uint64_t session_played_48k =
+      (snap.played_48k >= base_played_48k_) ? (snap.played_48k - base_played_48k_) : 0ULL;
+  const uint64_t session_played_16k =
+      std::min<uint64_t>(session_played_48k / static_cast<uint64_t>(kIntercomUpsampleRatio),
+                         written_16k_);
+
+  const int64_t anchor_diff_us = mic_ts_us - snap.end_ts_us;
+  const bool has_hw_anchor =
+      (mic_ts_us > 0) && (snap.end_ts_us > base_end_ts_us_) && (session_played_16k > 0ULL) &&
+      (anchor_diff_us > -kMaxAnchorAgeUs) && (anchor_diff_us < kMaxAnchorAgeUs);
+
+  if (has_hw_anchor) {
+    const int64_t dt_us = (mic_ts_us + kCausalLeadUs) - snap.end_ts_us;
+    const int64_t delta_samples =
+        (dt_us * static_cast<int64_t>(kIntercomSampleRate / 1000U) + (dt_us >= 0 ? 500LL : -500LL)) /
+        1000LL;
+    const int64_t target_ref_idx = static_cast<int64_t>(session_played_16k) + delta_samples;
+    const int64_t measured_offset = target_ref_idx - static_cast<int64_t>(mic_pop_total_16k);
+
+    if (!hw_locked_) {
+      ref_offset_ = measured_offset;
+      hw_locked_ = true;
+    } else {
+      const int64_t err = measured_offset - ref_offset_;
+      if (err > kMaxStepLockErrorSamples || err < -kMaxStepLockErrorSamples) {
+        // Real pipeline step (pause, underrun, or DMA resync) -> snap cleanly.
+        // Inside ±kMaxStepLockErrorSamples (±6 ms), hold ref_offset_ strictly constant
+        // so full-duplex I2S ISR quantization never causes adaptive-filter phase slips.
+        ref_offset_ = measured_offset;
+        ++resync_count_;
+      }
+    }
+
+    const int64_t in_flight_16k = static_cast<int64_t>(written_16k_) - target_ref_idx;
+    const int64_t lat_ms = std::clamp<int64_t>(
+        (in_flight_16k + static_cast<int64_t>((kCausalLeadUs * 16LL) / 1000LL)) / 16LL,
+        0LL, 999LL);
+    last_est_latency_ms_ = static_cast<int16_t>(lat_ms);
+  }
+
+  int64_t base_idx = 0;
+  if (hw_locked_) {
+    base_idx = static_cast<int64_t>(mic_pop_total_16k) + ref_offset_;
+  } else {
+    // Fallback before the very first I2S TX DMA completion ISR (or on non-timestamped sinks).
+    if (written_16k_ > fallback_read_16k_ + kFallbackDelaySamples) {
+      const uint64_t lag = written_16k_ - fallback_read_16k_;
+      if (lag > kFallbackDelaySamples + 1600ULL) {
+        fallback_read_16k_ = written_16k_ - kFallbackDelaySamples;
+      }
+      base_idx = static_cast<int64_t>(fallback_read_16k_);
+      fallback_read_16k_ += static_cast<uint64_t>(count);
+    } else {
+      std::memset(out_ref, 0, count * sizeof(int16_t));
+      return false;
+    }
+  }
+
+  const int64_t oldest =
+      (written_16k_ > kCap) ? static_cast<int64_t>(written_16k_ - kCap) : 0LL;
+  const int64_t newest = static_cast<int64_t>(written_16k_);
   for (size_t i = 0U; i < count; ++i) {
-    if (filled_ > 0U) {
-      out_ref[i] = buf_[read_pos_];
-      read_pos_ = (read_pos_ + 1U) % kCap;
-      --filled_;
+    const int64_t idx = base_idx + static_cast<int64_t>(i);
+    if (idx >= oldest && idx < newest) {
+      out_ref[i] = buf_[static_cast<size_t>(idx) & kMask];
     } else {
       out_ref[i] = 0;
     }
   }
-  if (filled_ == 0U) {
-    rx_active_ = false;
-  }
+  return hw_locked_;
 }
 
-void apply_intercom_mic_pregain(int16_t *pcm, size_t count, int32_t gain_factor) noexcept {
-  if (pcm == nullptr || count == 0U || gain_factor == 1) return;
-  const int32_t g = std::clamp<int32_t>(gain_factor, 0, 8);
-  for (size_t i = 0U; i < count; ++i) {
-    pcm[i] = clamp_i16(static_cast<int32_t>(pcm[i]) * g);
+IntercomEchoSuppressor::Result IntercomEchoSuppressor::process(
+    int16_t *pcm,
+    size_t count,
+    uint16_t pre_aec_rms,
+    uint16_t ref_rms,
+    uint16_t rx_in_flight_rms,
+    bool aec_active) noexcept {
+  Result res{};
+  if (pcm == nullptr || count == 0U) return res;
+
+  const uint16_t post_rms = compute_intercom_pcm_rms(pcm, count);
+  res.post_aec_rms = post_rms;
+
+  const float far_inst = std::max(
+      static_cast<float>(ref_rms),
+      static_cast<float>(rx_in_flight_rms) * 0.65f);
+  if (far_inst > far_env_) {
+    far_env_ += kFarAttackAlpha * (far_inst - far_env_);
+  } else {
+    far_env_ *= kFarDecayFactor;
+    if (far_env_ < 1.0f) far_env_ = 0.0f;
   }
+
+  const bool far_active = (far_env_ >= kFarActiveRms);
+  res.far_end_active = far_active;
+
+  // Emergency anti-howl circuit breaker: sustained dual-high energy (>240 ms) guarantees
+  // immediate fail-safe back to voice-switched echo suppression even if an enclosure rattle
+  // or delay jump briefly fools linear AEC.
+  if (far_env_ >= 1200.0f && post_rms >= 1800U) {
+    if (howl_streak_ < 255U) ++howl_streak_;
+    if (howl_streak_ >= kHowlBreakerFrames) {
+      converged_frames_ = 0U;
+      hold_frames_ = kSuppressHoldFrames;
+    }
+  } else {
+    howl_streak_ = 0U;
+  }
+
+  float target_gain = 1.0f;
+  if (!far_active) {
+    if (hold_frames_ > 0U) {
+      if (post_rms >= 140U) {
+        // Near-end speaker started replying right after far-end stopped -> open immediately.
+        hold_frames_ = 0U;
+      } else {
+        --hold_frames_;
+        target_gain = kSuppressFloor;
+      }
+    }
+  } else {
+    const bool converged_now = aec_active && (converged_frames_ >= kConvergeFramesReq);
+    // +8 dB (2.5x) margin above the learned single-talk residual echo ratio (min 22% of far_env):
+    // keeps single-talk residual echo muted while opening cleanly for genuine double-talk.
+    const float dt_thresh = std::max(
+        160.0f, far_env_ * std::max(0.22f, res_ratio_ema_ * 2.5f));
+    const bool in_double_talk = converged_now && (static_cast<float>(post_rms) >= dt_thresh);
+
+    // Update linear AEC convergence & residual floor strictly during single-talk so
+    // near-end double-talk voice never poisons res_ratio_ema_ and self-gates mid-sentence.
+    if (!in_double_talk && aec_active && far_env_ >= 180.0f && pre_aec_rms >= 150U) {
+      const float inst_erle =
+          (post_rms > 1U) ? (static_cast<float>(pre_aec_rms) / static_cast<float>(post_rms))
+                          : 100.0f;
+      if (inst_erle >= kMinConvergeErle) {
+        if (converged_frames_ < kConvergeFramesCap) ++converged_frames_;
+        const float ratio = std::clamp(
+            static_cast<float>(post_rms) / std::max(1.0f, far_env_), 0.01f, 0.40f);
+        res_ratio_ema_ = 0.85f * res_ratio_ema_ + 0.15f * ratio;
+      }
+    }
+
+    if (in_double_talk) {
+      // Confirmed double-talk: linear AEC stripped the echo and near-end voice dominates.
+      target_gain = 1.0f;
+      hold_frames_ = 0U;
+    } else {
+      // Either single-talk residual echo or unconverged AEC cold start / non-AEC hardware:
+      // suppress smoothly to comfort-noise floor to guarantee round-trip loop gain << 0 dB.
+      target_gain = kSuppressFloor;
+      hold_frames_ = kSuppressHoldFrames;
+    }
+  }
+
+  const float prev_gain = gain_;
+  const float alpha = (target_gain < prev_gain) ? 0.65f : 0.35f;
+  const float next_gain =
+      std::clamp(prev_gain + alpha * (target_gain - prev_gain), kSuppressFloor, 1.0f);
+  gain_ = next_gain;
+
+  if (prev_gain < 0.999f || next_gain < 0.999f) {
+    const float step = (next_gain - prev_gain) / static_cast<float>(count);
+    double out_sq = 0.0;
+    for (size_t i = 0U; i < count; ++i) {
+      const float g = prev_gain + step * static_cast<float>(i);
+      const int16_t out_v = clamp_i16(static_cast<int32_t>(std::lround(static_cast<float>(pcm[i]) * g)));
+      pcm[i] = out_v;
+      const double d = static_cast<double>(out_v);
+      out_sq += d * d;
+    }
+    res.out_rms = static_cast<uint16_t>(
+        std::min<double>(32767.0, std::sqrt(out_sq / static_cast<double>(count))));
+  } else {
+    res.out_rms = post_rms;
+  }
+
+  res.aec_converged = is_aec_converged();
+  res.gain_pct = gain_pct();
+  return res;
 }
 
-uint16_t IntercomSpeechAgc::process(int16_t *pcm, size_t count) noexcept {
+uint16_t IntercomSpeechAgc::process(int16_t *pcm,
+                                    size_t count,
+                                    bool far_end_active) noexcept {
   if (pcm == nullptr || count == 0U) return 0U;
 
   // Pass 1: 1st-order ~80 Hz DC/rumble-blocking HPF (pole = 0.96875 @ 16 kHz)
@@ -591,7 +812,19 @@ uint16_t IntercomSpeechAgc::process(int16_t *pcm, size_t count) noexcept {
   const float prev_gain = gain_;
   float next_gain = prev_gain;
 
-  if (frame_rms >= kSpeechGateRms) {
+  if (far_end_active) {
+    // Freeze upward gain adaptation during far-end playback so residual echo can never
+    // pump loop gain; cap gain smoothly <= kMaxFarActiveGain while still attenuating loud peaks.
+    if (next_gain > kMaxFarActiveGain) {
+      next_gain = prev_gain + 0.45f * (kMaxFarActiveGain - prev_gain);
+    }
+    if (frame_rms >= kSpeechGateRms) {
+      const float desired = std::clamp(kTargetRms / frame_rms, kMinGain, kMaxFarActiveGain);
+      if (desired < next_gain) {
+        next_gain = prev_gain + 0.45f * (desired - prev_gain);
+      }
+    }
+  } else if (frame_rms >= kSpeechGateRms) {
     hangover_ = kHangoverFrames;
     const float desired = std::clamp(kTargetRms / frame_rms, kMinGain, kMaxGain);
     // Fast attack on loud transients (~40 ms), smooth release when raising quiet speech (~140 ms).
@@ -603,7 +836,7 @@ uint16_t IntercomSpeechAgc::process(int16_t *pcm, size_t count) noexcept {
     // Extended silence: gently relax toward nominal ready gain instead of amplifying room floor.
     next_gain = prev_gain + 0.03f * (kNominalGain - prev_gain);
   }
-  next_gain = std::clamp(next_gain, kMinGain, kMaxGain);
+  next_gain = std::clamp(next_gain, kMinGain, far_end_active ? kMaxFarActiveGain : kMaxGain);
   gain_ = next_gain;
 
   // Pass 2: Per-sample smoothed gain ramp + transparent soft-clip limiter above kSoftKnee.
@@ -652,20 +885,27 @@ bool IntercomAecProcessor::init() noexcept {
   if (!runtime_available()) {
     return false;
   }
+  // Prefer high-performance full-duplex AEC with 8-block (128 ms) adaptive tail and
+  // very-aggressive NLP on P4 PSRAM; gracefully fall back to low-cost 4-block if tighter.
   aec_config_t cfg{};
   cfg.mic_num = 1;
   cfg.ref_num = 1;
   cfg.out_num = 1;
-  cfg.filter_length = 4;
+  cfg.filter_length = 8;
   cfg.sample_rate = static_cast<int>(kIntercomSampleRate);
   cfg.caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-  cfg.mode = AEC_MODE_FD_LOW_COST;
-  cfg.nlp_level = AEC_NLP_LEVEL_AGGR;
+  cfg.mode = AEC_MODE_FD_HIGH_PERF;
+  cfg.nlp_level = AEC_NLP_LEVEL_VERYAGGR;
   cfg.dr_filter_length = 0;
   cfg.dr_delay = 0;
   cfg.dr_mode = AEC_DR_MODE_AEC_ONLY;
 
   aec_handle_t *aec = aec_create_from_config(&cfg);
+  if (aec == nullptr) {
+    cfg.filter_length = 4;
+    cfg.mode = AEC_MODE_FD_LOW_COST;
+    aec = aec_create_from_config(&cfg);
+  }
   if (aec == nullptr) {
     return false;
   }
@@ -743,6 +983,7 @@ void IntercomAecProcessor::process(const int16_t *mic_in,
     return;
   }
   auto *aec = static_cast<const aec_handle_t *>(aec_handle_);
+  constexpr size_t kOutFifoCap = sizeof(out_fifo_) / sizeof(out_fifo_[0]);
   size_t idx = 0U;
   while (idx < count) {
     const size_t need = chunk_samples_ - accum_in_;
@@ -760,14 +1001,14 @@ void IntercomAecProcessor::process(const int16_t *mic_in,
       aec_process(aec, aec_in_buf_, aec_ref_buf_, aec_out_buf_);
       accum_in_ = 0U;
       // Append AEC output into linear FIFO (recompact first if needed).
-      if (accum_out_read_ + accum_out_avail_ + chunk_samples_ > 1024U) {
+      if (accum_out_read_ + accum_out_avail_ + chunk_samples_ > kOutFifoCap) {
         if (accum_out_avail_ > 0U && accum_out_read_ > 0U) {
           std::memmove(out_fifo_, out_fifo_ + accum_out_read_,
                        accum_out_avail_ * sizeof(int16_t));
         }
         accum_out_read_ = 0U;
       }
-      if (accum_out_avail_ + chunk_samples_ <= 1024U) {
+      if (accum_out_avail_ + chunk_samples_ <= kOutFifoCap) {
         std::memcpy(out_fifo_ + accum_out_read_ + accum_out_avail_, aec_out_buf_,
                     chunk_samples_ * sizeof(int16_t));
         accum_out_avail_ += chunk_samples_;
@@ -780,7 +1021,7 @@ void IntercomAecProcessor::process(const int16_t *mic_in,
     accum_out_avail_ -= count;
     if (accum_out_avail_ == 0U) accum_out_read_ = 0U;
   } else {
-    // Prime latency on very first chunk (16 ms) -> silence rather than echo burst.
+    // Prime latency on very first chunk -> silence rather than echo burst.
     std::memset(out, 0, count * sizeof(int16_t));
   }
 #if LATTER_INTERCOM_ESP_SR_NS

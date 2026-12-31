@@ -141,92 +141,241 @@ void test_intercom_dsp_rings_and_upsampler() {
   LATTER_CHECK(n_st == kIntercomOutFrameSamples * 2U);
   LATTER_CHECK(out_stereo[100] == out_stereo[101]);
 
-  // 2. Lock-free SPSC ring wrap-around + drop accounting
+  // 2. Lock-free SPSC ring wrap-around + hardware capture timestamp interpolation + drop accounting
   IntercomPcmRing<512U> ring;
   int16_t wbuf[384]{};
   int16_t rbuf[384]{};
   for (int i = 0; i < 384; ++i) wbuf[i] = static_cast<int16_t>(i + 1);
-  LATTER_CHECK(ring.push(wbuf, 384U) == 384U);
-  LATTER_CHECK(ring.push(wbuf, 256U) == 128U);  // Only 128 slots left -> 128 dropped
+  LATTER_CHECK(ring.push_timed(wbuf, 384U, 1000000LL) == 384U);
+  LATTER_CHECK(ring.push_timed(wbuf, 256U, 1024000LL) == 128U);  // Only 128 slots left -> 128 dropped
   LATTER_CHECK(ring.dropped_samples() == 128U);
-  LATTER_CHECK(ring.pop(rbuf, 384U) == 384U);
-  LATTER_CHECK(rbuf[0] == 1 && rbuf[383] == 384);
-  LATTER_CHECK(ring.pop(rbuf, 128U) == 128U);
-  LATTER_CHECK(rbuf[0] == 1 && rbuf[127] == 128);
+  int64_t ts0 = 0;
+  LATTER_CHECK(ring.pop_timed(rbuf, 384U, ts0) == 384U);
+  LATTER_CHECK(rbuf[0] == 1 && rbuf[383] == 384 && ts0 == 1000000LL);
+  int64_t ts1 = 0;
+  LATTER_CHECK(ring.pop_timed(rbuf, 128U, ts1) == 128U);
+  // 384 samples @ 16 kHz = 24,000 us after ts0
+  LATTER_CHECK(rbuf[0] == 1 && rbuf[127] == 128 && ts1 == 1024000LL);
   LATTER_CHECK(ring.available() == 0U);
 
-  // 3. EchoRefDelayLine acoustic delay alignment + silence-underrun floor recovery (H2)
-  EchoRefDelayLine dl;
-  dl.reset(80U);
-  int16_t far[160]{};
-  for (int i = 0; i < 160; ++i) far[i] = static_cast<int16_t>(1000 + i);
-  dl.push_far_end(far, 160U);
-  int16_t ref[160]{};
-  dl.pop_reference(ref, 160U);
-  LATTER_CHECK(ref[0] == 0 && ref[79] == 0);
-  LATTER_CHECK(ref[80] == 1000 && ref[159] == 1079);
+  // 3. EchoRefTimeline: HW-timestamped DAC->Mic alignment, ±3 ms jitter immunity, pause re-snap & fallback
+  EchoRefTimeline tl;
+  tl.reset();
+  // Pre-session stale speaker callback must be absorbed before sample 0 of new session
+  tl.on_speaker_played(960U, 500000LL);
+  int16_t far[kIntercomFrameSamples]{};
+  int16_t ref[kIntercomFrameSamples]{};
+  LATTER_CHECK(!tl.pop_aligned(0ULL, 1000000LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(ref[0] == 0 && ref[319] == 0);
 
-  // Drain through silence underrun -> resumed far-end must re-seed 80-sample delay floor
-  dl.pop_reference(ref, 160U);
-  dl.pop_reference(ref, 160U);  // Full underrun -> rx_active_ becomes false
-  LATTER_CHECK(ref[159] == 0);
-  for (int i = 0; i < 160; ++i) far[i] = static_cast<int16_t>(2000 + i);
-  dl.push_far_end(far, 160U);
-  dl.pop_reference(ref, 160U);
-  LATTER_CHECK(ref[0] == 0 && ref[79] == 0);
-  LATTER_CHECK(ref[80] == 2000 && ref[159] == 2079);
+  // Simulate 110 ms speaker pipeline: push 10 frames (200 ms = 3200 samples @ 16 kHz)
+  for (int f = 0; f < 10; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      far[i] = static_cast<int16_t>(100 + f * 320 + static_cast<int>(i));
+    }
+    tl.push_written(far, kIntercomFrameSamples, static_cast<uint32_t>(kIntercomFrameSamples * 3U));
+  }
+  // Suppose samples [0..1440) (90 ms = 4320 frames @ 48 kHz) finished leaving DAC at t = 2,000,000 us.
+  // Mic captures frame starting at t = 2,000,000 us -> with kCausalLeadUs (12 ms = 192 samples),
+  // aligned ref[0] must be sample index 1440 + 192 = 1632 (value 100 + 1632 = 1732).
+  tl.on_speaker_played(4320U, 2000000LL);
+  LATTER_CHECK(tl.pop_aligned(10000ULL, 2000000LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(tl.is_hw_locked());
+  LATTER_CHECK(ref[0] == 1732 && ref[319] == 2051);
+  LATTER_CHECK(tl.last_est_latency_ms() >= 90 && tl.last_est_latency_ms() <= 130);
+
+  // Next 20 ms frame with +2 ms ISR timestamp jitter (still within ±6 ms deadband):
+  // MUST advance contiguously by exact 320 samples (no adaptive-filter phase jump!)
+  tl.on_speaker_played(960U, 2022000LL);
+  LATTER_CHECK(tl.pop_aligned(10320ULL, 2020000LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(ref[0] == 2052 && ref[319] == 2371 && tl.resync_count() == 0U);
+
+  // Simulate 3-second silence pause + burst #2 -> outputs silence during pause, then snaps cleanly
+  LATTER_CHECK(tl.pop_aligned(58320ULL, 5020000LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(ref[0] == 0 && ref[319] == 0);
+  for (int f = 0; f < 4; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      far[i] = static_cast<int16_t>(5000 + f * 320 + static_cast<int>(i));
+    }
+    tl.push_written(far, kIntercomFrameSamples, static_cast<uint32_t>(kIntercomFrameSamples * 3U));
+  }
+  // Burst #1 had 3200 samples total (1760 already played -> 1440 remaining); burst #2 adds 1280.
+  // Playing remaining 1440 + 320 of burst #2 brings session_played_16k to 3520 @ t=5,120,000.
+  tl.on_speaker_played((1440U + 320U) * 3U, 5120000LL);
+  LATTER_CHECK(tl.pop_aligned(59920ULL, 5120000LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(tl.resync_count() >= 1U);
+  // 3520 + 192 (12 ms lead) = 3712 => offset 512 into burst #2 => value 5512
+  LATTER_CHECK(ref[0] == 5512);
+
+  // Fallback mode without hardware timestamps still returns delayed samples cleanly
+  EchoRefTimeline tl_fb;
+  tl_fb.reset();
+  for (int f = 0; f < 8; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) far[i] = static_cast<int16_t>(777);
+    tl_fb.push_written(far, kIntercomFrameSamples, static_cast<uint32_t>(kIntercomFrameSamples * 3U));
+  }
+  LATTER_CHECK(!tl_fb.pop_aligned(0ULL, 0LL, ref, kIntercomFrameSamples));
+  LATTER_CHECK(ref[0] == 777 && ref[319] == 777);
 
   IntercomAecProcessor aec_stub;
   aec_stub.flush_fifo();  // Safe no-op on host / uninitialized AEC
 
-  // 4. Linear TX pre-gain (2x / +6 dB matching micro_wake_word & voice_assistant gain_factor)
-  int16_t pg_buf[4] = {1000, -1000, 20000, -25000};
-  apply_intercom_mic_pregain(pg_buf, 4U, 2);
-  LATTER_CHECK(pg_buf[0] == 2000 && pg_buf[1] == -2000 &&
-               pg_buf[2] == 32767 && pg_buf[3] == -32768);
+  // 4. Closed-Loop Two-Device Acoustic Feedback Stability Proof (0 dB AEC, 2.5x enclosure coupling!)
+  {
+    IntercomEchoSuppressor sup_a, sup_b;
+    IntercomSpeechAgc agc_a, agc_b;
+    sup_a.reset();
+    sup_b.reset();
+    agc_a.reset();
+    agc_b.reset();
 
-  // 5. Speech-Gated TX AGC + 80 Hz HPF + Soft-Clip Limiter
+    // 5-frame (100 ms) network + speaker acoustic propagation delay ring between Device A & Device B
+    constexpr size_t kDelayFrames = 5U;
+    int16_t pipe_a_to_b[kDelayFrames][kIntercomFrameSamples]{};
+    int16_t pipe_b_to_a[kDelayFrames][kIntercomFrameSamples]{};
+    uint16_t a_tx_rms_last = 0U;
+    uint16_t b_tx_rms_last = 0U;
+    uint16_t max_tail_rms = 0U;
+
+    for (size_t f = 0U; f < 100U; ++f) {
+      const size_t slot = f % kDelayFrames;
+      int16_t rx_on_a[kIntercomFrameSamples]{};
+      int16_t rx_on_b[kIntercomFrameSamples]{};
+      std::memcpy(rx_on_a, pipe_b_to_a[slot], sizeof(rx_on_a));
+      std::memcpy(rx_on_b, pipe_a_to_b[slot], sizeof(rx_on_b));
+      const uint16_t spk_rms_a = compute_intercom_pcm_rms(rx_on_a, kIntercomFrameSamples);
+      const uint16_t spk_rms_b = compute_intercom_pcm_rms(rx_on_b, kIntercomFrameSamples);
+
+      // Device A mic: 200 ms human speech burst (frames 0..9) + harsh 2.5x uncancelled speaker echo
+      int16_t mic_a[kIntercomFrameSamples]{};
+      int16_t mic_b[kIntercomFrameSamples]{};
+      for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+        const float ph = 2.0f * 3.14159265f * 520.0f *
+                         static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
+        const int32_t speech_a = (f < 10U) ? static_cast<int32_t>(std::lround(700.0f * std::sin(ph))) : 0;
+        const int32_t echo_a = (static_cast<int32_t>(rx_on_a[i]) * 5) / 2;  // 2.5x (+8 dB) coupling!
+        const int32_t echo_b = (static_cast<int32_t>(rx_on_b[i]) * 5) / 2;
+        mic_a[i] = static_cast<int16_t>(std::clamp<int32_t>(speech_a + echo_a, -32768, 32767));
+        mic_b[i] = static_cast<int16_t>(std::clamp<int32_t>(echo_b, -32768, 32767));
+      }
+
+      const uint16_t raw_a = compute_intercom_pcm_rms(mic_a, kIntercomFrameSamples);
+      const uint16_t raw_b = compute_intercom_pcm_rms(mic_b, kIntercomFrameSamples);
+      const auto res_a = sup_a.process(mic_a, kIntercomFrameSamples, raw_a, spk_rms_a, spk_rms_a, false);
+      const auto res_b = sup_b.process(mic_b, kIntercomFrameSamples, raw_b, spk_rms_b, spk_rms_b, false);
+      a_tx_rms_last = agc_a.process(mic_a, kIntercomFrameSamples, res_a.far_end_active);
+      b_tx_rms_last = agc_b.process(mic_b, kIntercomFrameSamples, res_b.far_end_active);
+
+      std::memcpy(pipe_a_to_b[slot], mic_a, sizeof(mic_a));
+      std::memcpy(pipe_b_to_a[slot], mic_b, sizeof(mic_b));
+      if (f >= 40U) {
+        max_tail_rms = std::max<uint16_t>(max_tail_rms, std::max(a_tx_rms_last, b_tx_rms_last));
+      }
+    }
+    // Loop MUST decay to near-silence rather than howling/oscillating!
+    LATTER_CHECK(max_tail_rms < 120U);
+    LATTER_CHECK(a_tx_rms_last < 30U && b_tx_rms_last < 30U);
+  }
+
+  // 5. Converged Linear AEC (20 dB ERLE): Single-Talk Echo Suppression, True Double-Talk & Howl Breaker
+  {
+    IntercomEchoSuppressor sup;
+    IntercomSpeechAgc agc;
+    sup.reset();
+    agc.reset();
+    int16_t buf[kIntercomFrameSamples]{};
+
+    // 8 frames of single-talk far-end (spk=2200, raw mic=4000, post-AEC residual=280 -> ~23 dB ERLE)
+    IntercomEchoSuppressor::Result res{};
+    uint16_t tx_rms = 0U;
+    for (int f = 0; f < 8; ++f) {
+      for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+        const float ph = 2.0f * 3.14159265f * 440.0f * static_cast<float>(i) / 16000.0f;
+        buf[i] = static_cast<int16_t>(std::lround(400.0f * std::sin(ph)));  // ~283 RMS residual
+      }
+      res = sup.process(buf, kIntercomFrameSamples, 4000U, 2200U, 2200U, true);
+      tx_rms = agc.process(buf, kIntercomFrameSamples, res.far_end_active);
+    }
+    LATTER_CHECK(res.aec_converged && res.far_end_active);
+    LATTER_CHECK(res.gain_pct <= 10U && tx_rms < 80U);
+    LATTER_CHECK(agc.current_gain() <= IntercomSpeechAgc::kMaxFarActiveGain + 0.05f);
+
+    // Simultaneous near-end double-talk (post-AEC voice = 1100 RMS while far-end continues at 2200)
+    for (int f = 0; f < 6; ++f) {
+      for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+        const float ph = 2.0f * 3.14159265f * 620.0f * static_cast<float>(i) / 16000.0f;
+        buf[i] = static_cast<int16_t>(std::lround(1560.0f * std::sin(ph)));  // ~1100 RMS near voice
+      }
+      res = sup.process(buf, kIntercomFrameSamples, 4200U, 2200U, 2200U, true);
+      tx_rms = agc.process(buf, kIntercomFrameSamples, res.far_end_active);
+    }
+    LATTER_CHECK(res.aec_converged && res.gain_pct >= 80U && tx_rms >= 1500U);
+    LATTER_CHECK(agc.current_gain() <= IntercomSpeechAgc::kMaxFarActiveGain + 0.05f);
+
+    // Emergency anti-howl circuit breaker trips if sustained dual-high runaway occurs (>240 ms)
+    for (int f = 0; f < 16; ++f) {
+      for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+        const float ph = 2.0f * 3.14159265f * 880.0f * static_cast<float>(i) / 16000.0f;
+        buf[i] = static_cast<int16_t>(std::lround(3400.0f * std::sin(ph)));  // ~2400 RMS howl
+      }
+      res = sup.process(buf, kIntercomFrameSamples, 2500U, 2200U, 2200U, true);
+    }
+    LATTER_CHECK(!res.aec_converged && res.gain_pct <= 20U);
+  }
+
+  // 6. Far-End-Protected Speech-Gated TX AGC + 80 Hz HPF + Soft-Clip Limiter
   IntercomSpeechAgc agc;
   agc.reset();
   int16_t frame[kIntercomFrameSamples]{};
 
   // Pure silence -> exact 0 RMS, nominal gain preserved
-  LATTER_CHECK(agc.process(frame, kIntercomFrameSamples) == 0U);
+  LATTER_CHECK(agc.process(frame, kIntercomFrameSamples, false) == 0U);
   LATTER_CHECK(std::fabs(agc.current_gain() - IntercomSpeechAgc::kNominalGain) < 0.01f);
 
-  // Idle room noise floor (rms ~ 5 < kSpeechGateRms) must NEVER ramp gain up
+  // Idle room noise floor (rms ~ 15 < kSpeechGateRms) must NEVER ramp gain up
   for (int f = 0; f < 40; ++f) {
     for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
-      frame[i] = static_cast<int16_t>((i & 1U) ? 5 : -5);
+      frame[i] = static_cast<int16_t>((i & 1U) ? 15 : -15);
     }
-    const uint16_t out_rms = agc.process(frame, kIntercomFrameSamples);
-    LATTER_CHECK(out_rms < 80U);
+    const uint16_t out_rms = agc.process(frame, kIntercomFrameSamples, false);
+    LATTER_CHECK(out_rms < 120U);
   }
   LATTER_CHECK(agc.current_gain() <= IntercomSpeechAgc::kNominalGain + 0.1f);
 
-  // Conversational ES7210 speech (~660 RMS post-2x pre-gain) converges near target ~4200 RMS
+  // Conversational unclipped ES7210 speech (~450 raw RMS) converges cleanly near target ~2800 RMS
   agc.reset();
   uint16_t conv_rms = 0U;
-  for (int f = 0; f < 25; ++f) {
+  for (int f = 0; f < 30; ++f) {
     for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
       const float phase = 2.0f * 3.14159265f * 440.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
-      frame[i] = static_cast<int16_t>(std::lround(940.0f * std::sin(phase)));  // ~665 RMS
+      frame[i] = static_cast<int16_t>(std::lround(640.0f * std::sin(phase)));  // ~453 RMS
     }
-    conv_rms = agc.process(frame, kIntercomFrameSamples);
+    conv_rms = agc.process(frame, kIntercomFrameSamples, false);
   }
-  LATTER_CHECK(conv_rms >= 3400U && conv_rms <= 4800U);
+  LATTER_CHECK(conv_rms >= 2200U && conv_rms <= 3200U);
 
-  // Far-field quiet speech (~85 RMS post-2x pre-gain) boosts cleanly (>1000 RMS) up to kMaxGain
+  // Far-field quiet speech (~160 raw RMS) boosts cleanly (>=1000 RMS) up to kMaxGain = 8.0x
   agc.reset();
   uint16_t far_rms = 0U;
   for (int f = 0; f < 30; ++f) {
     for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
       const float phase = 2.0f * 3.14159265f * 500.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
-      frame[i] = static_cast<int16_t>(std::lround(120.0f * std::sin(phase)));  // ~85 RMS
+      frame[i] = static_cast<int16_t>(std::lround(230.0f * std::sin(phase)));  // ~163 RMS
     }
-    far_rms = agc.process(frame, kIntercomFrameSamples);
+    far_rms = agc.process(frame, kIntercomFrameSamples, false);
   }
-  LATTER_CHECK(far_rms >= 1000U && agc.current_gain() >= 12.0f && agc.current_gain() <= IntercomSpeechAgc::kMaxGain + 0.01f);
+  LATTER_CHECK(far_rms >= 1000U && agc.current_gain() >= 6.5f &&
+               agc.current_gain() <= IntercomSpeechAgc::kMaxGain + 0.01f);
+
+  // Far-end active IMMEDIATELY clamps elevated gain down to <= kMaxFarActiveGain (never pumps!)
+  for (int f = 0; f < 10; ++f) {
+    for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
+      const float phase = 2.0f * 3.14159265f * 500.0f * static_cast<float>(i) / 16000.0f;
+      frame[i] = static_cast<int16_t>(std::lround(230.0f * std::sin(phase)));
+    }
+    (void)agc.process(frame, kIntercomFrameSamples, true);
+  }
+  LATTER_CHECK(agc.current_gain() <= IntercomSpeechAgc::kMaxFarActiveGain + 0.05f);
 
   // Loud close-mic speech -> soft limiter keeps peaks <= kHardCeiling (zero int16 wrap) & fast attack reduces gain
   agc.reset();
@@ -235,7 +384,7 @@ void test_intercom_dsp_rings_and_upsampler() {
       const float phase = 2.0f * 3.14159265f * 600.0f * static_cast<float>(f * kIntercomFrameSamples + i) / 16000.0f;
       frame[i] = static_cast<int16_t>(std::lround(26000.0f * std::sin(phase)));
     }
-    (void)agc.process(frame, kIntercomFrameSamples);
+    (void)agc.process(frame, kIntercomFrameSamples, false);
     for (size_t i = 0U; i < kIntercomFrameSamples; ++i) {
       LATTER_CHECK(frame[i] <= 32000 && frame[i] >= -32000);
     }
@@ -247,11 +396,11 @@ void test_intercom_dsp_rings_and_upsampler() {
   uint16_t dc_rms = 0U;
   for (int f = 0; f < 20; ++f) {
     for (size_t i = 0U; i < kIntercomFrameSamples; ++i) frame[i] = 4000;
-    dc_rms = agc.process(frame, kIntercomFrameSamples);
+    dc_rms = agc.process(frame, kIntercomFrameSamples, false);
   }
   LATTER_CHECK(dc_rms < 50U);
 
-  // 6. Active intercom call selects voice-floor DAC mode (volume_mode_hint == 1)
+  // 7. Active intercom call selects voice-floor DAC mode (volume_mode_hint == 1)
   reset_runtime_state();
   intercom_call_state().state = "active";
   intercom_call_state().ws_url = "ws://10.0.0.1/api/latter/intercom/ws/desk?call_id=c1&sig=1.a";
