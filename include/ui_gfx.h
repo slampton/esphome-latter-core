@@ -71,12 +71,14 @@ void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows
 bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int dst_y0,
                           int dst_w, int dst_h, const uint16_t *src, int src_w, int src_h,
                           int crop_x0, int crop_y0, int crop_w, int crop_h,
-                          bool sync_m2c = true) noexcept;
+                          bool sync_m2c = true, bool dst_cache_clean = false) noexcept;
 bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
-                                  int w, int h, int mul_q8) noexcept;
+                                  int w, int h, int mul_q8,
+                                  bool src_cache_clean = false) noexcept;
 bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
                               int w, int h, const uint8_t *row_alpha_u8,
-                              uint32_t profile_key) noexcept;
+                              uint32_t profile_key,
+                              bool src_cache_clean = false) noexcept;
 bool blend_psram_vertical_wash_fast(uint16_t *dst_fb, const uint16_t *src_bg, int y0, int y1,
                                     uint8_t wash_r, uint8_t wash_g, uint8_t wash_b,
                                     int sheet_q8, int falloff_drop = 152, int round_inset = 0,
@@ -1194,10 +1196,12 @@ struct FrameBaseState {
   bool painted = false;
   bool warned = false;
   bool has_color = false;
+  bool psram_clean = false;
   uint16_t color_hw = 0;
 };
 
 FrameBaseState &frame_base_state();
+inline bool frame_base_psram_clean() noexcept { return frame_base_state().psram_clean; }
 void frame_base_begin();
 void frame_base_skip();
 void frame_base_claim();

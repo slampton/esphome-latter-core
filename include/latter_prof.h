@@ -188,6 +188,7 @@ struct FlightRecorderStats {
   int last_logged_page = -1;
   int last_logged_sub = -1;
   uint32_t va_session_start_ms = 0;
+  bool va_session_started = false;
 };
 
 inline FlightRecorderStats &flight_recorder() {
@@ -277,16 +278,21 @@ inline void prof_art_end(uint64_t t0) {
   if (t0 != 0) prof_sect_us()[static_cast<size_t>(ProfSect::ART)] += static_cast<uint32_t>(prof_now_us() - t0);
 }
 
+inline uint32_t update_va_profile_elapsed_ms(FlightRecorderStats &fr,
+                                             const char *event_tag,
+                                             uint32_t now_m) noexcept {
+  if (event_tag != nullptr &&
+      (std::strcmp(event_tag, "WW_VERIFY_START") == 0 ||
+       std::strcmp(event_tag, "VA_LISTEN_START") == 0)) {
+    fr.va_session_start_ms = now_m;
+    fr.va_session_started = true;
+  }
+  return fr.va_session_started ? (now_m - fr.va_session_start_ms) : 0U;
+}
+
 inline void log_audio_profile(const char *event_tag, const char *detail = "") {
   if (!profiler_enabled()) return;
-  const uint32_t now_m = hal_millis_now();
-  auto &fr = flight_recorder();
-  if (event_tag != nullptr && std::strcmp(event_tag, "VA_LISTEN_START") == 0) {
-    fr.va_session_start_ms = now_m;
-  }
-  const uint32_t va_el = (fr.va_session_start_ms > 0 && now_m >= fr.va_session_start_ms)
-                             ? (now_m - fr.va_session_start_ms)
-                             : 0U;
+  const uint32_t va_el = update_va_profile_elapsed_ms(flight_recorder(), event_tag, hal_millis_now());
   LATTER_PROF_LOGI("[PROF:AUDIO] event=%s va_elapsed=%lums %s",
                    event_tag != nullptr ? event_tag : "", (unsigned long)va_el, detail ? detail : "");
 }

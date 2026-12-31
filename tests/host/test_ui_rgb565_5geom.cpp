@@ -7162,14 +7162,15 @@ void test_p4_telemetry_perf_fixes_9geom() {
     art_canvas_drop_all();
   }
 
-  // 4. Baked rain/storm horizon mist + 3-way cloud blitter parity across endian modes 1..4.
+  // 4. Baked rain/storm horizon mist + 3-way cloud blitter & merged ray+cloud band tiling parity
+  //    across endian modes 1..4 (including daytime partlycloudy & sunny crepuscular rays).
   {
     HostSurfaceFixture fix{};
     const int saved_endian = active_frame_endian_mode();
     for (int mode : {1, 2, 3, 4}) {
       evict_registered_psram_caches();
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
-      for (const char *cond : {"lightning-rainy", "pouring", "rainy"}) {
+      for (const char *cond : {"lightning-rainy", "pouring", "rainy", "partlycloudy", "sunny"}) {
         for (uint32_t t_ms : {12000U, 12060U}) {
           fix.fill(0U);
           frame_base_begin();
@@ -7183,13 +7184,22 @@ void test_p4_telemetry_perf_fixes_9geom() {
         }
       }
     }
+    // Partial calm-sky band strictly above Home dock preserves dock sentinel rows (zero dock draw/alloc).
+    fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+    populate_rich_host_state(fix.ctx);
+    runtime_state().nav.gui_page = PageId::HOME;
+    runtime_state().nav.home_subpage = HomeSubpage::MAIN;
+    const int dock_top = std::max(8, layout().dock_y - layout().dock_r - 12);
+    verify_scissor_band_isolation(fix, PageId::HOME, 0, dock_top - 4);
     active_frame_endian_mode() = saved_endian;
     evict_registered_psram_caches();
   }
 
-  // 5. Volumetric VA (Nebula & Solaris) 8-byte L2-resident polar grid across all VA stages & eviction.
+  // 5. Volumetric VA (Nebula & Solaris) 8-byte L2-resident polar grid, LUT glow discs & bounded trig
+  //    across all VA stages, endian modes 1 & 3, and PSRAM cache eviction.
   {
     HostSurfaceFixture fix{};
+    const int saved_endian = active_frame_endian_mode();
     SystemTakeoverState st{};
     st.cx = SCREEN_CX;
     st.cy = SCREEN_CY;
@@ -7199,23 +7209,27 @@ void test_p4_telemetry_perf_fixes_9geom() {
     st.col_white = UiColor{255, 255, 255};
     st.col_solaris_gold = UiColor{255, 220, 30};
 
-    for (const char *prof : {"Nebula", "Solaris"}) {
-      st.va_visual_profile_opt = prof;
-      for (int stage = 0; stage < 4; ++stage) {
-        st.va_vad_active = (stage == 1);
-        st.va_status_text = (stage == 2) ? "Thinking..." : ((stage == 3) ? "Responding..." : "Listening...");
-        st.va_tts_received = (stage == 3);
-        st.now_ms += 40U;
-        fix.fill(0U);
-        frame_base_begin();
-        render_voice_assistant_overlay(fix.surf, st);
-        size_t non_black = 0U;
-        for (size_t i = 0U; i < fix.pixels.size(); i += 11U) {
-          if (fix.pixels[i] != 0U) ++non_black;
+    for (int mode : {1, 3}) {
+      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      for (const char *prof : {"Nebula", "Solaris"}) {
+        st.va_visual_profile_opt = prof;
+        for (int stage = 0; stage < 4; ++stage) {
+          st.va_vad_active = (stage == 1);
+          st.va_status_text = (stage == 2) ? "Thinking..." : ((stage == 3) ? "Responding..." : "Listening...");
+          st.va_tts_received = (stage == 3);
+          st.now_ms += 40U;
+          fix.fill(0U);
+          frame_base_begin();
+          render_voice_assistant_overlay(fix.surf, st);
+          size_t non_black = 0U;
+          for (size_t i = 0U; i < fix.pixels.size(); i += 11U) {
+            if (fix.pixels[i] != 0U) ++non_black;
+          }
+          LATTER_CHECK(non_black > 32U);
         }
-        LATTER_CHECK(non_black > 32U);
       }
     }
+    active_frame_endian_mode() = saved_endian;
     evict_registered_psram_caches();
     fix.fill(0U);
     frame_base_begin();

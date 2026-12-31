@@ -2422,4 +2422,64 @@ int collect_effective_dock_items(ShortcutItem *out_items,
   return count;
 }
 
+int count_effective_dock_items(int max_items, const ShortcutsState &st) noexcept {
+  if (max_items <= 0) return 0;
+  const int lim = std::min(max_items, kMaxEffectiveDockItems);
+  const bool has_pinned = !st.pinned_items.empty() || (!st.live_received && st.cold_pinned_total > 0U);
+  const bool has_remote = has_effective_remote_available();
+  const bool has_cameras = has_effective_cameras_available();
+  RouteId seen_routes[kMaxEffectiveDockItems]{};
+  int seen_n = 0;
+  int count = 0;
+
+  auto accept_route = [&](RouteId rid) noexcept -> bool {
+    if (count >= lim - 1) return false;
+    if (rid == RouteId::SETTINGS_ROOT) return false;
+    if (!is_route_supported_on_board(rid)) return false;
+    if (rid == RouteId::APP_PINNED && !has_pinned) return false;
+    if ((rid == RouteId::APP_REMOTE || rid == RouteId::REMOTE_DEVICES) && !has_remote) return false;
+    if ((rid == RouteId::APP_CAMERAS || rid == RouteId::CAMERAS_GRID ||
+         rid == RouteId::CAMERAS_SINGLE || rid == RouteId::CAMERAS_CAROUSEL ||
+         rid == RouteId::CAMERAS_PINNED) &&
+        !has_cameras) {
+      return false;
+    }
+    for (int i = 0; i < seen_n; ++i) {
+      if (seen_routes[i] == rid) return false;
+    }
+    if (seen_n < kMaxEffectiveDockItems) seen_routes[seen_n++] = rid;
+    ++count;
+    return true;
+  };
+
+  if (st.dock_configured) {
+    for (const auto &src : st.dock_items) {
+      if (count >= lim - 1) break;
+      if (src.kind == ShortcutKind::PAGE) continue;
+      if (src.kind == ShortcutKind::ROUTE) {
+        (void)accept_route(src.route_id);
+      } else if (!src.target.empty() && !src.action.empty()) {
+        ++count;
+      }
+    }
+  } else {
+    std::string_view csv(kDefaultDockRoutes);
+    size_t start = 0;
+    while (start <= csv.size()) {
+      size_t pos = csv.find(',', start);
+      std::string_view tok =
+          (pos == std::string_view::npos) ? csv.substr(start) : csv.substr(start, pos - start);
+      tok = trim_ascii_ws(tok);
+      if (const auto *spec = find_shortcut_route(tok)) {
+        (void)accept_route(spec->id);
+      }
+      if (pos == std::string_view::npos) break;
+      start = pos + 1;
+    }
+  }
+
+  if (count < lim) ++count;  // Reserved final slot for Settings
+  return count;
+}
+
 }  // namespace latter_core

@@ -1585,11 +1585,8 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
       const int crop_y0 = std::clamp((src_h - crop_h) / 2, 0, src_h - crop_h);
       const int uni_mul = uniform_art_dim_q8(apply_scrim, show_metadata, dim_level);
       const size_t frame_bytes = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
-      const bool fb_aligned64 =
-          ((reinterpret_cast<uintptr_t>(fb_tgt) & static_cast<uintptr_t>(kPsramCacheLineAlign - 1U)) == 0U) &&
-          ((frame_bytes & 511U) == 0U);
       const bool scale_sync_m2c =
-          !fb_aligned64 || (uni_mul == 256 && (out_psram_coherent == nullptr || mirror_fb == nullptr));
+          (uni_mul == 256 && (out_psram_coherent == nullptr || mirror_fb == nullptr));
       if (ppa_srm_scale_rgb565(fb_tgt, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
                                src_data, src_w, src_h, crop_x0, crop_y0, crop_w, crop_h,
                                scale_sync_m2c)) {
@@ -1608,7 +1605,8 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
           }
           return;
         }
-        if (uni_mul >= 0 && ppa_blend_uniform_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, uni_mul)) {
+        if (uni_mul >= 0 &&
+            ppa_blend_uniform_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, uni_mul, !scale_sync_m2c)) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_dim";
           if (out_psram_coherent != nullptr) {
             *out_psram_coherent = true;
@@ -1628,7 +1626,8 @@ void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int 
           const uint32_t scrim_key =
               (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
               (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
-          if (ppa_blend_row_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key)) {
+          if (ppa_blend_row_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key,
+                                       !scale_sync_m2c)) {
             if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_scrim";
             if (out_psram_coherent != nullptr) {
               *out_psram_coherent = true;

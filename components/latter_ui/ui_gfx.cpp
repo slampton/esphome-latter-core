@@ -1566,7 +1566,7 @@ void blit_psram_rows_fast(uint16_t *dst_fb, int dst_y0, const uint16_t *src_rows
 bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int dst_y0,
                           int dst_w, int dst_h, const uint16_t *src, int src_w, int src_h,
                           int crop_x0, int crop_y0, int crop_w, int crop_h,
-                          bool sync_m2c) noexcept {
+                          bool sync_m2c, bool dst_cache_clean) noexcept {
 #if LATTER_FB_PPA
   if (dst_fb == nullptr || src == nullptr || dst_fb == src || dst_stride_px <= 0 ||
       dst_x0 < 0 || dst_y0 < 0 || dst_w <= 0 || dst_h <= 0 ||
@@ -1611,7 +1611,7 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   const size_t pad_bytes = (rem == 0U) ? 0U : (kPsramCacheLineAlign - rem);
   const int pad_px = static_cast<int>(pad_bytes >> 1);
 
-  enum class SrmTargetMode : uint8_t { DIRECT_ALIGNED, OFFSET_FB, STAGED };
+  enum class SrmTargetMode : uint8_t { DIRECT_ALIGNED, OFFSET_FB, OFFSET_FB_STRIP, STAGED };
   SrmTargetMode tmode = SrmTargetMode::STAGED;
   uint16_t *out_buf = nullptr;
   size_t out_buf_bytes = 0U;
@@ -1619,6 +1619,13 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   int out_pic_h = dst_y0 + dst_h;
   int out_bx0 = dst_x0;
   int out_by0 = dst_y0;
+  int srm_in_x0 = crop_x0;
+  int srm_in_y0 = crop_y0;
+  int srm_in_w = crop_w;
+  int srm_in_h = crop_h;
+  int strip_dst_x0 = 0;
+  int strip_out_w = dst_w;
+  int strip_out_h = dst_h;
   const char *mode_name = "staged";
 
   const size_t direct_bytes =
@@ -1644,16 +1651,70 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
       out_by0 = dst_y0;
       mode_name = "offset_fb";
     } else {
-      const size_t dst_bytes = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
-      uint16_t *const stage = ppa_srm_ensure_stage(dst_bytes);
-      if (stage == nullptr) return false;
-      tmode = SrmTargetMode::STAGED;
-      out_buf = stage;
-      out_buf_bytes = align_up_psram(dst_bytes);
-      out_pic_w = dst_w;
-      out_pic_h = dst_h;
-      out_bx0 = 0;
-      out_by0 = 0;
+      // Full-frame unaligned destination (e.g. phase-matched ArtCanvasCache on MIPI-DSI rem=20/28):
+      // run PPA SRM directly into aligned `dst_fb + pad_px` for x >= strip_dst_x0 and y < strip_out_h
+      // (~96-97% of the frame) and fill the narrow <=31px left border + <=2 bottom rows on CPU,
+      // eliminating the 1 MB PSRAM staging buffer, CPU memcpy, and full-frame cache writeback.
+      bool use_strip = false;
+      if (dst_stride_px == SCREEN_W && dst_x0 == 0 && dst_y0 == 0 &&
+          dst_w == SCREEN_W && dst_h == SCREEN_H && pad_px > 0 && pad_px < dst_w && dst_h >= 4) {
+        uint32_t g = sx_q4;
+        uint32_t b = 16U;
+        while (b != 0U) {
+          const uint32_t r = g % b;
+          g = b;
+          b = r;
+        }
+        const int step_src_x = static_cast<int>(16U / g);
+        const int min_src_x = static_cast<int>((static_cast<uint32_t>(pad_px) * 16U + sx_q4 - 1U) / sx_q4);
+        const int src_skip_x = ((min_src_x + step_src_x - 1) / step_src_x) * step_src_x;
+        const int cand_dst_x0 = static_cast<int>((static_cast<uint32_t>(src_skip_x) * sx_q4) >> 4);
+        const int cand_in_w = crop_w - src_skip_x;
+        int cand_in_h = static_cast<int>((static_cast<uint32_t>(dst_h - 1) * 16U) / sy_q4);
+        if (cand_in_h > crop_h) cand_in_h = crop_h;
+        int cand_out_h = (cand_in_h > 0) ? static_cast<int>(scaled_dim(sy_q4, cand_in_h)) : 0;
+        while (cand_in_h > 0 &&
+               (cand_out_h > (dst_h - 1) ||
+                ((static_cast<size_t>(SCREEN_W) * static_cast<size_t>(cand_out_h) * sizeof(uint16_t)) & kMask) != 0U)) {
+          --cand_in_h;
+          cand_out_h = (cand_in_h > 0) ? static_cast<int>(scaled_dim(sy_q4, cand_in_h)) : 0;
+        }
+        const int cand_out_w = (cand_in_w > 0) ? static_cast<int>(scaled_dim(sx_q4, cand_in_w)) : 0;
+        const size_t cand_out_bytes =
+            static_cast<size_t>(SCREEN_W) * static_cast<size_t>(cand_out_h) * sizeof(uint16_t);
+        if (src_skip_x > 0 && cand_in_w > 0 && cand_in_h > 0 &&
+            cand_dst_x0 >= pad_px && cand_dst_x0 + cand_out_w <= dst_w &&
+            cand_out_h > 0 && cand_out_bytes <= aligned_avail) {
+          tmode = SrmTargetMode::OFFSET_FB_STRIP;
+          out_buf = dst_fb + pad_px;
+          out_buf_bytes = aligned_avail;
+          out_pic_w = SCREEN_W;
+          out_pic_h = cand_out_h;
+          out_bx0 = cand_dst_x0 - pad_px;
+          out_by0 = 0;
+          srm_in_x0 = crop_x0 + src_skip_x;
+          srm_in_y0 = crop_y0;
+          srm_in_w = cand_in_w;
+          srm_in_h = cand_in_h;
+          strip_dst_x0 = cand_dst_x0;
+          strip_out_w = cand_out_w;
+          strip_out_h = cand_out_h;
+          mode_name = "offset_strip";
+          use_strip = true;
+        }
+      }
+      if (!use_strip) {
+        const size_t dst_bytes = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
+        uint16_t *const stage = ppa_srm_ensure_stage(dst_bytes);
+        if (stage == nullptr) return false;
+        tmode = SrmTargetMode::STAGED;
+        out_buf = stage;
+        out_buf_bytes = align_up_psram(dst_bytes);
+        out_pic_w = dst_w;
+        out_pic_h = dst_h;
+        out_bx0 = 0;
+        out_by0 = 0;
+      }
     }
   }
 
@@ -1662,10 +1723,17 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
                            static_cast<size_t>(crop_h) * static_cast<size_t>(src_w) * sizeof(uint16_t));
   if (tmode == SrmTargetMode::STAGED) {
     (void)esp_cache_msync(out_buf, out_buf_bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  } else if (tmode == SrmTargetMode::OFFSET_FB_STRIP) {
+    const size_t strip_bytes =
+        static_cast<size_t>(SCREEN_W) * static_cast<size_t>(strip_out_h) * sizeof(uint16_t);
+    ui_psram_cache_invalidate(out_buf, strip_bytes);
   } else {
     uint16_t *const out_span = out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w);
     const size_t out_span_bytes = static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
-    if (out_bx0 == 0 && dst_w == out_pic_w) {
+    const bool span_clean_ok =
+        dst_cache_clean && (tmode == SrmTargetMode::OFFSET_FB) &&
+        dst_y0 >= 1 && (dst_y0 + dst_h) <= (SCREEN_H - 1);
+    if ((out_bx0 == 0 && dst_w == out_pic_w) || span_clean_ok) {
       ui_psram_cache_invalidate(out_span, out_span_bytes);
     } else {
       ui_psram_cache_writeback(out_span, out_span_bytes);
@@ -1676,10 +1744,10 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   cfg.in.buffer = src;
   cfg.in.pic_w = static_cast<uint32_t>(src_w);
   cfg.in.pic_h = static_cast<uint32_t>(src_h);
-  cfg.in.block_w = static_cast<uint32_t>(crop_w);
-  cfg.in.block_h = static_cast<uint32_t>(crop_h);
-  cfg.in.block_offset_x = static_cast<uint32_t>(crop_x0);
-  cfg.in.block_offset_y = static_cast<uint32_t>(crop_y0);
+  cfg.in.block_w = static_cast<uint32_t>(srm_in_w);
+  cfg.in.block_h = static_cast<uint32_t>(srm_in_h);
+  cfg.in.block_offset_x = static_cast<uint32_t>(srm_in_x0);
+  cfg.in.block_offset_y = static_cast<uint32_t>(srm_in_y0);
   cfg.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
 
   cfg.out.buffer = out_buf;
@@ -1708,49 +1776,100 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
     return false;
   }
 
-  const bool need_edge_rep =
-      (new_w < static_cast<uint32_t>(dst_w)) || (new_h < static_cast<uint32_t>(dst_h));
-  if (tmode == SrmTargetMode::STAGED || sync_m2c || need_edge_rep) {
-    ui_psram_cache_invalidate(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
-                              static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
-  }
-  if (need_edge_rep) {
-    const int nw = static_cast<int>(new_w);
-    const int nh = static_cast<int>(new_h);
-    for (int y = 0; y < nh; ++y) {
-      uint16_t *const row = out_buf + static_cast<size_t>(out_by0 + y) * static_cast<size_t>(out_pic_w) +
-                            static_cast<size_t>(out_bx0);
-      const uint16_t edge_px = row[nw - 1];
-      for (int x = nw; x < dst_w; ++x) row[x] = edge_px;
-    }
-    if (nh < dst_h) {
-      const uint16_t *const last_row = out_buf + static_cast<size_t>(out_by0 + nh - 1) * static_cast<size_t>(out_pic_w) +
-                                       static_cast<size_t>(out_bx0);
-      for (int y = nh; y < dst_h; ++y) {
-        uint16_t *const row = out_buf + static_cast<size_t>(out_by0 + y) * static_cast<size_t>(out_pic_w) +
-                              static_cast<size_t>(out_bx0);
-        std::memcpy(row, last_row, static_cast<size_t>(dst_w) * sizeof(uint16_t));
+  if (tmode == SrmTargetMode::OFFSET_FB_STRIP) {
+    const size_t strip_bytes =
+        static_cast<size_t>(SCREEN_W) * static_cast<size_t>(strip_out_h) * sizeof(uint16_t);
+    ui_psram_cache_invalidate(out_buf, strip_bytes);
+    const int right_x0 = strip_dst_x0 + strip_out_w;
+    const int right_w = dst_w - right_x0;
+    const int max_sx = crop_x0 + crop_w - 1;
+    const int max_sy = crop_y0 + crop_h - 1;
+    for (int y = 0; y < strip_out_h; ++y) {
+      const int src_y = std::min(max_sy, crop_y0 + static_cast<int>((static_cast<uint32_t>(y) * 16U) / sy_q4));
+      const uint16_t *const srow = src + static_cast<size_t>(src_y) * static_cast<size_t>(src_w);
+      uint16_t *const drow = dst_fb + static_cast<size_t>(y) * static_cast<size_t>(dst_stride_px);
+      for (int x = 0; x < strip_dst_x0; ++x) {
+        const int src_x = std::min(max_sx, crop_x0 + static_cast<int>((static_cast<uint32_t>(x) * 16U) / sx_q4));
+        drow[x] = srow[src_x];
+      }
+      if (!sync_m2c) {
+        ui_psram_cache_writeback(drow, static_cast<size_t>(strip_dst_x0) * sizeof(uint16_t));
+      }
+      if (right_w > 0) {
+        const uint16_t edge_px = drow[right_x0 - 1];
+        for (int x = right_x0; x < dst_w; ++x) drow[x] = edge_px;
+        if (!sync_m2c) {
+          ui_psram_cache_writeback(drow + right_x0, static_cast<size_t>(right_w) * sizeof(uint16_t));
+        }
       }
     }
-    if ((tmode == SrmTargetMode::STAGED && dst_x0 == 0 && dst_w == dst_stride_px) ||
-        (!sync_m2c && tmode != SrmTargetMode::STAGED)) {
-      ui_psram_cache_writeback(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
-                               static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
+    if (strip_out_h < dst_h) {
+      for (int y = strip_out_h; y < dst_h; ++y) {
+        const int src_y = std::min(max_sy, crop_y0 + static_cast<int>((static_cast<uint32_t>(y) * 16U) / sy_q4));
+        const uint16_t *const srow = src + static_cast<size_t>(src_y) * static_cast<size_t>(src_w);
+        uint16_t *const drow = dst_fb + static_cast<size_t>(y) * static_cast<size_t>(dst_stride_px);
+        for (int x = 0; x < dst_w; ++x) {
+          const int src_x = std::min(max_sx, crop_x0 + static_cast<int>((static_cast<uint32_t>(x) * 16U) / sx_q4));
+          drow[x] = srow[src_x];
+        }
+      }
+      if (!sync_m2c) {
+        ui_psram_cache_writeback(dst_fb + static_cast<size_t>(strip_out_h) * static_cast<size_t>(dst_stride_px),
+                                 static_cast<size_t>(dst_h - strip_out_h) * static_cast<size_t>(dst_stride_px) * sizeof(uint16_t));
+      }
     }
-  }
+  } else {
+    const bool need_edge_rep =
+        (new_w < static_cast<uint32_t>(dst_w)) || (new_h < static_cast<uint32_t>(dst_h));
+    if (tmode == SrmTargetMode::STAGED || sync_m2c || need_edge_rep) {
+      ui_psram_cache_invalidate(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
+                                static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
+    }
+    if (need_edge_rep) {
+      const int nw = static_cast<int>(new_w);
+      const int nh = static_cast<int>(new_h);
+      for (int y = 0; y < nh; ++y) {
+        uint16_t *const row = out_buf + static_cast<size_t>(out_by0 + y) * static_cast<size_t>(out_pic_w) +
+                              static_cast<size_t>(out_bx0);
+        const uint16_t edge_px = row[nw - 1];
+        for (int x = nw; x < dst_w; ++x) row[x] = edge_px;
+      }
+      if (nh < dst_h) {
+        const uint16_t *const last_row = out_buf + static_cast<size_t>(out_by0 + nh - 1) * static_cast<size_t>(out_pic_w) +
+                                         static_cast<size_t>(out_bx0);
+        for (int y = nh; y < dst_h; ++y) {
+          uint16_t *const row = out_buf + static_cast<size_t>(out_by0 + y) * static_cast<size_t>(out_pic_w) +
+                                static_cast<size_t>(out_bx0);
+          std::memcpy(row, last_row, static_cast<size_t>(dst_w) * sizeof(uint16_t));
+        }
+      }
+      if ((tmode == SrmTargetMode::STAGED && dst_x0 == 0 && dst_w == dst_stride_px) ||
+          (!sync_m2c && tmode != SrmTargetMode::STAGED)) {
+        ui_psram_cache_writeback(out_buf + static_cast<size_t>(out_by0) * static_cast<size_t>(out_pic_w),
+                                 static_cast<size_t>(out_pic_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t));
+      }
+    }
 
-  if (tmode == SrmTargetMode::STAGED) {
-    const size_t dst_bytes = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
-    if (dst_x0 == 0 && dst_w == dst_stride_px) {
-      blit_psram_linear_fast(
-          reinterpret_cast<uint8_t *>(dst_fb + static_cast<size_t>(dst_y0) * static_cast<size_t>(dst_stride_px)),
-          reinterpret_cast<const uint8_t *>(out_buf), dst_bytes);
-    } else {
-      for (int y = 0; y < dst_h; ++y) {
-        std::memcpy(dst_fb + static_cast<size_t>(dst_y0 + y) * static_cast<size_t>(dst_stride_px) +
-                        static_cast<size_t>(dst_x0),
-                    out_buf + static_cast<size_t>(y) * static_cast<size_t>(dst_w),
-                    static_cast<size_t>(dst_w) * sizeof(uint16_t));
+    if (tmode == SrmTargetMode::STAGED) {
+      const size_t dst_bytes = static_cast<size_t>(dst_w) * static_cast<size_t>(dst_h) * sizeof(uint16_t);
+      if (dst_x0 == 0 && dst_w == dst_stride_px) {
+        uint8_t *const dst_raw =
+            reinterpret_cast<uint8_t *>(dst_fb + static_cast<size_t>(dst_y0) * static_cast<size_t>(dst_stride_px));
+        blit_psram_linear_fast(dst_raw, reinterpret_cast<const uint8_t *>(out_buf), dst_bytes);
+        if (!sync_m2c) {
+          ui_psram_cache_writeback(dst_raw, dst_bytes);
+        }
+      } else {
+        for (int y = 0; y < dst_h; ++y) {
+          uint16_t *const dst_row =
+              dst_fb + static_cast<size_t>(dst_y0 + y) * static_cast<size_t>(dst_stride_px) +
+              static_cast<size_t>(dst_x0);
+          std::memcpy(dst_row, out_buf + static_cast<size_t>(y) * static_cast<size_t>(dst_w),
+                      static_cast<size_t>(dst_w) * sizeof(uint16_t));
+          if (!sync_m2c) {
+            ui_psram_cache_writeback(dst_row, static_cast<size_t>(dst_w) * sizeof(uint16_t));
+          }
+        }
       }
     }
   }
@@ -1779,12 +1898,14 @@ bool ppa_srm_scale_rgb565(uint16_t *dst_fb, int dst_stride_px, int dst_x0, int d
   (void)crop_w;
   (void)crop_h;
   (void)sync_m2c;
+  (void)dst_cache_clean;
   return false;
 #endif
 }
 
 bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
-                                  int w, int h, int mul_q8) noexcept {
+                                  int w, int h, int mul_q8,
+                                  bool src_cache_clean) noexcept {
 #if LATTER_FB_PPA && !LATTER_ROUND_DISPLAY
   if (dst_buf == nullptr || w <= 0 || h <= 0 || mul_q8 < 0 || mul_q8 >= 256) return false;
   const uint16_t *const in_bg = (src_buf != nullptr) ? src_buf : dst_buf;
@@ -1834,7 +1955,9 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   uint8_t *const alpha_mask = ppa_blend_ensure_raw_mask();
   if (alpha_mask == nullptr) return false;
 
-  ui_psram_cache_writeback(src_lo, interior_len);
+  if (!src_cache_clean) {
+    ui_psram_cache_writeback(src_lo, interior_len);
+  }
   if (dst_buf != in_bg) {
     (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   }
@@ -1924,13 +2047,15 @@ bool ppa_blend_uniform_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   (void)w;
   (void)h;
   (void)mul_q8;
+  (void)src_cache_clean;
   return false;
 #endif
 }
 
 bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
                               int w, int h, const uint8_t *row_alpha_u8,
-                              uint32_t profile_key) noexcept {
+                              uint32_t profile_key,
+                              bool src_cache_clean) noexcept {
 #if LATTER_FB_PPA && !LATTER_ROUND_DISPLAY
   if (dst_buf == nullptr || row_alpha_u8 == nullptr || w <= 0 || h <= 0) return false;
   const uint16_t *const in_bg = (src_buf != nullptr) ? src_buf : dst_buf;
@@ -1967,7 +2092,9 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
       ppa_blend_row_dim_ensure_mask(w, h, row_alpha_u8, head_px, interior_px, profile_key);
   if (alpha_mask == nullptr) return false;
 
-  ui_psram_cache_writeback(src_lo, interior_len);
+  if (!src_cache_clean) {
+    ui_psram_cache_writeback(src_lo, interior_len);
+  }
   if (dst_buf != in_bg) {
     (void)esp_cache_msync(dst_lo, interior_len, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
   }
@@ -2060,6 +2187,7 @@ bool ppa_blend_row_dim_rgb565(uint16_t *dst_buf, const uint16_t *src_buf,
   (void)h;
   (void)row_alpha_u8;
   (void)profile_key;
+  (void)src_cache_clean;
   return false;
 #endif
 }
@@ -3652,6 +3780,7 @@ FrameBaseState &frame_base_state() {
 void frame_base_begin() {
   frame_base_state().painted = false;
   frame_base_state().has_color = false;
+  frame_base_state().psram_clean = false;
   backdrop_active() = false;
   backdrop_max_lum_q8() = 256;
   invalidate_backdrop_strip_luma_cache();
@@ -3674,7 +3803,10 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
   st.color_hw = hw;
   const bool full = dirty_band().is_full();
   st.has_color = full;
-  if (full && fb_clear_consume(hw)) return true;
+  if (full && fb_clear_consume(hw)) {
+    st.psram_clean = true;
+    return true;
+  }
 
   const uint64_t t0 = profiler_enabled() ? prof_now_us() : 0;
   const int cx0 = full ? 0 : std::max(0, clip_x0());

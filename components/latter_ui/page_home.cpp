@@ -956,8 +956,11 @@ LATTER_NOINLINE void render_home_dock(
   const auto &ly = layout();
   const int cx = ctx.cx;
   const uint32_t now_ms = ctx.now_ms;
-  ShortcutItem *dock_items = dock_items_scratch();
-  const int dock_count = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);
+  const bool draw_dock = (clip_y1() >= dock_dirty_band_y0() && clip_y0() < SCREEN_H);
+  ShortcutItem *dock_items = draw_dock ? dock_items_scratch() : nullptr;
+  const int dock_count = draw_dock
+                             ? collect_effective_dock_items(dock_items, kMaxEffectiveDockItems)
+                             : count_effective_dock_items(kMaxEffectiveDockItems);
   if (dock_count <= 0) return;
 
   const int dock_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
@@ -992,8 +995,8 @@ LATTER_NOINLINE void render_home_dock(
 
   const float anim_start = home_dock_anim().step_window(start_idx, now_ms);
   // Keep Dock hit-region registration above unconditional (DirtyBandTracker clears frame_hits()
-  // every frame), and skip the Dock pixel-draw pass when rendering an upper-band clip above it.
-  if (clip_y1() >= dock_dirty_band_y0() && clip_y0() < SCREEN_H) {
+  // every frame), and skip the Dock pixel-draw pass (and ShortcutItem string copies) above it.
+  if (draw_dock) {
     const int dock_bounce_x = edge_bounce().offset_px(PageId::HOME, GestureAxisLock::Horizontal, now_ms, LATTER_PANEL_PPI);
     const int stride = get_dock_slot_stride(win_xs, vis_count);
     const int left_cx = win_xs[0], right_cx = win_xs[vis_count - 1], clip_pad = stride / 2 + dock_r, icon_r = ui::dock_icon_r(dock_r);

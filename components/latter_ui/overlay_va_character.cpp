@@ -456,7 +456,7 @@ void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *sprite_hw, int sw, in
                        (dst_x0 + dst_w <= SCREEN_W) && (dst_y0 + dst_h <= SCREEN_H);
   if (can_ppa) {
     if (ppa_srm_scale_rgb565(fb, SCREEN_W, dst_x0, dst_y0, dst_w, dst_h,
-                             sprite_hw, sw, sh, 0, 0, sw, sh, true)) {
+                             sprite_hw, sw, sh, 0, 0, sw, sh, true, frame_base_psram_clean())) {
       return;
     }
   }

@@ -57,6 +57,40 @@ inline float va_lerp(float a, float b, float t) noexcept {
   return a + (b - a) * t;
 }
 
+// Branchless bounded-range trig using kFastSin256 (full float32 precision for |rad| <= 3200 rad;
+// safe for per-session VA timers and swirl_acc wrapped mod 1000, zero fmod/floor branches).
+inline float va_fast_sin_b(float rad) noexcept {
+  constexpr float kScale = static_cast<float>(256.0 / (2.0 * 3.14159265358979323846));
+  const float s = rad * kScale;
+  const int32_t t = static_cast<int32_t>(s);
+  const int32_t idx_i = t - static_cast<int32_t>(s < static_cast<float>(t));
+  const float frac = s - static_cast<float>(idx_i);
+  const uint32_t i0 = static_cast<uint32_t>(idx_i) & 255U;
+  return kFastSin256[i0] + (kFastSin256[i0 + 1U] - kFastSin256[i0]) * frac;
+}
+
+inline float va_fast_cos_b(float rad) noexcept {
+  constexpr float kScale = static_cast<float>(256.0 / (2.0 * 3.14159265358979323846));
+  const float s = rad * kScale;
+  const int32_t t = static_cast<int32_t>(s);
+  const int32_t idx_i = t - static_cast<int32_t>(s < static_cast<float>(t));
+  const float frac = s - static_cast<float>(idx_i);
+  const uint32_t i0 = (static_cast<uint32_t>(idx_i) + 64U) & 255U;
+  return kFastSin256[i0] + (kFastSin256[i0 + 1U] - kFastSin256[i0]) * frac;
+}
+
+inline void va_fast_sincos_b(float rad, float &out_s, float &out_c) noexcept {
+  constexpr float kScale = static_cast<float>(256.0 / (2.0 * 3.14159265358979323846));
+  const float s = rad * kScale;
+  const int32_t t = static_cast<int32_t>(s);
+  const int32_t idx_i = t - static_cast<int32_t>(s < static_cast<float>(t));
+  const float frac = s - static_cast<float>(idx_i);
+  const uint32_t is = static_cast<uint32_t>(idx_i) & 255U;
+  const uint32_t ic = (is + 64U) & 255U;
+  out_s = kFastSin256[is] + (kFastSin256[is + 1U] - kFastSin256[is]) * frac;
+  out_c = kFastSin256[ic] + (kFastSin256[ic + 1U] - kFastSin256[ic]) * frac;
+}
+
 // Nyquist-safe traveling vocal envelope (<= 8.9 rad/s, >= 7 samples/cycle at 10 FPS)
 // with 550 ms core-to-bezel propagation lag.
 inline float voice_at_radius(float va_t, float u_norm) noexcept {
@@ -147,15 +181,37 @@ inline void fast_line_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, UiC
                                                 ((static_cast<uint16_t>(fg.g) & 0xFCU) << 3) |
                                                 (static_cast<uint16_t>(fg.b) >> 3));
   if (fb != nullptr && fg_raw == 0U) return;
+  const int cx0 = std::max(0, clip_x0());
+  const int cx1 = std::min(SCREEN_W - 1, clip_x1());
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
   int dx = std::abs(x1 - x0);
   int dy = -std::abs(y1 - y0);
   const int sx = (x0 < x1) ? 1 : -1;
   const int sy = (y0 < y1) ? 1 : -1;
   int err = dx + dy;
+  if (fb != nullptr && (endian_mode == 1 || endian_mode < 0)) {
+    for (;;) {
+      if (x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1) {
+        uint16_t &dst = fb[static_cast<size_t>(y0) * SCREEN_W + static_cast<size_t>(x0)];
+        dst = add_rgb565_raw(dst, fg_raw);
+      }
+      if (x0 == x1 && y0 == y1) break;
+      const int e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x0 += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+    return;
+  }
   for (;;) {
-    if (x0 >= 0 && x0 < SCREEN_W && y0 >= cy0 && y0 <= cy1) {
+    if (x0 >= cx0 && x0 <= cx1 && y0 >= cy0 && y0 <= cy1) {
       if (fb != nullptr) {
         uint16_t &dst = fb[static_cast<size_t>(y0) * SCREEN_W + static_cast<size_t>(x0)];
         dst = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(dst), fg_raw));
@@ -209,47 +265,85 @@ inline void fast_ribbon_add(Rgb565Surface &it, int x0, int y0, int x1, int y1, i
   }
 }
 
-// Smooth quartic (1 - r^2/R^2)^2 additive glow disc (zero sqrt, single-mapped outside loop).
+// Smooth quartic (1 - r^2/R^2)^2 additive glow disc (zero sqrt, 64-entry radial RGB565 LUT, zero float in pixel loop).
 inline void fast_glow_disc_add(Rgb565Surface &it, int cx, int cy, int r, UiColor c_core, UiColor c_halo) noexcept {
   if (r <= 0) {
     fast_pixel_add(it, cx, cy, c_core);
     return;
   }
   if (!c_core.is_on() && !c_halo.is_on()) return;
-  const UiColor mc = map_panel_color(c_core);
-  const UiColor mh = map_panel_color(c_halo);
-  const int r2 = std::max(1, r * r);
-  const float inv_r2 = 1.0f / static_cast<float>(r2);
   const int y0 = std::max(clip_y0(), cy - r);
   const int y1 = std::min(clip_y1(), cy + r);
+  const int eff_x0 = std::max(0, clip_x0());
+  const int eff_x1 = std::min(SCREEN_W - 1, clip_x1());
+  if (y0 > y1 || eff_x0 > eff_x1) return;
+
+  const UiColor mc = map_panel_color(c_core);
+  const UiColor mh = map_panel_color(c_halo);
+  uint16_t raw_lut[64];
+  for (int i = 0; i < 64; ++i) {
+    const float u2 = (static_cast<float>(i) + 0.5f) * (1.0f / 64.0f);
+    const float om = 1.0f - u2;
+    const float fall = om * om;
+    const int cr = std::min(255, static_cast<int>((static_cast<float>(mc.r) * om + static_cast<float>(mh.r) * u2) * fall + 0.5f));
+    const int cg = std::min(255, static_cast<int>((static_cast<float>(mc.g) * om + static_cast<float>(mh.g) * u2) * fall + 0.5f));
+    const int cb = std::min(255, static_cast<int>((static_cast<float>(mc.b) * om + static_cast<float>(mh.b) * u2) * fall + 0.5f));
+    raw_lut[i] = static_cast<uint16_t>(
+        ((static_cast<uint16_t>(cr) & 0xF8U) << 8) |
+        ((static_cast<uint16_t>(cg) & 0xFCU) << 3) |
+        (static_cast<uint16_t>(cb) >> 3));
+  }
+
+  const uint32_t r2 = static_cast<uint32_t>(std::max(1, r * r));
+  const uint32_t inv_r2_q18 = std::max<uint32_t>(1U, (64U << 18) / r2);
   uint16_t *const fb = active_frame_buf16();
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+
+  if (fb != nullptr && (endian_mode == 1 || endian_mode < 0)) {
+    for (int py = y0; py <= y1; ++py) {
+      const int dy = py - cy;
+      const int hw = chord_half_span_int(r, dy);
+      const int x0 = std::max(eff_x0, cx - hw);
+      const int x1 = std::min(eff_x1, cx + hw);
+      if (x0 > x1) continue;
+      const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
+      uint16_t *const row = fb + static_cast<size_t>(py) * SCREEN_W;
+      for (int px = x0; px <= x1; ++px) {
+        const int dx = px - cx;
+        const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
+        if (d2 >= r2) continue;
+        const uint32_t idx = std::min<uint32_t>(63U, (d2 * inv_r2_q18) >> 18);
+        const uint16_t fg_raw = raw_lut[idx];
+        if (fg_raw != 0U) row[px] = add_rgb565_raw(row[px], fg_raw);
+      }
+    }
+    return;
+  }
+
   for (int py = y0; py <= y1; ++py) {
     const int dy = py - cy;
     const int hw = chord_half_span_int(r, dy);
-    const int x0 = std::max(0, cx - hw);
-    const int x1 = std::min(SCREEN_W - 1, cx + hw);
-    const int dy2 = dy * dy;
+    const int x0 = std::max(eff_x0, cx - hw);
+    const int x1 = std::min(eff_x1, cx + hw);
+    if (x0 > x1) continue;
+    const uint32_t dy2 = static_cast<uint32_t>(dy * dy);
     uint16_t *const row = (fb != nullptr) ? (fb + static_cast<size_t>(py) * SCREEN_W) : nullptr;
     for (int px = x0; px <= x1; ++px) {
       const int dx = px - cx;
-      const float u2 = static_cast<float>(dx * dx + dy2) * inv_r2;
-      if (u2 >= 1.0f) continue;
-      const float om = 1.0f - u2;
-      const float fall = om * om;
-      const float cr = (static_cast<float>(mc.r) * om + static_cast<float>(mh.r) * u2) * fall;
-      const float cg = (static_cast<float>(mc.g) * om + static_cast<float>(mh.g) * u2) * fall;
-      const float cb = (static_cast<float>(mc.b) * om + static_cast<float>(mh.b) * u2) * fall;
-      const uint16_t fg_raw = static_cast<uint16_t>(
-          ((static_cast<uint16_t>(std::min(255, static_cast<int>(cr + 0.5f))) & 0xF8U) << 8) |
-          ((static_cast<uint16_t>(std::min(255, static_cast<int>(cg + 0.5f))) & 0xFCU) << 3) |
-          (static_cast<uint16_t>(std::min(255, static_cast<int>(cb + 0.5f))) >> 3));
+      const uint32_t d2 = static_cast<uint32_t>(dx * dx) + dy2;
+      if (d2 >= r2) continue;
+      const uint32_t idx = std::min<uint32_t>(63U, (d2 * inv_r2_q18) >> 18);
+      const uint16_t fg_raw = raw_lut[idx];
       if (fg_raw == 0U) continue;
       if (row != nullptr) {
         row[px] = encode_hw_rgb565_raw(add_rgb565_raw(decode_hw_rgb565_raw(row[px]), fg_raw));
       } else {
-        fast_pixel(it, px, py, UiColor{static_cast<uint8_t>(std::min(255, static_cast<int>(cr + 0.5f))),
-                                       static_cast<uint8_t>(std::min(255, static_cast<int>(cg + 0.5f))),
-                                       static_cast<uint8_t>(std::min(255, static_cast<int>(cb + 0.5f)))});
+        const uint8_t r5 = static_cast<uint8_t>((fg_raw >> 11) & 0x1FU);
+        const uint8_t g6 = static_cast<uint8_t>((fg_raw >> 5) & 0x3FU);
+        const uint8_t b5 = static_cast<uint8_t>(fg_raw & 0x1FU);
+        fast_pixel(it, px, py, UiColor{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+                                       static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+                                       static_cast<uint8_t>((b5 << 3) | (b5 >> 2))});
       }
     }
   }

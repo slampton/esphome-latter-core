@@ -76,8 +76,15 @@ void log_chime_prof_(const char *event, int id, int hw_st, int snd_st, uint32_t 
 // ==============================================================================
 
 void LatterRuntime::on_sound_player_play() noexcept {
+  const bool chime_stage =
+      (this->sound_stage_ == SoundStage::ChimePreBoostMute) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitPlayStart) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitClipEnd) ||
+      (this->sound_stage_ == SoundStage::ChimeIntercomGap) ||
+      (this->sound_stage_ == SoundStage::ChimeWaitMixerDrain) ||
+      (this->sound_stage_ == SoundStage::ChimeTailDrain);
   const bool chime_running =
-      runtime_state().alert.chime_active || (this->sound_stage_ != SoundStage::Idle) ||
+      runtime_state().alert.chime_active || chime_stage ||
       (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
   if (chime_running) {
     const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];

@@ -406,10 +406,41 @@ void test_universal_shortcuts_and_pinned_app() {
 
   cnt = collect_effective_dock_items(dock_eff, kMaxEffectiveDockItems);
   LATTER_CHECK(cnt == 4);
+  LATTER_CHECK(count_effective_dock_items(kMaxEffectiveDockItems) == cnt);
   LATTER_CHECK(dock_eff[0].route_id == RouteId::APP_PINNED);
   LATTER_CHECK(dock_eff[1].kind == ShortcutKind::ENTITY && dock_eff[1].confirm);
   LATTER_CHECK(dock_eff[2].route_id == RouteId::WEATHER_MOON);
   LATTER_CHECK(dock_eff[3].route_id == RouteId::SETTINGS_ROOT);
+
+  // Zero-allocation count_effective_dock_items() exact parity with collect_effective_dock_items()
+  // across default dock, custom dock with duplicates/SETTINGS_ROOT/PAGE/empty entity, and max_items truncation.
+  {
+    ShortcutsState edge{};
+    for (int lim : {0, 1, 2, 4, kMaxEffectiveDockItems}) {
+      ShortcutItem tmp[kMaxEffectiveDockItems]{};
+      const int want = collect_effective_dock_items(tmp, lim, edge);
+      LATTER_CHECK(count_effective_dock_items(lim, edge) == want);
+    }
+    edge.dock_configured = true;
+    edge.live_received = true;
+    edge.pinned_items.push_back(ShortcutItem{ShortcutKind::ROUTE, RouteId::WEATHER_MOON, "weather:moon", "", "Moon", "", false, -1});
+    edge.dock_items = {
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::APP_MUSIC, "app:music", "", "Music", "", false, -1},
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::APP_MUSIC, "app:music", "", "Dup Music", "", false, -1},
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::SETTINGS_ROOT, "app:settings", "", "Settings", "", false, -1},
+        ShortcutItem{ShortcutKind::PAGE, RouteId::NONE, "home", "", "Legacy Page", "", false, -1},
+        ShortcutItem{ShortcutKind::ENTITY, RouteId::NONE, "light.kitchen", "", "Missing Action", "", false, -1},
+        ShortcutItem{ShortcutKind::ENTITY, RouteId::NONE, "light.kitchen", "toggle", "Kitchen", "mdi:lightbulb", false, 1},
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::APP_PINNED, "app:pinned", "", "Pinned", "", false, -1},
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::APP_CAMERAS, "app:cameras", "", "Cameras", "", false, -1},
+        ShortcutItem{ShortcutKind::ROUTE, RouteId::APP_REMOTE, "app:remote", "", "Remote", "", false, -1},
+    };
+    for (int lim : {0, 1, 2, 3, 4, kMaxEffectiveDockItems}) {
+      ShortcutItem tmp[kMaxEffectiveDockItems]{};
+      const int want = collect_effective_dock_items(tmp, lim, edge);
+      LATTER_CHECK(count_effective_dock_items(lim, edge) == want);
+    }
+  }
 
   auto &rt = runtime_state();
   rt.nav.gui_page = PageId::PINNED;

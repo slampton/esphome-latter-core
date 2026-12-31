@@ -428,7 +428,8 @@ void render_night_starfield_dome(Rgb565Surface &it, int cx, int cy, int cel_cx, 
 void render_atmospheric_sun_base(Rgb565Surface &it, int cel_cx, int cel_cy, bool is_fog_mist, bool is_partly);
 void render_lunar_fog_veil(Rgb565Surface &it, int moon_cx, int moon_cy, int moon_r);
 void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t *fb, int cel_cx, int cel_cy,
-                                 float phase_s, bool calm_cap);
+                                 float phase_s, bool calm_cap,
+                                 int band_y0 = -1, int band_y1 = -1);
 struct CloudSpritePlacement {
   float xf = 0.0f;
   float yf = 0.0f;
@@ -455,7 +456,10 @@ void compute_active_cloud_layout(const WeatherCondFlags &f, bool is_night,
 void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_t *fb, const WeatherCondFlags &f,
                                    bool is_night, float storm_cloud_glow,
                                    bool has_celestial_light, int cel_cx, int cel_cy,
-                                   const CloudFramePlan &plan);
+                                   const CloudFramePlan &plan,
+                                   bool draw_crepuscular_rays = false,
+                                   float ray_phase_s = 0.0f,
+                                   bool ray_calm_cap = true);
 void render_fog_strata_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
                           float phase_s, float par_x, float par_y);
 void render_night_shooting_star(Rgb565Surface &it, uint16_t *fb, uint32_t now_ms);
@@ -1641,10 +1645,16 @@ struct CloudTintLut {
 
 struct CloudBlitScratch {
   CloudTintLut lut;
+  CloudTintLut cirrus_lut;
+  CloudTintLut cumulus_lut[5];
   uint8_t w_right_u8[160];
   uint8_t cel_x_u8[160];
+  uint8_t layer_w_right_u8[8][160];
+  uint8_t layer_cel_x_u8[8][160];
   uint16_t v_alpha[161];
   uint16_t v_light[161];
+  uint8_t row_a[2][160];
+  uint8_t row_l[2][160];
 };
 
 static constexpr size_t kCloudScratchOff =
@@ -2196,46 +2206,7 @@ LATTER_WX_NOINLINE void blit_cloud_row_fb_swar(
   }
 }
 
-// Sub-pixel Q4 bilinear-filtered SWAR sprite blitter with per-row span clipping, exact flip_x
-// dual-ray lighting symmetry, and celestial-orb highlight rolling + backlit fringe scatter (D-135).
-// Uses L1-hot CloudBlitScratch at the tail of the cloud slab (< 400 B stack frame, zero float in pixel loop).
-LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
-    Rgb565Surface &it, uint16_t *fb,
-    const CloudTexel *src, int src_w, int src_h,
-    const CloudRowSpan *spans,
-    float dst_xf, float dst_yf, int dst_w, int dst_h,
-    bool flip_x, int opacity_q8, const CloudTintSpec &tint,
-    bool has_celestial_light, int cel_cx, int cel_cy,
-    int band_y0 = -1, int band_y1 = -1) {
-  static_assert(kCumulusW <= 160 && kCirrusW <= 160);
-  if (src == nullptr || dst_w <= 1 || dst_h <= 1 || opacity_q8 <= 2 || src_w > 160) return;
-  const int eff_y0 = (band_y0 >= 0) ? std::max(clip_y0(), band_y0) : clip_y0();
-  const int eff_y1 = (band_y1 >= 0) ? std::min(clip_y1(), band_y1) : clip_y1();
-  if (eff_y0 > eff_y1) return;
-  const float max_dst_xf = dst_xf + static_cast<float>(dst_w - 1);
-  const float max_dst_yf = dst_yf + static_cast<float>(dst_h - 1);
-  if (max_dst_xf < 0.0f || dst_xf > static_cast<float>(SCREEN_W - 1) ||
-      max_dst_yf < static_cast<float>(eff_y0) || dst_yf > static_cast<float>(eff_y1)) {
-    return;
-  }
-  const int y_lo = std::max(eff_y0, static_cast<int>(std::ceil(dst_yf)));
-  const int y_hi = std::min(eff_y1, static_cast<int>(std::floor(max_dst_yf)));
-  const int base_x0 = std::max(0, static_cast<int>(std::ceil(dst_xf)));
-  const int base_x1 = std::min(SCREEN_W - 1, static_cast<int>(std::floor(max_dst_xf)));
-  if (y_lo > y_hi || base_x0 > base_x1) return;
-
-  if (!ensure_cloud_slab()) return;
-  CloudBlitScratch *const sc = volumetric_cloud_bank().blit_scratch;
-  if (sc == nullptr) return;
-  CloudTintLut &lut = sc->lut;
-  uint8_t *const w_right_u8 = sc->w_right_u8;
-  uint8_t *const cel_x_u8 = sc->cel_x_u8;
-  uint16_t *const v_alpha = sc->v_alpha;
-  uint16_t *const v_light = sc->v_light;
-
-  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
-
-  // Build 64-entry panel-compensated RGB565 + SWAR tint LUT
+void build_cloud_tint_lut(CloudTintLut &lut, const CloudTintSpec &tint, int endian_mode) noexcept {
   const float rim_str = static_cast<float>(tint.rim_q8) * (1.0f / 256.0f);
   for (int i = 0; i < 64; ++i) {
     const float l = static_cast<float>(i) * (1.0f / 63.0f);
@@ -2255,24 +2226,84 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     lut.rb[i] = (r5 << 16) | b5;
     lut.g_s5[i] = static_cast<uint16_t>(g6 << 5);
   }
+}
 
-  // Precompute per-texel-column directional lighting blend & celestial proximity once per cloud.
+void build_cloud_cel_cols(uint8_t *w_right_u8, uint8_t *cel_x_u8, int src_w,
+                          float dst_xf, int dst_w, bool flip_x, int cel_cx,
+                          float inv_r_rim) noexcept {
+  const float sx_to_px = static_cast<float>(dst_w - 1) / static_cast<float>(src_w - 1);
+  const float soft_w = std::max(44.0f, static_cast<float>(SCREEN_W) * 0.16f);
+  const float inv_soft_w = 1.0f / soft_w;
+  for (int sx = 0; sx < src_w; ++sx) {
+    const float rel_sx = flip_x ? static_cast<float>(src_w - 1 - sx) : static_cast<float>(sx);
+    const float px_f = dst_xf + rel_sx * sx_to_px;
+    const float dx = px_f - static_cast<float>(cel_cx);
+    const float u = std::clamp(0.5f - 0.5f * (dx * inv_soft_w), 0.0f, 1.0f);
+    w_right_u8[sx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(u * u * (3.0f - 2.0f * u) * 255.0f + 0.5f), 0, 255));
+    const float rx_u = std::fabs(dx) * inv_r_rim;
+    const float gx = (rx_u < 1.0f) ? (1.0f - rx_u * rx_u) : 0.0f;
+    cel_x_u8[sx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(gx * 255.0f + 0.5f), 0, 255));
+  }
+}
+
+// Sub-pixel Q4 bilinear-filtered SWAR sprite blitter with per-row span clipping, exact flip_x
+// dual-ray lighting symmetry, and celestial-orb highlight rolling + backlit fringe scatter (D-135).
+// Uses L1-hot CloudBlitScratch at the tail of the cloud slab (< 400 B stack frame, zero float in pixel loop).
+LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
+    Rgb565Surface &it, uint16_t *fb,
+    const CloudTexel *src, int src_w, int src_h,
+    const CloudRowSpan *spans,
+    float dst_xf, float dst_yf, int dst_w, int dst_h,
+    bool flip_x, int opacity_q8, const CloudTintSpec &tint,
+    bool has_celestial_light, int cel_cx, int cel_cy,
+    int band_y0 = -1, int band_y1 = -1,
+    const CloudTintLut *pre_lut = nullptr,
+    const uint8_t *pre_w_right = nullptr,
+    const uint8_t *pre_cel_x = nullptr) {
+  static_assert(kCumulusW <= 160 && kCirrusW <= 160);
+  if (src == nullptr || dst_w <= 1 || dst_h <= 1 || opacity_q8 <= 2 || src_w > 160) return;
+  const int eff_y0 = (band_y0 >= 0) ? std::max(clip_y0(), band_y0) : clip_y0();
+  const int eff_y1 = (band_y1 >= 0) ? std::min(clip_y1(), band_y1) : clip_y1();
+  if (eff_y0 > eff_y1) return;
+  const int eff_x0 = std::max(0, clip_x0());
+  const int eff_x1 = std::min(SCREEN_W - 1, clip_x1());
+  if (eff_x0 > eff_x1) return;
+  const float max_dst_xf = dst_xf + static_cast<float>(dst_w - 1);
+  const float max_dst_yf = dst_yf + static_cast<float>(dst_h - 1);
+  if (max_dst_xf < static_cast<float>(eff_x0) || dst_xf > static_cast<float>(eff_x1) ||
+      max_dst_yf < static_cast<float>(eff_y0) || dst_yf > static_cast<float>(eff_y1)) {
+    return;
+  }
+  const int y_lo = std::max(eff_y0, static_cast<int>(std::ceil(dst_yf)));
+  const int y_hi = std::min(eff_y1, static_cast<int>(std::floor(max_dst_yf)));
+  const int base_x0 = std::max(eff_x0, static_cast<int>(std::ceil(dst_xf)));
+  const int base_x1 = std::min(eff_x1, static_cast<int>(std::floor(max_dst_xf)));
+  if (y_lo > y_hi || base_x0 > base_x1) return;
+
+  if (!ensure_cloud_slab()) return;
+  CloudBlitScratch *const sc = volumetric_cloud_bank().blit_scratch;
+  if (sc == nullptr) return;
+  uint16_t *const v_alpha = sc->v_alpha;
+  uint16_t *const v_light = sc->v_light;
+
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+
+  // Reuse band-hoisted 64-entry LUT & celestial column weights when provided by render_volumetric_clouds_plan.
+  const CloudTintLut *lut_ptr = pre_lut;
+  if (lut_ptr == nullptr) {
+    build_cloud_tint_lut(sc->lut, tint, endian_mode);
+    lut_ptr = &sc->lut;
+  }
+  const CloudTintLut &lut = *lut_ptr;
+
   const float r_rim = static_cast<float>(std::max(28, (layout().celestial_r * 22) / 10));
   const float inv_r_rim = 1.0f / r_rim;
-  if (has_celestial_light) {
-    const float sx_to_px = static_cast<float>(dst_w - 1) / static_cast<float>(src_w - 1);
-    const float soft_w = std::max(44.0f, static_cast<float>(SCREEN_W) * 0.16f);
-    const float inv_soft_w = 1.0f / soft_w;
-    for (int sx = 0; sx < src_w; ++sx) {
-      const float rel_sx = flip_x ? static_cast<float>(src_w - 1 - sx) : static_cast<float>(sx);
-      const float px_f = dst_xf + rel_sx * sx_to_px;
-      const float dx = px_f - static_cast<float>(cel_cx);
-      const float u = std::clamp(0.5f - 0.5f * (dx * inv_soft_w), 0.0f, 1.0f);
-      w_right_u8[sx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(u * u * (3.0f - 2.0f * u) * 255.0f + 0.5f), 0, 255));
-      const float rx_u = std::fabs(dx) * inv_r_rim;
-      const float gx = (rx_u < 1.0f) ? (1.0f - rx_u * rx_u) : 0.0f;
-      cel_x_u8[sx] = static_cast<uint8_t>(std::clamp<int>(static_cast<int>(gx * 255.0f + 0.5f), 0, 255));
-    }
+  const uint8_t *w_right_u8 = pre_w_right;
+  const uint8_t *cel_x_u8 = pre_cel_x;
+  if (has_celestial_light && (w_right_u8 == nullptr || cel_x_u8 == nullptr)) {
+    build_cloud_cel_cols(sc->w_right_u8, sc->cel_x_u8, src_w, dst_xf, dst_w, flip_x, cel_cx, inv_r_rim);
+    w_right_u8 = sc->w_right_u8;
+    cel_x_u8 = sc->cel_x_u8;
   }
 
   static constexpr int8_t kBayer2x2[4] = {-2, 2, 1, -1};
@@ -2283,6 +2314,48 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   const float inv_dx_fp = (dx_fp > 0) ? (1.0f / static_cast<float>(dx_fp)) : 0.0f;
   v_alpha[src_w] = 0U;
   v_light[src_w] = 0U;
+
+  // Row-memoized directional lighting cache across vertical upscale repeats (2.3-2.8x on 720p):
+  // computes 3-byte CloudTexel decode + w_right directional mix once per source row instead of per dest row.
+  int cached_sy[2] = {-1, -1};
+  int cached_lo[2] = {0, 0};
+  int cached_hi[2] = {-1, -1};
+  auto ensure_lit_row = [&](int slot, int sy, int s_lo, int s_hi) noexcept {
+    if (cached_sy[slot] == sy && s_lo >= cached_lo[slot] && s_hi <= cached_hi[slot]) return;
+    const CloudTexel *const r = src + static_cast<size_t>(sy) * static_cast<size_t>(src_w);
+    uint8_t *const dst_a = sc->row_a[slot];
+    uint8_t *const dst_l = sc->row_l[slot];
+    if (!flip_x) {
+      for (int sx = s_lo; sx <= s_hi; ++sx) {
+        const CloudTexel t = r[sx];
+        dst_a[sx] = t.alpha;
+        if ((t.alpha | t.light_l | t.light_r) == 0U) {
+          dst_l[sx] = 0U;
+          continue;
+        }
+        const int wr = static_cast<int>(w_right_u8[sx]);
+        const int sl = static_cast<int>(t.light_l);
+        dst_l[sx] = static_cast<uint8_t>(
+            (wr == 0) ? sl : ((sl * (255 - wr) + static_cast<int>(t.light_r) * wr + 127) >> 8));
+      }
+    } else {
+      for (int sx = s_lo; sx <= s_hi; ++sx) {
+        const CloudTexel t = r[sx];
+        dst_a[sx] = t.alpha;
+        if ((t.alpha | t.light_l | t.light_r) == 0U) {
+          dst_l[sx] = 0U;
+          continue;
+        }
+        const int wr = static_cast<int>(w_right_u8[sx]);
+        const int sl = static_cast<int>(t.light_r);
+        dst_l[sx] = static_cast<uint8_t>(
+            (wr == 0) ? sl : ((sl * (255 - wr) + static_cast<int>(t.light_l) * wr + 127) >> 8));
+      }
+    }
+    cached_sy[slot] = sy;
+    cached_lo[slot] = s_lo;
+    cached_hi[slot] = s_hi;
+  };
 
   for (int py = y_lo; py <= y_hi; ++py) {
     int x0 = base_x0;
@@ -2347,6 +2420,11 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
             for (int sx = sx_lo; sx <= sx_hi; ++sx) {
               const CloudTexel t0 = row0[sx];
               const CloudTexel t1 = row1[sx];
+              if ((t0.alpha | t1.alpha | t0.light_l | t1.light_l) == 0U) {
+                v_alpha[sx] = 0U;
+                v_light[sx] = 0U;
+                continue;
+              }
               v_alpha[sx] = static_cast<uint16_t>(static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy);
               v_light[sx] = static_cast<uint16_t>(static_cast<int>(t0.light_l) * iwy + static_cast<int>(t1.light_l) * wy);
             }
@@ -2354,6 +2432,11 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
             for (int sx = sx_lo; sx <= sx_hi; ++sx) {
               const CloudTexel t0 = row0[sx];
               const CloudTexel t1 = row1[sx];
+              if ((t0.alpha | t1.alpha | t0.light_r | t1.light_r) == 0U) {
+                v_alpha[sx] = 0U;
+                v_light[sx] = 0U;
+                continue;
+              }
               v_alpha[sx] = static_cast<uint16_t>(static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy);
               v_light[sx] = static_cast<uint16_t>(static_cast<int>(t0.light_r) * iwy + static_cast<int>(t1.light_r) * wy);
             }
@@ -2362,6 +2445,11 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
           for (int sx = sx_lo; sx <= sx_hi; ++sx) {
             const CloudTexel t0 = row0[sx];
             const CloudTexel t1 = row1[sx];
+            if ((t0.alpha | t1.alpha | t0.light_l | t1.light_l) == 0U) {
+              v_alpha[sx] = 0U;
+              v_light[sx] = 0U;
+              continue;
+            }
             const int a_q4 = static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy;
             v_alpha[sx] = static_cast<uint16_t>(std::min<int>(4095, (a_q4 * opacity_q8) >> 8));
             v_light[sx] = static_cast<uint16_t>(
@@ -2371,6 +2459,11 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
           for (int sx = sx_lo; sx <= sx_hi; ++sx) {
             const CloudTexel t0 = row0[sx];
             const CloudTexel t1 = row1[sx];
+            if ((t0.alpha | t1.alpha | t0.light_r | t1.light_r) == 0U) {
+              v_alpha[sx] = 0U;
+              v_light[sx] = 0U;
+              continue;
+            }
             const int a_q4 = static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy;
             v_alpha[sx] = static_cast<uint16_t>(std::min<int>(4095, (a_q4 * opacity_q8) >> 8));
             v_light[sx] = static_cast<uint16_t>(
@@ -2378,40 +2471,88 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
           }
         }
       } else {
+        int slot0 = 0;
+        int slot1 = 1;
+        if (cached_sy[1] == sy0 && cached_sy[0] != sy0) {
+          slot0 = 1;
+          slot1 = 0;
+        }
+        ensure_lit_row(slot0, sy0, sx_lo, sx_hi);
+        if (sy1 == sy0) {
+          slot1 = slot0;
+        } else {
+          ensure_lit_row(slot1, sy1, sx_lo, sx_hi);
+        }
+        const uint8_t *const a0_row = sc->row_a[slot0];
+        const uint8_t *const a1_row = sc->row_a[slot1];
+        const uint8_t *const l0_row = sc->row_l[slot0];
+        const uint8_t *const l1_row = sc->row_l[slot1];
+
         int cel_y_q8 = 0;
         const float ry_u = std::fabs(static_cast<float>(py - cel_cy)) * inv_r_rim;
         if (ry_u < 1.0f) {
           const float gy = 1.0f - ry_u * ry_u;
           cel_y_q8 = static_cast<int>(gy * 256.0f);
         }
-        for (int sx = sx_lo; sx <= sx_hi; ++sx) {
-          const CloudTexel t0 = row0[sx];
-          const CloudTexel t1 = row1[sx];
-          const int a_q4 = static_cast<int>(t0.alpha) * iwy + static_cast<int>(t1.alpha) * wy;
-          v_alpha[sx] = static_cast<uint16_t>(std::min<int>(4095, (a_q4 * opacity_q8) >> 8));
-
-          // Exact reflection symmetry: horizontally mirroring a cloud swaps its left & right ray channels
-          const int s0_l = flip_x ? static_cast<int>(t0.light_r) : static_cast<int>(t0.light_l);
-          const int s0_r = flip_x ? static_cast<int>(t0.light_l) : static_cast<int>(t0.light_r);
-          const int s1_l = flip_x ? static_cast<int>(t1.light_r) : static_cast<int>(t1.light_l);
-          const int s1_r = flip_x ? static_cast<int>(t1.light_l) : static_cast<int>(t1.light_r);
-          const int wr = static_cast<int>(w_right_u8[sx]);
-          const int l0 = (wr == 0) ? s0_l : ((s0_l * (255 - wr) + s0_r * wr + 127) >> 8);
-          const int l1 = (wr == 0) ? s1_l : ((s1_l * (255 - wr) + s1_r * wr + 127) >> 8);
-          int l_q4 = l0 * iwy + l1 * wy;
-
-          // Backlit silver/gold lining strictly on thin outer translucent wisps crossing the Sun or Moon
-          // (zero boost on >=56%-opaque cloud bodies/shoulders so eclipse occlusion stays 100% solid).
-          if (cel_y_q8 > 0 && cel_x_u8[sx] > 0U) {
-            const int a_u8 = a_q4 >> 4;
-            if (a_u8 > 12 && a_u8 < 144) {
+        if (cel_y_q8 == 0) {
+          if (opacity_q8 == 256) {
+            for (int sx = sx_lo; sx <= sx_hi; ++sx) {
+              const int a0 = a0_row[sx];
+              const int a1 = a1_row[sx];
+              const int l0 = l0_row[sx];
+              const int l1 = l1_row[sx];
+              if ((a0 | a1 | l0 | l1) == 0) {
+                v_alpha[sx] = 0U;
+                v_light[sx] = 0U;
+                continue;
+              }
+              v_alpha[sx] = static_cast<uint16_t>(a0 * iwy + a1 * wy);
+              v_light[sx] = static_cast<uint16_t>(l0 * iwy + l1 * wy);
+            }
+          } else {
+            for (int sx = sx_lo; sx <= sx_hi; ++sx) {
+              const int a0 = a0_row[sx];
+              const int a1 = a1_row[sx];
+              const int l0 = l0_row[sx];
+              const int l1 = l1_row[sx];
+              if ((a0 | a1 | l0 | l1) == 0) {
+                v_alpha[sx] = 0U;
+                v_light[sx] = 0U;
+                continue;
+              }
+              const int a_q4 = a0 * iwy + a1 * wy;
+              v_alpha[sx] = static_cast<uint16_t>(std::min<int>(4095, (a_q4 * opacity_q8) >> 8));
+              v_light[sx] = static_cast<uint16_t>(l0 * iwy + l1 * wy);
+            }
+          }
+        } else {
+          for (int sx = sx_lo; sx <= sx_hi; ++sx) {
+            const int a0 = a0_row[sx];
+            const int a1 = a1_row[sx];
+            const int l0 = l0_row[sx];
+            const int l1 = l1_row[sx];
+            if ((a0 | a1 | l0 | l1) == 0) {
+              v_alpha[sx] = 0U;
+              v_light[sx] = 0U;
+              continue;
+            }
+            const int a_q4 = a0 * iwy + a1 * wy;
+            v_alpha[sx] = (opacity_q8 == 256)
+                              ? static_cast<uint16_t>(a_q4)
+                              : static_cast<uint16_t>(std::min<int>(4095, (a_q4 * opacity_q8) >> 8));
+            int l_q4 = l0 * iwy + l1 * wy;
+            // Backlit silver/gold lining strictly on thin outer translucent wisps crossing the Sun or Moon
+            // (zero boost on >=56%-opaque cloud bodies/shoulders so eclipse occlusion stays 100% solid).
+            if (a_q4 > 192 && a_q4 < 2304 && cel_x_u8[sx] > 0U) {
+              const int a_u8 = a_q4 >> 4;
               const int g_cel = (static_cast<int>(cel_x_u8[sx]) * cel_y_q8) >> 8;
               const int g2 = (g_cel * g_cel) >> 8;
               const int fringe = (a_u8 * (144 - a_u8)) >> 6;
               l_q4 += (fringe * g2 * 5) >> 8;
+              if (l_q4 > 4080) l_q4 = 4080;
             }
+            v_light[sx] = static_cast<uint16_t>(l_q4);
           }
-          v_light[sx] = static_cast<uint16_t>(std::clamp<int>(l_q4, 0, 4080));
         }
       }
 
@@ -2454,15 +2595,46 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
   }
 }
 
+template <int Mode>
+inline void render_crepuscular_ray_span_fb(uint16_t *dst_row, int rx0, int rx1,
+                                           float along, float perp_s, float ca, float sa,
+                                           float inner_r, float ray_len, float tan_spread,
+                                           float inv_span, float peak_q8,
+                                           uint32_t in_rb, uint32_t in_g_s5,
+                                           uint32_t out_rb, uint32_t out_g_s5) noexcept {
+  for (int px = rx0; px <= rx1; ++px, along += ca, perp_s -= sa) {
+    if (along <= inner_r || along >= ray_len) continue;
+    const float half_w = along * tan_spread;
+    const float perp = std::fabs(perp_s);
+    if (perp >= half_w) continue;
+    const float ang_u = perp / std::max(0.5f, half_w);
+    const float ang_w = 1.0f - ang_u * ang_u;
+    const float rad_u = (along - inner_r) * inv_span;
+    const float rad_w = (1.0f - rad_u) * (1.0f - rad_u);
+    const int a_q8 = static_cast<int>(peak_q8 * ang_w * rad_w);
+    if (a_q8 <= 1) continue;
+    const uint32_t ua = static_cast<uint32_t>(a_q8);
+    const uint32_t rb = (rad_u < 0.45f) ? in_rb : out_rb;
+    const uint32_t gs = (rad_u < 0.45f) ? in_g_s5 : out_g_s5;
+    dst_row[px] = blend_swar_q8_px<Mode>(dst_row[px], 256U - ua, rb * ua, gs * ua);
+  }
+}
+
 // Subtle Breathing crepuscular Sun rays (D-107 approved default).
-// Renders 9 gently rotating translucent light wedges behind clouds using tight per-ray
-// triangle scanlines (<0.2 ms P4 / <0.4 ms S3) clipped to clip_y0..clip_y1.
+// Renders 9 gently rotating translucent light wedges behind clouds using exact per-ray
+// triangle scanline spans and hoisted SWAR RGB565 blending clipped to clip_y0..clip_y1 / band.
 LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t *fb,
                                                     int cel_cx, int cel_cy,
-                                                    float phase_s, bool calm_cap) {
+                                                    float phase_s, bool calm_cap,
+                                                    int band_y0, int band_y1) {
   if (cel_cx <= 0 || cel_cy <= 0) return;
-  const int max_y_limit = calm_cap ? std::min(clip_y1(), (SCREEN_H * 45) / 100) : clip_y1();
-  if (clip_y0() > max_y_limit) return;
+  const int max_y_base = calm_cap ? std::min(clip_y1(), (SCREEN_H * 45) / 100) : clip_y1();
+  const int eff_y0 = (band_y0 >= 0) ? std::max(clip_y0(), band_y0) : clip_y0();
+  const int eff_y1 = (band_y1 >= 0) ? std::min(max_y_base, band_y1) : max_y_base;
+  if (eff_y0 > eff_y1) return;
+  const int eff_x0 = std::max(0, clip_x0());
+  const int eff_x1 = std::min(SCREEN_W - 1, clip_x1());
+  if (eff_x0 > eff_x1) return;
 
   const float base_r = static_cast<float>(std::max(layout().celestial_r, 18));
   const float inner_r = static_cast<float>(std::max(layout().celestial_inner_r, 12)) * 0.55f;
@@ -2471,6 +2643,16 @@ LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t 
   static constexpr int kRayCount = 9;
   const UiColor c_ray_inner(255, 242, 192);
   const UiColor c_ray_outer(255, 224, 145);
+  const UiColor m_in = map_panel_color(c_ray_inner);
+  const UiColor m_out = map_panel_color(c_ray_outer);
+  const uint32_t in_rb = (static_cast<uint32_t>(m_in.r >> 3) << 16) | static_cast<uint32_t>(m_in.b >> 3);
+  const uint32_t in_g_s5 = static_cast<uint32_t>(m_in.g >> 2) << 5;
+  const uint32_t out_rb = (static_cast<uint32_t>(m_out.r >> 3) << 16) | static_cast<uint32_t>(m_out.b >> 3);
+  const uint32_t out_g_s5 = static_cast<uint32_t>(m_out.g >> 2) << 5;
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+
+  const float x0_f = static_cast<float>(cel_cx);
+  const float y0_f = static_cast<float>(cel_cy);
 
   for (int i = 0; i < kRayCount; ++i) {
     const float fi = static_cast<float>(i);
@@ -2489,43 +2671,94 @@ LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t 
     fast_sincos(ang - half_spread, s1, c1);
     fast_sincos(ang + half_spread, s2, c2);
 
-    const float x1 = static_cast<float>(cel_cx) + c1 * ray_len;
-    const float y1 = static_cast<float>(cel_cy) + s1 * ray_len;
-    const float x2 = static_cast<float>(cel_cx) + c2 * ray_len;
-    const float y2 = static_cast<float>(cel_cy) + s2 * ray_len;
+    const float x1 = x0_f + c1 * ray_len;
+    const float y1 = y0_f + s1 * ray_len;
+    const float x2 = x0_f + c2 * ray_len;
+    const float y2 = y0_f + s2 * ray_len;
 
-    const int bx0 = std::max(0, static_cast<int>(std::floor(std::min({static_cast<float>(cel_cx), x1, x2}))));
-    const int bx1 = std::min(SCREEN_W - 1, static_cast<int>(std::ceil(std::max({static_cast<float>(cel_cx), x1, x2}))));
-    const int by0 = std::max(clip_y0(), static_cast<int>(std::floor(std::min({static_cast<float>(cel_cy), y1, y2}))));
-    const int by1 = std::min(max_y_limit, static_cast<int>(std::ceil(std::max({static_cast<float>(cel_cy), y1, y2}))));
+    const int bx0 = std::max(eff_x0, static_cast<int>(std::floor(std::min({x0_f, x1, x2}))));
+    const int bx1 = std::min(eff_x1, static_cast<int>(std::ceil(std::max({x0_f, x1, x2}))));
+    const int by0 = std::max(eff_y0, static_cast<int>(std::floor(std::min({y0_f, y1, y2}))));
+    const int by1 = std::min(eff_y1, static_cast<int>(std::ceil(std::max({y0_f, y1, y2}))));
     if (bx0 > bx1 || by0 > by1) continue;
 
     const float inv_span = 1.0f / std::max(1.0f, ray_len - inner_r);
+    const float ex[3][2] = {{x0_f, x1}, {x0_f, x2}, {x1, x2}};
+    const float ey[3][2] = {{y0_f, y1}, {y0_f, y2}, {y1, y2}};
+
     for (int py = by0; py <= by1; ++py) {
-      const float rdy = static_cast<float>(py - cel_cy);
-      int rx0 = bx0, rx1 = bx1;
+      const float py_f = static_cast<float>(py);
+      float span_lo = 1e9f;
+      float span_hi = -1e9f;
+      for (int e = 0; e < 3; ++e) {
+        const float ay = ey[e][0];
+        const float by = ey[e][1];
+        const float lo_y = std::min(ay, by);
+        const float hi_y = std::max(ay, by);
+        if (py_f < lo_y - 1.0f || py_f > hi_y + 1.0f) continue;
+        const float dy_e = by - ay;
+        if (std::fabs(dy_e) <= 1e-4f) {
+          span_lo = std::min({span_lo, ex[e][0], ex[e][1]});
+          span_hi = std::max({span_hi, ex[e][0], ex[e][1]});
+        } else {
+          const float t = std::clamp((py_f - ay) / dy_e, 0.0f, 1.0f);
+          const float ix = ex[e][0] + (ex[e][1] - ex[e][0]) * t;
+          if (ix < span_lo) span_lo = ix;
+          if (ix > span_hi) span_hi = ix;
+        }
+      }
+      if (span_lo > span_hi) continue;
+      int rx0 = std::max(bx0, static_cast<int>(std::floor(span_lo)) - 1);
+      int rx1 = std::min(bx1, static_cast<int>(std::ceil(span_hi)) + 1);
 #if LATTER_ROUND_DISPLAY
       const int hw = circle_half_span(py, 5);
       if (hw <= 0) continue;
       rx0 = std::max(rx0, SCREEN_CX - hw);
       rx1 = std::min(rx1, SCREEN_CX + hw);
 #endif
-      for (int px = rx0; px <= rx1; ++px) {
-        const float rdx = static_cast<float>(px - cel_cx);
-        const float along = rdx * ca + rdy * sa;
-        if (along <= inner_r || along >= ray_len) continue;
-        const float half_w = along * tan_spread;
-        const float perp = std::fabs(-rdx * sa + rdy * ca);
-        if (perp >= half_w) continue;
+      if (rx0 > rx1) continue;
 
-        const float ang_u = perp / std::max(0.5f, half_w);
-        const float ang_w = 1.0f - ang_u * ang_u;
-        const float rad_u = (along - inner_r) * inv_span;
-        const float rad_w = (1.0f - rad_u) * (1.0f - rad_u);
-        const int a_q8 = static_cast<int>(peak_q8 * ang_w * rad_w);
-        if (a_q8 <= 1) continue;
-        const UiColor rc = (rad_u < 0.45f) ? c_ray_inner : c_ray_outer;
-        blend_sky_pixel_q8(it, fb, px, py, rc, a_q8);
+      const float rdy = py_f - y0_f;
+      const float rdx0 = static_cast<float>(rx0 - cel_cx);
+      const float along0 = rdx0 * ca + rdy * sa;
+      const float perp0 = -rdx0 * sa + rdy * ca;
+
+      if (fb != nullptr) {
+        uint16_t *const dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
+        if (endian_mode == 1 || endian_mode < 0) {
+          render_crepuscular_ray_span_fb<1>(dst_row, rx0, rx1, along0, perp0, ca, sa,
+                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
+                                            in_rb, in_g_s5, out_rb, out_g_s5);
+        } else if (endian_mode == 2) {
+          render_crepuscular_ray_span_fb<2>(dst_row, rx0, rx1, along0, perp0, ca, sa,
+                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
+                                            in_rb, in_g_s5, out_rb, out_g_s5);
+        } else if (endian_mode == 4) {
+          render_crepuscular_ray_span_fb<4>(dst_row, rx0, rx1, along0, perp0, ca, sa,
+                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
+                                            in_rb, in_g_s5, out_rb, out_g_s5);
+        } else {
+          render_crepuscular_ray_span_fb<3>(dst_row, rx0, rx1, along0, perp0, ca, sa,
+                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
+                                            in_rb, in_g_s5, out_rb, out_g_s5);
+        }
+      } else {
+        float along = along0;
+        float perp_s = perp0;
+        for (int px = rx0; px <= rx1; ++px, along += ca, perp_s -= sa) {
+          if (along <= inner_r || along >= ray_len) continue;
+          const float half_w = along * tan_spread;
+          const float perp = std::fabs(perp_s);
+          if (perp >= half_w) continue;
+          const float ang_u = perp / std::max(0.5f, half_w);
+          const float ang_w = 1.0f - ang_u * ang_u;
+          const float rad_u = (along - inner_r) * inv_span;
+          const float rad_w = (1.0f - rad_u) * (1.0f - rad_u);
+          const int a_q8 = static_cast<int>(peak_q8 * ang_w * rad_w);
+          if (a_q8 <= 1) continue;
+          const UiColor rc = (rad_u < 0.45f) ? c_ray_inner : c_ray_outer;
+          blend_sky_pixel_q8(it, nullptr, px, py, rc, a_q8);
+        }
       }
     }
   }
@@ -2727,14 +2960,22 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
                                                       const WeatherCondFlags &f, bool is_night,
                                                       float storm_cloud_glow,
                                                       bool has_celestial_light, int cel_cx, int cel_cy,
-                                                      const CloudFramePlan &plan) {
-  if (!plan.has_any()) return;
-  const CloudTintSpec pal = resolve_cloud_tint(f, is_night, storm_cloud_glow);
-  const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
-
+                                                      const CloudFramePlan &plan,
+                                                      bool draw_crepuscular_rays,
+                                                      float ray_phase_s,
+                                                      bool ray_calm_cap) {
+  if (!plan.has_any() && !draw_crepuscular_rays) return;
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
   if (cy0 > cy1) return;
+
+  if (!plan.has_any()) {
+    render_sun_crepuscular_rays(it, fb, cel_cx, cel_cy, ray_phase_s, ray_calm_cap);
+    return;
+  }
+
+  const CloudTintSpec pal = resolve_cloud_tint(f, is_night, storm_cloud_glow);
+  const CloudTintSpec c_tint = {pal.mid, pal.top, pal.top, pal.rim, 128U};
 
   // Ensure sprite textures & spans once upfront and compute active vertical extent.
   const CloudTexel *cirrus_tex[3]{};
@@ -2754,6 +2995,21 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
     }
   };
 
+  int ray_y0 = cy1 + 1;
+  int ray_y1 = cy0 - 1;
+  if (draw_crepuscular_rays && cel_cx > 0 && cel_cy > 0) {
+    const float base_r = static_cast<float>(std::max(layout().celestial_r, 18));
+    const float max_ray_len = std::min(base_r * 3.3f, static_cast<float>(SCREEN_MIN_DIM) * 0.28f);
+    const int ray_r = static_cast<int>(std::ceil(max_ray_len * 1.12f)) + 2;
+    const int ray_max_y = ray_calm_cap ? std::min(cy1, (SCREEN_H * 45) / 100) : cy1;
+    ray_y0 = std::max(cy0, cel_cy - ray_r);
+    ray_y1 = std::min(ray_max_y, cel_cy + ray_r);
+    if (ray_y0 <= ray_y1) {
+      if (ray_y0 < union_y0) union_y0 = ray_y0;
+      if (ray_y1 > union_y1) union_y1 = ray_y1;
+    }
+  }
+
   for (uint8_t i = 0; i < plan.cirrus_n; ++i) {
     cirrus_tex[i] = ensure_cirrus_sprite(plan.cirrus[i].sprite_idx, &cirrus_spans[i]);
     if (cirrus_tex[i] != nullptr) extend_union(plan.cirrus[i]);
@@ -2771,9 +3027,38 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
   }
   if (union_y0 > union_y1) return;
 
-  // Tile multi-layer cloud compositing into L2-cache-resident horizontal bands (~96 KiB/band)
-  // so overlapping cloud passes stay resident in L2 instead of re-streaming cold PSRAM rows.
-  const int layer_count = static_cast<int>(plan.cirrus_n) + static_cast<int>(plan.cumulus_n);
+  // Hoist per-cloud 64-entry RGB565 tint LUTs and celestial lighting column weights ONCE per frame
+  // inside the PSRAM CloudBlitScratch slab (zero stack growth, avoids rebuilding 3-5x per band).
+  CloudBlitScratch *const sc = volumetric_cloud_bank().blit_scratch;
+  const int endian_mode = (fb != nullptr) ? active_frame_endian_mode() : 0;
+  const float inv_r_rim = 1.0f / static_cast<float>(std::max(28, (layout().celestial_r * 22) / 10));
+  if (sc != nullptr) {
+    if (plan.cirrus_n > 0U) {
+      build_cloud_tint_lut(sc->cirrus_lut, c_tint, endian_mode);
+      if (has_celestial_light) {
+        for (uint8_t i = 0; i < plan.cirrus_n; ++i) {
+          if (cirrus_tex[i] == nullptr) continue;
+          const CloudSpritePlacement &p = plan.cirrus[i];
+          build_cloud_cel_cols(sc->layer_w_right_u8[i], sc->layer_cel_x_u8[i], kCirrusW,
+                               p.xf, p.cw, p.flip_x, cel_cx, inv_r_rim);
+        }
+      }
+    }
+    for (uint8_t i = 0; i < plan.cumulus_n; ++i) {
+      if (cumulus_tex[i] == nullptr) continue;
+      build_cloud_tint_lut(sc->cumulus_lut[i], cumulus_tint[i], endian_mode);
+      if (has_celestial_light) {
+        const CloudSpritePlacement &p = plan.cumulus[i];
+        build_cloud_cel_cols(sc->layer_w_right_u8[3U + i], sc->layer_cel_x_u8[3U + i], kCumulusW,
+                             p.xf, p.cw, p.flip_x, cel_cx, inv_r_rim);
+      }
+    }
+  }
+
+  // Tile crepuscular rays + multi-layer cloud compositing into L2-cache-resident horizontal bands
+  // (~96 KiB/band) so rays + overlapping cloud passes hit each cold PSRAM framebuffer band once.
+  const int layer_count = static_cast<int>(plan.cirrus_n) + static_cast<int>(plan.cumulus_n) +
+                          (draw_crepuscular_rays ? 1 : 0);
   const int band_h =
       (fb != nullptr && layer_count > 1)
           ? std::clamp<int>((96 * 1024) / std::max(1, SCREEN_W * static_cast<int>(sizeof(uint16_t))), 32, 64)
@@ -2781,6 +3066,9 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
 
   for (int by0 = union_y0; by0 <= union_y1; by0 += band_h) {
     const int by1 = std::min(union_y1, by0 + band_h - 1);
+    if (draw_crepuscular_rays && ray_y0 <= by1 && ray_y1 >= by0) {
+      render_sun_crepuscular_rays(it, fb, cel_cx, cel_cy, ray_phase_s, ray_calm_cap, by0, by1);
+    }
     for (uint8_t i = 0; i < plan.cirrus_n; ++i) {
       if (cirrus_tex[i] == nullptr) continue;
       const CloudSpritePlacement &p = plan.cirrus[i];
@@ -2790,7 +3078,10 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
       }
       blit_volumetric_cloud_sprite(it, fb, cirrus_tex[i], kCirrusW, kCirrusH, cirrus_spans[i],
                                    p.xf, p.yf, p.cw, p.ch, p.flip_x, p.opacity_q8, c_tint,
-                                   has_celestial_light, cel_cx, cel_cy, by0, by1);
+                                   has_celestial_light, cel_cx, cel_cy, by0, by1,
+                                   (sc != nullptr) ? &sc->cirrus_lut : nullptr,
+                                   (sc != nullptr && has_celestial_light) ? sc->layer_w_right_u8[i] : nullptr,
+                                   (sc != nullptr && has_celestial_light) ? sc->layer_cel_x_u8[i] : nullptr);
     }
     for (uint8_t i = 0; i < plan.cumulus_n; ++i) {
       if (cumulus_tex[i] == nullptr) continue;
@@ -2801,7 +3092,10 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
       }
       blit_volumetric_cloud_sprite(it, fb, cumulus_tex[i], kCumulusW, kCumulusH, cumulus_spans[i],
                                    p.xf, p.yf, p.cw, p.ch, p.flip_x, p.opacity_q8, cumulus_tint[i],
-                                   has_celestial_light, cel_cx, cel_cy, by0, by1);
+                                   has_celestial_light, cel_cx, cel_cy, by0, by1,
+                                   (sc != nullptr) ? &sc->cumulus_lut[i] : nullptr,
+                                   (sc != nullptr && has_celestial_light) ? sc->layer_w_right_u8[3U + i] : nullptr,
+                                   (sc != nullptr && has_celestial_light) ? sc->layer_cel_x_u8[3U + i] : nullptr);
     }
   }
 }
@@ -3611,14 +3905,11 @@ void render_weather_motion_wallpaper(Rgb565Surface &it, int cx, int cy, uint32_t
   uint16_t *fb = active_frame_buf16();
   lap.mark(ProfSect::BG_SKY);
 
-  // Subtle breathing crepuscular rays behind clouds (D-107)
-  if (has_crepuscular_rays) {
-    render_sun_crepuscular_rays(it, fb, cel_cx, cel_cy, trig_phase_s, !f.is_windy);
-  }
-
-  // Live sub-pixel volumetric clouds & cirrus wisps with celestial-aware lighting (D-133, D-135)
+  // Subtle breathing crepuscular rays + live sub-pixel volumetric clouds & cirrus wisps (D-107, D-133, D-135)
+  // Band-tiled together into L2-resident horizontal strips so rays + clouds read cold PSRAM rows once.
   render_volumetric_clouds_plan(it, fb, f, is_night, storm_cloud_glow,
-                                eff_celestial_light, cel_cx, cel_cy, cloud_plan);
+                                eff_celestial_light, cel_cx, cel_cy, cloud_plan,
+                                has_crepuscular_rays, trig_phase_s, !f.is_windy);
 
   // Opposed-parallax translucent Gaussian fog strata
   if (f.is_fog_mist) {

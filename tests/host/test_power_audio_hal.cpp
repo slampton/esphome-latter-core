@@ -2132,6 +2132,30 @@ void test_profiler_timer_and_logging_policy() {
   LATTER_CHECK(prof_h.find("log_heap_summary()") != std::string::npos);
   LATTER_CHECK(prof_h.find("log_memory_report") == std::string::npos);
   LATTER_CHECK(prof_h.find("[PROF:TASK]") == std::string::npos);
+  // Multi-turn VA session profiling resets va_elapsed at both WW_VERIFY_START and VA_LISTEN_START
+  // (preventing Turn 2 wake-word verification from showing Turn 1's cumulative duration) and wraps cleanly.
+  {
+    FlightRecorderStats fr{};
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_DRAIN_FINISH", 500U) == 0U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "WW_VERIFY_START", 10000U) == 0U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_WW_VERIFIED", 10350U) == 350U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_LISTEN_START", 10550U) == 0U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_DRAIN_FINISH", 16830U) == 6280U);
+    // Turn 2: WW_VERIFY_START must reset va_elapsed to 0 ms (not ~7826 ms from Turn 1)
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "WW_VERIFY_START", 18376U) == 0U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_WW_VERIFIED", 18992U) == 616U);
+    // Rollover across UINT32_MAX
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_LISTEN_START", 0xFFFFFF00U) == 0U);
+    LATTER_CHECK(update_va_profile_elapsed_ms(fr, "VA_VAD_START", 0x00000100U) == 512U);
+  }
+  // on_sound_player_play() filters strictly to Chime* stages (not AlarmWaitPlayStart)
+  const std::string rt_audio_cpp = read_repo_file("../../components/latter_core/latter_runtime_audio.cpp");
+  const size_t play_fn_pos = rt_audio_cpp.find("void LatterRuntime::on_sound_player_play()");
+  const size_t idle_fn_pos = rt_audio_cpp.find("void LatterRuntime::on_sound_player_idle()");
+  LATTER_CHECK(play_fn_pos != std::string::npos && idle_fn_pos != std::string::npos && play_fn_pos < idle_fn_pos);
+  const std::string play_fn_body = rt_audio_cpp.substr(play_fn_pos, idle_fn_pos - play_fn_pos);
+  LATTER_CHECK(play_fn_body.find("SoundStage::ChimeWaitPlayStart") != std::string::npos);
+  LATTER_CHECK(play_fn_body.find("this->sound_stage_ != SoundStage::Idle") == std::string::npos);
   LATTER_CHECK(disp_fw_yaml.find("boot_log_buffer_size: 1kB") != std::string::npos);
   LATTER_CHECK(disp_fw_yaml.find("PROF: INFO") == std::string::npos);
   LATTER_CHECK(disp_fw_yaml.find("logger:") != std::string::npos);

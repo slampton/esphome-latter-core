@@ -412,11 +412,15 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   const float core_exp_k = 9.5f + 6.0f * w_think;
   const float core_amp = 0.48f + 0.45f * w_think + 0.12f * w_speak;
   const float dust_amp = 0.52f + 0.12f * w_speak;
+  float stw_const = 0.0f, ct_const = 1.0f;
+  fast_sincos(swirl_k, stw_const, ct_const);
   constexpr float kInvHalfN = 2.0f / static_cast<float>(N - 1);
 
   for (int gy = 0; gy < N; ++gy) {
     const float v = static_cast<float>(gy) * kInvHalfN - 1.0f;
     const float v2 = v * v;
+    const float v_stw_const = v * stw_const;
+    const float v_ct_const = v * ct_const;
     const size_t row_off = static_cast<size_t>(gy) * static_cast<size_t>(N);
     const uint8_t *const b_row = kBayer4[gy & 3];
     float u = -1.0f;
@@ -439,12 +443,12 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
       // Prime-mode organic micro-undulation (max +/-6.5%, zero 4-fold cross symmetry)
       const float a3 = 3.0f * ang;
       const float a5 = 5.0f * ang;
-      const float wobble = 0.032f * fast_sin(2.0f * ang + t_w2) +
-                           0.022f * fast_sin(a3 + t_w3) +
-                           0.012f * fast_sin(a5 + t_w5);
+      const float wobble = 0.032f * va_fast_sin_b(2.0f * ang + t_w2) +
+                           0.022f * va_fast_sin_b(a3 + t_w3) +
+                           0.012f * va_fast_sin_b(a5 + t_w5);
       const float r_eff = r * (1.0f - wobble * (0.4f + 0.6f * r));
 
-      const float lobe_cloud = 0.88f + 0.12f * fast_sin(a3 + t_lc3) + 0.07f * fast_cos(a5 - t_w5);
+      const float lobe_cloud = 0.88f + 0.12f * va_fast_sin_b(a3 + t_lc3) + 0.07f * va_fast_cos_b(a5 - t_w5);
       const float lobe_speak = 0.965f - 0.035f * wobble;
       const float rn = r / va_lerp(lobe_cloud, lobe_speak, w_speak);
       if (rn >= 1.03f) {
@@ -457,19 +461,25 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
         continue;
       }
 
-      const float twist = twist_k * (1.0f - r) + swirl_k;
-      float stw = 0.0f, ct = 1.0f;
-      fast_sincos(twist, stw, ct);
-      const float ru = u * ct - v * stw;
-      const float rv = u * stw + v * ct;
+      float ru, rv;
+      if (has_think) {
+        const float twist = twist_k * (1.0f - r) + swirl_k;
+        float stw = 0.0f, ct = 1.0f;
+        va_fast_sincos_b(twist, stw, ct);
+        ru = u * ct - v * stw;
+        rv = u * stw + v * ct;
+      } else {
+        ru = u * ct_const - v_stw_const;
+        rv = u * stw_const + v_ct_const;
+      }
 
-      const float wu1 = ru + 0.26f * fast_sin(2.6f * rv + t_wu1_a) + 0.14f * fast_cos(4.1f * ru + t_wu1_b);
-      const float wv1 = rv + 0.26f * fast_cos(2.6f * ru + t_wv1_a) - 0.14f * fast_sin(4.1f * rv + t_wv1_b);
-      const float wu2 = ru - 0.24f * fast_sin(2.9f * rv + t_wu2_a) + 0.15f * fast_cos(4.5f * ru + t_wu2_b);
-      const float wv2 = rv - 0.24f * fast_cos(2.9f * ru + t_wv2_a) - 0.15f * fast_sin(4.5f * rv + t_wv2_b);
+      const float wu1 = ru + 0.26f * va_fast_sin_b(2.6f * rv + t_wu1_a) + 0.14f * va_fast_cos_b(4.1f * ru + t_wu1_b);
+      const float wv1 = rv + 0.26f * va_fast_cos_b(2.6f * ru + t_wv1_a) - 0.14f * va_fast_sin_b(4.1f * rv + t_wv1_b);
+      const float wu2 = ru - 0.24f * va_fast_sin_b(2.9f * rv + t_wu2_a) + 0.15f * va_fast_cos_b(4.5f * ru + t_wu2_b);
+      const float wv2 = rv - 0.24f * va_fast_cos_b(2.9f * ru + t_wv2_a) - 0.15f * va_fast_sin_b(4.5f * rv + t_wv2_b);
 
-      const float f_cool = 0.5f + 0.5f * fast_sin(wu1 * 3.8f + wv1 * 2.1f + t_fc) * fast_cos(wv1 * 3.4f - wu1 * 1.9f);
-      const float f_warm = 0.5f + 0.5f * fast_sin(wu2 * 3.5f - wv2 * 2.5f + t_fw) * fast_cos(wu2 * 2.9f + wv2 * 3.1f);
+      const float f_cool = 0.5f + 0.5f * va_fast_sin_b(wu1 * 3.8f + wv1 * 2.1f + t_fc) * va_fast_cos_b(wv1 * 3.4f - wu1 * 1.9f);
+      const float f_warm = 0.5f + 0.5f * va_fast_sin_b(wu2 * 3.5f - wv2 * 2.5f + t_fw) * va_fast_cos_b(wu2 * 2.9f + wv2 * 3.1f);
       const float rc_raw = std::fmax(0.0f, 1.0f - std::fabs(2.0f * f_cool - 1.0f));
       const float rw_raw = std::fmax(0.0f, 1.0f - std::fabs(2.0f * f_warm - 1.0f));
       const float ridge_cool = rc_raw * (0.36f + 0.64f * rc_raw);
@@ -477,7 +487,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
 
       float cool_arm = 0.0f, warm_arm = 0.0f;
       if (has_think) {
-        const float arm_sp = 0.5f + 0.5f * fast_cos(2.0f * (ang - r * 3.4f + t_arm));
+        const float arm_sp = 0.5f + 0.5f * va_fast_cos_b(2.0f * (ang - r * 3.4f + t_arm));
         const float dr_arm = (r - 0.42f) * (1.0f / 0.28f);
         const float arm_env = fast_exp_neg(exp_lut, dr_arm * dr_arm) * w_think;
         cool_arm = arm_env * arm_sp * arm_sp;
@@ -492,10 +502,13 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
       }
 
       // Foreground dark cosmic dust rifts (deepened slightly during Speaking for 3D contrast)
-      const float dust_ph = fast_sin(u * 3.1f - v * 2.7f + t_dust1 + fast_sin(v * 2.4f + t_dust2) * 0.9f);
-      const float dp_s = dust_ph * (1.0f / 0.26f);
-      const float dust_mask = 1.0f - dust_amp * fast_exp_neg(exp_lut, dp_s * dp_s) *
-                                         va_smoothstep(0.14f, 0.42f, r) * (1.0f - va_smoothstep(0.75f, 0.98f, r));
+      float dust_mask = 1.0f;
+      if (r > 0.14f && r < 0.98f) {
+        const float dust_ph = va_fast_sin_b(u * 3.1f - v * 2.7f + t_dust1 + va_fast_sin_b(v * 2.4f + t_dust2) * 0.9f);
+        const float dp_s = dust_ph * (1.0f / 0.26f);
+        dust_mask = 1.0f - dust_amp * fast_exp_neg(exp_lut, dp_s * dp_s) *
+                               va_smoothstep(0.14f, 0.42f, r) * (1.0f - va_smoothstep(0.75f, 0.98f, r));
+      }
 
       const float om_rn = std::clamp<float>(1.0f - rn, 0.0f, 1.0f);
       const float env = om_rn * (0.78f + 0.22f * om_rn);
@@ -512,7 +525,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float lum_in = std::fmax(0.0f, lum_raw * dust_mask * lum_scale);
       const float total_lum = std::clamp<float>(lum_in / (1.0f + lum_in * shoulder), 0.0f, 0.96f);
 
-      const float dipole = 0.5f + 0.28f * fast_cos(ang + t_dip);
+      const float dipole = 0.5f + 0.28f * va_fast_cos_b(ang + t_dip);
       float chroma = std::clamp<float>((warm_d + core_glow * 0.75f) / std::fmax(0.001f, base_cloud) * 0.78f + dipole * 0.22f - w_vad * 0.16f, 0.0f, 1.0f);
       if (has_speak && wave_sum > 0.02f) {
         float echo_chr;
@@ -538,7 +551,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   bool used_ppa = false;
   if (can_ppa) {
     used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_x0, ppa_y0, ppa_side, ppa_side,
-                                    sprite_hw, N, N, 0, 0, N, N, true);
+                                    sprite_hw, N, N, 0, 0, N, N, true, frame_base_psram_clean());
     if (!used_ppa) {
       // Rare PPA failure fallback: populate Q2 grids from sprite or skip gracefully on next frame
       for (size_t i = 0; i < static_cast<size_t>(N) * static_cast<size_t>(N); ++i) {
@@ -835,12 +848,12 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
 
       const float th_tw = ang + 0.85f * rn * rn;
       const float plume = std::clamp<float>(
-          0.50f + 0.30f * fast_sin(5.0f * th_tw + sw_p5) +
-              0.20f * fast_sin(3.0f * th_tw + sw_p3 + 1.2f * rn) +
-              0.12f * fast_cos(8.0f * th_tw + sw_p8 - 2.0f * rn),
+          0.50f + 0.30f * va_fast_sin_b(5.0f * th_tw + sw_p5) +
+              0.20f * va_fast_sin_b(3.0f * th_tw + sw_p3 + 1.2f * rn) +
+              0.12f * va_fast_cos_b(8.0f * th_tw + sw_p8 - 2.0f * rn),
           0.0f, 1.0f);
       // Organic plume-warped exponential falloff dissolves into space with zero circular outer rim
-      const float reach = (0.64f + 0.28f * plume + 0.08f * fast_sin(2.0f * ang + sw_r2)) * reach_scale;
+      const float reach = (0.64f + 0.28f * plume + 0.08f * va_fast_sin_b(2.0f * ang + sw_r2)) * reach_scale;
       const float rn_org = rn / reach;
       const float edge_fade = 1.0f - va_smoothstep(0.76f, 1.00f, rn);
       const float radial_fall = fast_exp_neg(exp_lut, rn_org * rn_org * 3.4f) * edge_fade;
@@ -860,9 +873,9 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
       const float db2 = (rt2 - 0.80f) * (1.0f / 0.13f);
       const float band2 = fast_exp_neg(exp_lut, db2 * db2) * 0.75f;
 
-      const float flutes = 0.42f + 0.58f * fast_sin(9.0f * ang + 3.0f * fast_sin(2.0f * ang + sw_f1) + sw_f2);
+      const float flutes = 0.42f + 0.58f * va_fast_sin_b(9.0f * ang + 3.0f * va_fast_sin_b(2.0f * ang + sw_f1) + sw_f2);
       const float p_rat = std::fabs(tv1) / std::fmax(0.05f, rt1);
-      const float polar_crown = va_lerp(0.62f + 0.38f * fast_sin(2.0f * ang + sw_pc), p_rat * p_rat * 1.25f, w_think * 0.9f);
+      const float polar_crown = va_lerp(0.62f + 0.38f * va_fast_sin_b(2.0f * ang + sw_pc), p_rat * p_rat * 1.25f, w_think * 0.9f);
       const float aur_raw = (band1 + band2) * flutes * polar_crown * edge_fade * (base_aur_gain + 0.80f * aur_boost);
       const float aur_dens = aur_raw / (1.0f + aur_raw * 0.65f);
 
@@ -882,7 +895,7 @@ void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   bool used_ppa = false;
   if (can_ppa) {
     used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_x0, ppa_y0, ppa_side, ppa_side,
-                                    sprite_hw, N, N, 0, 0, N, N, true);
+                                    sprite_hw, N, N, 0, 0, N, N, true, frame_base_psram_clean());
     if (!used_ppa) {
       for (size_t i = 0; i < static_cast<size_t>(N) * static_cast<size_t>(N); ++i) {
         const UiColor c = rgb565_hw_to_uicolor(sprite_hw[i]);

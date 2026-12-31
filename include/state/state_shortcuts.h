@@ -252,6 +252,8 @@ inline ShortcutItem *dock_items_scratch() {
 int collect_effective_dock_items(ShortcutItem *out_items,
                                  int max_items = kMaxEffectiveDockItems,
                                  const ShortcutsState &st = shortcuts_state());
+int count_effective_dock_items(int max_items = kMaxEffectiveDockItems,
+                               const ShortcutsState &st = shortcuts_state()) noexcept;
 
 inline TileGridInputItem *pinned_grid_input_scratch() noexcept {
   static TileGridInputItem s_buf[ShortcutsState::kMaxPinnedItems]{};

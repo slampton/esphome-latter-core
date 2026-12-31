@@ -358,6 +358,20 @@ void test_psram_eviction_and_backdrop_luma_cache() {
   LATTER_CHECK(backdrop_strip_luma_at(10) > 180U);
   backdrop_active() = false;
   evict_registered_psram_caches();
+
+  // Bounded-range VA fast trig helpers (va_fast_sin_b / va_fast_cos_b / va_fast_sincos_b)
+  // match std::sin/cos within 2.5e-4 across [-3000..+3000] rad (zero fmod/floor branches).
+  for (int i = -600; i <= 600; ++i) {
+    const float rad = static_cast<float>(i) * 5.0f;
+    const float fs = va_detail::va_fast_sin_b(rad);
+    const float fc = va_detail::va_fast_cos_b(rad);
+    float sc_s = 0.0f, sc_c = 0.0f;
+    va_detail::va_fast_sincos_b(rad, sc_s, sc_c);
+    LATTER_CHECK(std::fabs(fs - sc_s) < 1e-6f);
+    LATTER_CHECK(std::fabs(fc - sc_c) < 1e-6f);
+    LATTER_CHECK(std::fabs(fs - std::sin(rad)) < 2.5e-4f);
+    LATTER_CHECK(std::fabs(fc - std::cos(rad)) < 2.5e-4f);
+  }
 }
 
 }  // namespace
@@ -667,6 +681,7 @@ int main() {
     set_fb_speculative_clear_allowed(false);
     frame_base_begin();
     frame_base(surf, UiColor{10, 12, 16});
+    LATTER_CHECK(!frame_base_psram_clean());
     fb_clear_frame_end();
     fb_clear_after_update();
     fb_clear_wait();
@@ -678,7 +693,160 @@ int main() {
     fb_clear_after_update();
     fb_clear_wait();
     LATTER_CHECK(ppa_host_mock_stats().fill_calls == 1U);
+    // Consuming a finished speculative PPA clear marks the frame base PSRAM-clean for OFFSET_FB callers.
+    frame_base_begin();
+    LATTER_CHECK(!frame_base_psram_clean());
+    frame_base(surf, UiColor{10, 12, 16});
+    LATTER_CHECK(frame_base_psram_clean());
     fb_clear_bind_raw(nullptr, nullptr);
+  }
+
+  // 6. P4 OFFSET_FB_STRIP unaligned full-frame SRM, src_cache_clean PPA blend skip, and
+  //    dst_cache_clean OFFSET_FB pre-DMA writeback skip.
+  {
+    const uint16_t kSent = 0x5AA5U;
+    auto *raw_strip = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px + 96U, sizeof(uint16_t)));
+    LATTER_CHECK(raw_strip != nullptr);
+
+    // 6a. Exact 2x full-frame scale into rem=20 (pad_px=22, P4-86 MIPI-DSI phase) and rem=28 (pad_px=18)
+    const int half_w = SCREEN_W / 2;
+    const int half_h = SCREEN_H / 2;
+    auto *pat_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(
+        static_cast<size_t>(half_w) * static_cast<size_t>(half_h), sizeof(uint16_t)));
+    LATTER_CHECK(pat_src != nullptr);
+    for (int y = 0; y < half_h; ++y) {
+      for (int x = 0; x < half_w; ++x) {
+        pat_src[static_cast<size_t>(y) * static_cast<size_t>(half_w) + static_cast<size_t>(x)] =
+            static_cast<uint16_t>((((y * 7 + 3) & 0xFFU) << 8) | ((x * 5 + 1) & 0xFEU) | 0x0001U);
+      }
+    }
+
+    for (size_t off_px : {size_t{42U}, size_t{46U}}) {  // 32+10 -> rem=20 (pad=22), 32+14 -> rem=28 (pad=18)
+      uint16_t *const dst = raw_strip + off_px;
+      for (bool sync_m2c : {true, false}) {
+        std::fill_n(raw_strip, fb_px + 96U, kSent);
+        std::fill_n(dst, fb_px, uint16_t{0U});
+        ppa_host_mock_reset();
+        LATTER_CHECK(ppa_srm_scale_rgb565(dst, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
+                                          pat_src, half_w, half_h, 0, 0, half_w, half_h, sync_m2c));
+        const PpaHostMockStats st = ppa_host_mock_stats();
+        LATTER_CHECK(st.srm_calls == 1U && st.m2c_unaligned_calls == 0U);
+        for (int y : {0, 1, 17, SCREEN_H / 2, SCREEN_H - 3, SCREEN_H - 2, SCREEN_H - 1}) {
+          const int sy = std::min(half_h - 1, y / 2);
+          for (int x : {0, 1, 17, 18, 21, 22, 23, SCREEN_W / 2, SCREEN_W - 2, SCREEN_W - 1}) {
+            const int sx = std::min(half_w - 1, x / 2);
+            const uint16_t want =
+                pat_src[static_cast<size_t>(sy) * static_cast<size_t>(half_w) + static_cast<size_t>(sx)];
+            LATTER_CHECK(dst[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)] == want);
+          }
+        }
+        for (size_t i = 0U; i < off_px; ++i) LATTER_CHECK(raw_strip[i] == kSent);
+        for (size_t i = off_px + fb_px; i < fb_px + 96U; ++i) LATTER_CHECK(raw_strip[i] == kSent);
+      }
+    }
+
+    // 6b. Non-integer full-frame scale (400x400 -> SCREEN_WxSCREEN_H on rem=20): exercises left strip,
+    //     PPA interior, right edge replication, and bottom CPU rows with zero sentinel corruption.
+    {
+      const int ns_w = 400;
+      const int ns_h = 400;
+      auto *ns_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(
+          static_cast<size_t>(ns_w) * static_cast<size_t>(ns_h), sizeof(uint16_t)));
+      LATTER_CHECK(ns_src != nullptr);
+      for (size_t i = 0U; i < static_cast<size_t>(ns_w * ns_h); ++i) {
+        ns_src[i] = static_cast<uint16_t>((i * 131U) | 0x0421U);
+      }
+      uint16_t *const dst = raw_strip + 42U;  // rem=20
+      std::fill_n(raw_strip, fb_px + 96U, kSent);
+      std::fill_n(dst, fb_px, uint16_t{0U});
+      ppa_host_mock_reset();
+      LATTER_CHECK(ppa_srm_scale_rgb565(dst, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
+                                        ns_src, ns_w, ns_h, 0, 0, ns_w, ns_h, false));
+      LATTER_CHECK(ppa_host_mock_stats().srm_calls == 1U && ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+      for (int y : {0, 1, SCREEN_H / 2, SCREEN_H - 2, SCREEN_H - 1}) {
+        for (int x : {0, 21, 22, SCREEN_W / 2, SCREEN_W - 1}) {
+          LATTER_CHECK(dst[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)] != 0U);
+        }
+      }
+      for (size_t i = 0U; i < 42U; ++i) LATTER_CHECK(raw_strip[i] == kSent);
+      for (size_t i = 42U + fb_px; i < fb_px + 96U; ++i) LATTER_CHECK(raw_strip[i] == kSent);
+      ui_psram_free(ns_src);
+    }
+
+    // 6c. src_cache_clean=true skips the redundant 1 MB interior writeback in uniform & row dim
+    //     while producing bit-identical dimmed pixels across head, interior, and tail.
+    {
+      uint16_t *const dst = raw_strip + 42U;  // rem=20
+      const uint16_t bright = encode_hw_rgb565(UiColor{232, 232, 232});
+      std::fill_n(dst, fb_px, bright);
+      ppa_host_mock_reset();
+      LATTER_CHECK(ppa_blend_uniform_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, 112, false));
+      const uint32_t wb_u_dirty = ppa_host_mock_stats().writeback_calls;
+      const std::vector<uint16_t> uni_ref(dst, dst + fb_px);
+
+      std::fill_n(dst, fb_px, bright);
+      ppa_host_mock_reset();
+      LATTER_CHECK(ppa_blend_uniform_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, 112, true));
+      const PpaHostMockStats su_clean = ppa_host_mock_stats();
+      LATTER_CHECK(su_clean.blend_calls == 1U && su_clean.m2c_unaligned_calls == 0U);
+      LATTER_CHECK(su_clean.writeback_calls + 1U == wb_u_dirty);
+      LATTER_CHECK(std::equal(uni_ref.begin(), uni_ref.end(), dst));
+
+      std::vector<uint8_t> row_a(static_cast<size_t>(SCREEN_H), 0U);
+      for (int y = 0; y < SCREEN_H; ++y) row_a[static_cast<size_t>(y)] = static_cast<uint8_t>((y * 220) / SCREEN_H);
+      // Warm cached row-dim alpha mask for key 0x5678U so dirty vs clean counts isolate src_lo writeback.
+      std::fill_n(dst, fb_px, bright);
+      LATTER_CHECK(ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, row_a.data(), 0x5678U, false));
+      std::fill_n(dst, fb_px, bright);
+      ppa_host_mock_reset();
+      LATTER_CHECK(ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, row_a.data(), 0x5678U, false));
+      const uint32_t wb_r_dirty = ppa_host_mock_stats().writeback_calls;
+      const std::vector<uint16_t> row_ref(dst, dst + fb_px);
+
+      std::fill_n(dst, fb_px, bright);
+      ppa_host_mock_reset();
+      LATTER_CHECK(ppa_blend_row_dim_rgb565(dst, dst, SCREEN_W, SCREEN_H, row_a.data(), 0x5678U, true));
+      const PpaHostMockStats sr_clean = ppa_host_mock_stats();
+      LATTER_CHECK(sr_clean.blend_calls == 1U && sr_clean.m2c_unaligned_calls == 0U);
+      LATTER_CHECK(sr_clean.writeback_calls + 1U == wb_r_dirty);
+      LATTER_CHECK(std::equal(row_ref.begin(), row_ref.end(), dst));
+    }
+
+    // 6d. dst_cache_clean=true on centered OFFSET_FB (Nebula/Solaris/Jazzy) skips interior pre-DMA writeback.
+    {
+      const int vn = 128;
+      auto *vol_src = static_cast<uint16_t *>(ui_psram_aligned_calloc(
+          static_cast<size_t>(vn * vn), sizeof(uint16_t)));
+      LATTER_CHECK(vol_src != nullptr);
+      const uint16_t glow_px = encode_hw_rgb565(UiColor{96, 180, 250});
+      std::fill_n(vol_src, static_cast<size_t>(vn * vn), glow_px);
+
+      uint16_t *const dst = raw_strip + 42U;  // rem=20 (pad_px=22)
+      const int side = std::min(512, SCREEN_MIN_DIM - 128);
+      const int x0 = (SCREEN_W - side) / 2;
+      const int y0 = (SCREEN_H - side) / 2;
+      if (x0 >= 22 && y0 >= 1 && y0 + side <= SCREEN_H - 1) {
+        std::fill_n(dst, fb_px, uint16_t{0U});
+        ppa_host_mock_reset();
+        LATTER_CHECK(ppa_srm_scale_rgb565(dst, SCREEN_W, x0, y0, side, side,
+                                          vol_src, vn, vn, 0, 0, vn, vn, true, false));
+        const uint32_t wb_dirty = ppa_host_mock_stats().writeback_calls;
+        LATTER_CHECK(dst[static_cast<size_t>(y0) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x0)] == glow_px);
+
+        std::fill_n(dst, fb_px, uint16_t{0U});
+        ppa_host_mock_reset();
+        LATTER_CHECK(ppa_srm_scale_rgb565(dst, SCREEN_W, x0, y0, side, side,
+                                          vol_src, vn, vn, 0, 0, vn, vn, true, true));
+        const PpaHostMockStats st_clean = ppa_host_mock_stats();
+        LATTER_CHECK(st_clean.srm_calls == 1U && st_clean.m2c_unaligned_calls == 0U);
+        LATTER_CHECK(st_clean.writeback_calls + 1U == wb_dirty);
+        LATTER_CHECK(dst[static_cast<size_t>(y0) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x0)] == glow_px);
+      }
+      ui_psram_free(vol_src);
+    }
+
+    ui_psram_free(pat_src);
+    ui_psram_free(raw_strip);
   }
 
   evict_registered_psram_caches();
