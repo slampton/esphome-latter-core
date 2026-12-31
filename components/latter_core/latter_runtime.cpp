@@ -49,6 +49,44 @@ struct AlarmTimeAdapter {
   bool is_valid() const noexcept { return valid; }
 };
 
+void log_chime_prof_(const char *event, int id, int hw_st, int snd_st, uint32_t dt_ms, int sp_st,
+                     const SpeakerAdapter &snd_mix, const SpeakerAdapter &phys_spk,
+                     int extra = 0) noexcept {
+  if (!profiler_enabled()) return;
+  const int m_run = (snd_mix.ctx != nullptr && snd_mix.is_running_fn != nullptr &&
+                     snd_mix.is_running_fn(snd_mix.ctx))
+                        ? 1
+                        : 0;
+  const int m_stop = (snd_mix.ctx != nullptr && snd_mix.is_stopped_fn != nullptr &&
+                      snd_mix.is_stopped_fn(snd_mix.ctx))
+                         ? 1
+                         : 0;
+  const int m_pl = (snd_mix.ctx != nullptr && snd_mix.is_played_out_fn != nullptr &&
+                    snd_mix.is_played_out_fn(snd_mix.ctx))
+                       ? 1
+                       : 0;
+  const int m_buf = (snd_mix.ctx != nullptr && snd_mix.has_buffered_fn != nullptr &&
+                     snd_mix.has_buffered_fn(snd_mix.ctx))
+                        ? 1
+                        : 0;
+  const int p_run = (phys_spk.ctx != nullptr && phys_spk.is_running_fn != nullptr &&
+                     phys_spk.is_running_fn(phys_spk.ctx))
+                        ? 1
+                        : 0;
+  const int p_pl = (phys_spk.ctx != nullptr && phys_spk.is_played_out_fn != nullptr &&
+                    phys_spk.is_played_out_fn(phys_spk.ctx))
+                       ? 1
+                       : 0;
+  const int p_buf = (phys_spk.ctx != nullptr && phys_spk.has_buffered_fn != nullptr &&
+                     phys_spk.has_buffered_fn(phys_spk.ctx))
+                        ? 1
+                        : 0;
+  LATTER_PROF_LOGI(
+      "[PROF:AUDIO] event=%s id=%d hw=%d snd=%d dt=%lums sp=%d mix=%d/%d/%d/%d phys=%d/%d/%d x=%d",
+      event, id, hw_st, snd_st, static_cast<unsigned long>(dt_ms), sp_st, m_run, m_stop, m_pl,
+      m_buf, p_run, p_pl, p_buf, extra);
+}
+
 }  // namespace
 
 LatterRuntime *&global_latter_runtime_ptr() noexcept {
@@ -865,7 +903,20 @@ void LatterRuntime::on_local_album_art_display() noexcept {
 // Media Player / Sendspin Callbacks
 // ==============================================================================
 
-void LatterRuntime::on_sound_player_play() noexcept { this->sync_output_volume(0); }
+void LatterRuntime::on_sound_player_play() noexcept {
+  const bool chime_running =
+      runtime_state().alert.chime_active || (this->sound_stage_ != SoundStage::Idle) ||
+      (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
+  if (chime_running) {
+    const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+    const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+    log_chime_prof_("CHIME_SP_PLAY", static_cast<int>(this->pending_chime_),
+                    static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
+                    ::esphome::millis() - this->sound_stage_ms_, sp_st,
+                    this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
+  }
+  this->sync_output_volume(0);
+}
 
 void LatterRuntime::on_sound_player_idle() noexcept {
   const bool chime_running =
@@ -876,6 +927,15 @@ void LatterRuntime::on_sound_player_idle() noexcept {
       (this->sound_stage_ == SoundStage::ChimeWaitMixerDrain) ||
       (this->sound_stage_ == SoundStage::ChimeTailDrain) ||
       (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
+  if (chime_running || runtime_state().alert.chime_active) {
+    const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+    const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+    log_chime_prof_("CHIME_SP_IDLE", static_cast<int>(this->pending_chime_),
+                    static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
+                    ::esphome::millis() - this->sound_stage_ms_, sp_st,
+                    this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
+                    chime_running ? 1 : 0);
+  }
   if (!chime_running) {
     runtime_state().alert.chime_active = false;
   }
@@ -2437,6 +2497,11 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
         break;
       }
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+      log_chime_prof_("CHIME_START", static_cast<int>(this->pending_chime_),
+                      static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
+                      0U, sp_st, this->mixers_[static_cast<size_t>(MixerSlot::Sound)],
+                      this->phys_spk_, this->is_speaker_enabled() ? 1 : 0);
       if (sp.play_media_fn != nullptr) {
         std::string url = "audio-file://sound_notify";
         if (this->pending_chime_ == AlertChimeId::Doorbell) {
@@ -2695,6 +2760,12 @@ void LatterRuntime::play_alert_chime(AlertChimeId chime_id) noexcept {
       rs.alarms.find_my_active) {
     return;
   }
+  const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+  const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+  log_chime_prof_("CHIME_REQ", static_cast<int>(chime_id), static_cast<int>(this->audio_hw_stage_),
+                  static_cast<int>(this->sound_stage_), 0U, sp_st,
+                  this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
+                  this->is_mww_running() ? 1 : 0);
   this->pending_chime_ = chime_id;
   runtime_state().alert.chime_active = true;
   audio_arbitrator().clear_dma_drain_mute();
@@ -2727,6 +2798,12 @@ void LatterRuntime::stop_alert_chime() noexcept {
   }
   const uint32_t now_ms = ::esphome::millis();
   auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
+  const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+  log_chime_prof_("CHIME_STOP", static_cast<int>(this->pending_chime_),
+                  static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
+                  now_ms - this->sound_stage_ms_, sp_st,
+                  this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
+                  pending_chime_cont ? 1 : 0);
   if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
   if (in_chime_stage) this->sound_stage_ = SoundStage::Idle;
   if (pending_chime_cont) this->audio_hw_cont_ = AudioHwCont::None;
@@ -4161,39 +4238,62 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         this->stop_alert_chime();
         return;
       }
-      const bool sound_active =
-          sp_playing || spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]);
-      if (sound_active || (now_ms - this->sound_stage_ms_ >= 1500U)) {
+      const auto &snd_mix = this->mixers_[static_cast<size_t>(MixerSlot::Sound)];
+      const bool sound_active = sp_playing || spk_running_unplayed_(snd_mix);
+      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      if (sound_active || (dt >= 1500U)) {
+        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+        log_chime_prof_("CHIME_WAIT_START_DONE", static_cast<int>(this->pending_chime_),
+                        static_cast<int>(this->audio_hw_stage_),
+                        static_cast<int>(this->sound_stage_), dt, sp_st, snd_mix, this->phys_spk_,
+                        sound_active ? 0 : 1);
         this->sound_stage_ = SoundStage::ChimeWaitClipEnd;
         this->sound_stage_ms_ = now_ms;
       }
       return;
     }
-    case SoundStage::ChimeWaitClipEnd:
+    case SoundStage::ChimeWaitClipEnd: {
       if (this->pending_chime_ == AlertChimeId::Intercom &&
           !intercom_call_state().is_ringing_in()) {
         this->stop_alert_chime();
         return;
       }
-      if (!sp_playing || (now_ms - this->sound_stage_ms_ >= 5000U)) {
+      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      if (!sp_playing || (dt >= 5000U)) {
+        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+        log_chime_prof_("CHIME_CLIP_END", static_cast<int>(this->pending_chime_),
+                        static_cast<int>(this->audio_hw_stage_),
+                        static_cast<int>(this->sound_stage_), dt, sp_st,
+                        this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
+                        sp_playing ? 1 : 0);
         this->sound_stage_ = SoundStage::ChimeWaitMixerDrain;
         this->sound_stage_ms_ = now_ms;
       }
       return;
-    case SoundStage::ChimeWaitMixerDrain:
+    }
+    case SoundStage::ChimeWaitMixerDrain: {
       if (this->pending_chime_ == AlertChimeId::Intercom &&
           !intercom_call_state().is_ringing_in()) {
         this->stop_alert_chime();
         return;
       }
-      if (!spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
-          (now_ms - this->sound_stage_ms_ >= 2500U)) {
+      const auto &snd_mix = this->mixers_[static_cast<size_t>(MixerSlot::Sound)];
+      const bool mix_busy = spk_running_unplayed_(snd_mix);
+      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      if (!mix_busy || (dt >= 2500U)) {
         const auto &prefs = persisted_prefs();
         const auto &rs = runtime_state();
-        if (this->pending_chime_ == AlertChimeId::Intercom &&
-            intercom_call_state().is_ringing_in() &&
-            !prefs.do_not_disturb && !prefs.bedtime_active &&
-            !rs.alarms.ringing && !rs.timers.ringing && !rs.alarms.find_my_active) {
+        const bool repeat_ic =
+            (this->pending_chime_ == AlertChimeId::Intercom) &&
+            intercom_call_state().is_ringing_in() && !prefs.do_not_disturb &&
+            !prefs.bedtime_active && !rs.alarms.ringing && !rs.timers.ringing &&
+            !rs.alarms.find_my_active;
+        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+        log_chime_prof_("CHIME_DRAIN_DONE", static_cast<int>(this->pending_chime_),
+                        static_cast<int>(this->audio_hw_stage_),
+                        static_cast<int>(this->sound_stage_), dt, sp_st, snd_mix, this->phys_spk_,
+                        (mix_busy ? 2 : 0) | (repeat_ic ? 1 : 0));
+        if (repeat_ic) {
           this->sound_stage_ = SoundStage::ChimeIntercomGap;
           this->sound_stage_ms_ = now_ms;
           return;
@@ -4202,6 +4302,7 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         this->sound_stage_ms_ = now_ms;
       }
       return;
+    }
     case SoundStage::ChimeIntercomGap: {
       const auto &prefs = persisted_prefs();
       const auto &rs = runtime_state();
@@ -4214,7 +4315,13 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         return;
       }
       // 1.42 s intercom chime (fully drained out of mixer) + 2.4 s quiet pause between rings
-      if (now_ms - this->sound_stage_ms_ < 2400U) return;
+      const uint32_t dt = now_ms - this->sound_stage_ms_;
+      if (dt < 2400U) return;
+      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+      log_chime_prof_("CHIME_GAP_FIRE", static_cast<int>(this->pending_chime_),
+                      static_cast<int>(this->audio_hw_stage_),
+                      static_cast<int>(this->sound_stage_), dt, sp_st,
+                      this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
       this->run_audio_hw_cont_(AudioHwCont::StartChimeClip);
       return;
     }
@@ -4223,6 +4330,13 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
         if (now_ms - this->sound_stage_ms_ < 260U) return;
       } else {
         if (spk_unplayed_(this->phys_spk_) && (now_ms - this->sound_stage_ms_ < 300U)) return;
+      }
+      {
+        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
+        log_chime_prof_("CHIME_TAIL_DONE", static_cast<int>(this->pending_chime_),
+                        static_cast<int>(this->audio_hw_stage_),
+                        static_cast<int>(this->sound_stage_), now_ms - this->sound_stage_ms_, sp_st,
+                        this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
       }
       this->sound_stage_ = SoundStage::Idle;
       runtime_state().alert.chime_active = false;

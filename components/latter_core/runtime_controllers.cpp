@@ -656,6 +656,12 @@ void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
   prev_intercom_call_state_ = ic.state;
   prev_intercom_call_id_ = ic.call_id;
 
+  if (ic.is_ringing_in() || was_ringing_in) {
+    LATTER_PROF_LOGI("[PROF:AUDIO] event=IC_CALL_PUSH state=%s cid=%s was=%d became=%d pwr=%d",
+                     ic.state.c_str(), ic.call_id.c_str(), was_ringing_in ? 1 : 0,
+                     became_ringing_in ? 1 : 0, runtime_state().nav.display_power_state);
+  }
+
   if (was_ringing_in && !ic.is_ringing_in()) {
     rt.stop_alert_chime();
   }
