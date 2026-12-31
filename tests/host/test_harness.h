@@ -149,6 +149,7 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   bool last_ble_prof_log{false};
   int apply_device_prefs_effects_calls{0};
   int dismiss_notification_calls{0};
+  latter_core::AlertDismissReason last_dismiss_reason{latter_core::AlertDismissReason::Other};
   int toggle_find_my_calls{0};
   int menu_scroll_transition_calls{0};
   int ensure_ui_anim_poller_calls{0};
@@ -289,7 +290,10 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
     last_ble_prof_log = enabled;
   }
   void apply_device_prefs_effects(uint32_t) noexcept override { ++apply_device_prefs_effects_calls; }
-  void dismiss_notification(uint32_t) noexcept override { ++dismiss_notification_calls; }
+  void dismiss_notification(uint32_t, latter_core::AlertDismissReason reason) noexcept override {
+    ++dismiss_notification_calls;
+    last_dismiss_reason = reason;
+  }
   void toggle_find_my(uint32_t) noexcept override { ++toggle_find_my_calls; }
   void menu_scroll_transition(uint32_t) noexcept override { ++menu_scroll_transition_calls; }
   void ensure_ui_anim_poller() noexcept override { ++ensure_ui_anim_poller_calls; }

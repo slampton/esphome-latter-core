@@ -575,6 +575,7 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
                                                  int alert_id) noexcept {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
+  const uint32_t now_ms = ::esphome::millis();
   const auto prio_lvl = parse_alert_priority(priority);
   const bool is_doorbell = !camera_entity.empty() || !camera_url.empty();
   const bool dnd_suppress = should_suppress_alert_in_dnd(
@@ -584,33 +585,62 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
       (rs.nav.display_power_state != 0) &&
       !should_wake_display_for_alert(prefs.notify_wake_policy, prio_lvl, is_doorbell);
   if (dnd_suppress || wake_blocked || (bt_suppress && rs.nav.display_power_state != 0)) {
+    LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_RX id=%d prio=%d dur=%d chime=%d cam=%d pwr=%d "
+                     "res=suppressed(%d/%d/%d)",
+                     alert_id, static_cast<int>(prio_lvl), duration, chime ? 1 : 0,
+                     is_doorbell ? 1 : 0, rs.nav.display_power_state,
+                     dnd_suppress ? 1 : 0, wake_blocked ? 1 : 0, bt_suppress ? 1 : 0);
     if (alert_id > rs.alert.last_seen_alert_id) rs.alert.last_seen_alert_id = alert_id;
     return;
   }
   bool activated = false;
   if (!trigger_alert_banner(title, message, priority, duration, camera_url, alert_id,
-                            ::esphome::millis(), false, rs.alert, camera_entity, chime,
+                            now_ms, false, rs.alert, camera_entity, chime,
                             &activated)) {
+    LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_RX id=%d prio=%d dur=%d chime=%d cam=%d pwr=%d "
+                     "res=dedup",
+                     alert_id, static_cast<int>(prio_lvl), duration, chime ? 1 : 0,
+                     is_doorbell ? 1 : 0, rs.nav.display_power_state);
     return;
   }
   if (!activated) {
+    LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_RX id=%d prio=%d dur=%d chime=%d cam=%d pwr=%d "
+                     "res=queued q=%d",
+                     alert_id, static_cast<int>(prio_lvl), duration, chime ? 1 : 0,
+                     is_doorbell ? 1 : 0, rs.nav.display_power_state, rs.alert.queued_count());
     ui_bridge().mark_dirty_full();
     ui_bridge().schedule_disp_update();
     return;
   }
-  this->preempt_va_for_alert();
-  note_wake_reason(WakeReason::NOTIFY);
-  this->wake_to_active();
+  const bool va_or_ann_active =
+      rs.voice.active || !rs.voice.status_text.empty() || this->is_va_running() ||
+      this->is_local_mp_announcing() || this->va_drain_stage_ != VaDrainStage::Idle ||
+      this->va_flow_stage_ != VaFlowStage::Idle || this->va_restore_pending_;
+  if (va_or_ann_active) {
+    this->preempt_va_for_alert();
+  }
+  if (rs.nav.display_power_state != 0 || !this->panel_is_on()) {
+    note_wake_reason(WakeReason::NOTIFY);
+    this->wake_to_active();
+  } else {
+    display_lifecycle().note_activity(now_ms);
+    this->ensure_ui_anim_poller();
+    this->sync_display_brightness(false);
+    this->apply_power_policy();
+  }
   const bool dnd_chime_suppress = should_suppress_alert_chime_in_dnd(
       prefs.do_not_disturb, static_cast<int>(rs.alert.priority_level), is_doorbell,
       prefs.dnd_allow_critical);
-  if (chime && !bt_suppress && !dnd_chime_suppress && !rs.voice.active && !rs.voice.tts_received) {
+  const bool play_chime =
+      chime && !bt_suppress && !dnd_chime_suppress && !rs.voice.active && !rs.voice.tts_received;
+  if (play_chime) {
     const auto chime_id = resolve_alert_chime(is_doorbell, rs.alert.priority);
     if (chime_id != AlertChimeId::None) {
       this->play_alert_chime(chime_id);
     }
   }
-  if (is_p4_live_doorbell_popup_enabled(persisted_prefs(), cameras_state(), rs.alert)) {
+  const bool live_popup = is_p4_live_doorbell_popup_enabled(persisted_prefs(), cameras_state(), rs.alert);
+  if (live_popup) {
     rs.cameras.doorbell_live_popup_active = true;
     this->sync_camera_stream();
   } else {
@@ -622,6 +652,11 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
       ui_bridge().release_camera_snapshot_art();
     }
   }
+  LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_RX id=%d prio=%d dur=%d chime=%d cam=%d live=%d "
+                   "pwr=%d res=active",
+                   rs.alert.active_alert_id, static_cast<int>(rs.alert.priority_level),
+                   static_cast<int>(rs.alert.duration_ms / 1000U), play_chime ? 1 : 0,
+                   is_doorbell ? 1 : 0, live_popup ? 1 : 0, rs.nav.display_power_state);
   ui_bridge().mark_dirty_full();
   ui_bridge().schedule_disp_update();
 }
@@ -699,7 +734,8 @@ void LatterRuntime::on_boot_button_press() noexcept {
   auto &rs = runtime_state();
   if (rs.alarms.find_my_active || rs.timers.ringing || rs.alarms.ringing || rs.alert.active) {
     if (rs.alert.active) {
-      this->dismiss_notification(now);
+      if (alert_dismiss_grace_active(now, rs.alert.start_ms)) return;
+      this->dismiss_notification(now, AlertDismissReason::Button);
       return;
     }
     (void)handle_device_cmd_dismiss_ringing(now);
@@ -2253,9 +2289,9 @@ void LatterRuntime::apply_device_prefs_effects(uint32_t now_ms) noexcept {
   apply_device_prefs_effects_now(now_ms);
 }
 
-void LatterRuntime::dismiss_notification(uint32_t now_ms) noexcept {
+void LatterRuntime::dismiss_notification(uint32_t now_ms, AlertDismissReason reason) noexcept {
   this->cancel_scheduled_timeout(kTimeoutFetchCamSnapId);
-  dismiss_active_alert_banner(now_ms);
+  dismiss_active_alert_banner(now_ms, reason);
 }
 
 void LatterRuntime::toggle_find_my(uint32_t now_ms) noexcept {
@@ -3364,10 +3400,21 @@ void LatterRuntime::release_screensaver_photo_art() noexcept {
 }
 
 void LatterRuntime::fetch_camera_snapshot() noexcept {
-  this->schedule_timeout(kTimeoutFetchCamSnapId, 80U, [this]() {
+  this->schedule_camera_snapshot_fetch_(80U);
+}
+
+void LatterRuntime::schedule_camera_snapshot_fetch_(uint32_t delay_ms) noexcept {
+  this->schedule_timeout(kTimeoutFetchCamSnapId, delay_ms, [this]() {
     auto &rs = runtime_state();
     const auto &ab = rs.alert;
     if (!can_fetch_online_art_now(rs, true) || !ab.active || ab.camera_url.empty()) return;
+    if (alert_snapshot_fetch_should_defer(
+            this->audio_hw_stage_ != AudioHwStage::Idle,
+            this->sound_stage_ == SoundStage::ChimeWaitPlayStart,
+            ::esphome::millis(), ab.start_ms)) {
+      this->schedule_camera_snapshot_fetch_(60U);
+      return;
+    }
     const bool loaded = this->camera_snapshot_loaded();
     ui_bridge().prepare_online_art_psram_if_cold(loaded);
     if (!can_start_online_art_fetch(loaded)) return;
@@ -3738,7 +3785,8 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
   }
   if (rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active) {
     if (rs.alert.active) {
-      this->dismiss_notification(now_c);
+      if (alert_dismiss_grace_active(now_c, rs.alert.start_ms)) return;
+      this->dismiss_notification(now_c, AlertDismissReason::Button);
       return;
     }
     (void)handle_device_cmd_dismiss_ringing(now_c);
@@ -4646,8 +4694,9 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
 
   if (rs.alert.active) {
     const bool doorbell_talk_busy = intercom_call_busy();
-    if (!doorbell_talk_busy && (now_ms - rs.alert.start_ms >= rs.alert.duration_ms)) {
-      this->dismiss_notification(now_ms);
+    if (!doorbell_talk_busy &&
+        (monotonic_elapsed_ms(now_ms, rs.alert.start_ms) >= rs.alert.duration_ms)) {
+      this->dismiss_notification(now_ms, AlertDismissReason::Timeout);
     }
   }
 

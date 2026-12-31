@@ -23,6 +23,27 @@ enum class AlertChimeId : uint8_t {
   Intercom = 4,
 };
 
+// Guard against stray / PA-EMI touches or button glitches swallowing an incoming alert
+// within the first 750 ms after arrival (explicit Answer / View taps remain immediate).
+inline constexpr uint32_t kAlertDismissGraceMs = 750U;
+// Upper bound for deferring doorbell snapshot HTTP fetch while cold speaker audio starts.
+inline constexpr uint32_t kAlertSnapFetchColdAudioDeferMaxMs = 420U;
+
+inline constexpr bool alert_dismiss_grace_active(uint32_t now_ms, uint32_t start_ms) noexcept {
+  if (start_ms == 0U) return false;
+  const uint32_t diff = static_cast<uint32_t>(now_ms - start_ms);
+  return (diff >= 0x80000000U) || (diff < kAlertDismissGraceMs);
+}
+
+inline constexpr bool alert_snapshot_fetch_should_defer(bool audio_hw_busy, bool chime_wait_start,
+                                                        uint32_t now_ms,
+                                                        uint32_t alert_start_ms) noexcept {
+  if (!audio_hw_busy && !chime_wait_start) return false;
+  if (alert_start_ms == 0U) return false;
+  const uint32_t diff = static_cast<uint32_t>(now_ms - alert_start_ms);
+  return (diff >= 0x80000000U) || (diff < kAlertSnapFetchColdAudioDeferMaxMs);
+}
+
 inline constexpr AlertChimeId resolve_alert_chime(bool is_doorbell, std::string_view priority) noexcept {
   if (is_doorbell) return AlertChimeId::Doorbell;
   if (priority == "critical" || priority == "warning") return AlertChimeId::NotifyUrgent;

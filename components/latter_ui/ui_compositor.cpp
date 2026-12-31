@@ -1543,7 +1543,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
       rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
   in.overlay_occludes_page =
       qa_static_occluding || intercom_call_takeover_active() ||
-      rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      rs.alert.active || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
       rs.voice.wake_word_verifying;
 
   const bool home_or_weather_page =
@@ -1761,7 +1761,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
       rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
   in.overlay_occludes_page =
       qa_static_occluding_250 || intercom_call_takeover_active() ||
-      rs.nav.ota_in_progress || rs.nav.is_hibernating ||
+      rs.alert.active || rs.nav.ota_in_progress || rs.nav.is_hibernating ||
       rs.voice.wake_word_verifying;
   in.latest_fw_version = latest_fw_version;
 

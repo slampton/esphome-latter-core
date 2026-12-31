@@ -135,7 +135,7 @@ void execute_device_command(std::string_view sv_cmd, uint32_t now_ms) {
     rt.start_va();
   } else if (sv_cmd == "dismiss_ringing") {
     if (r.alert.active) {
-      rt.dismiss_notification(now_ms);
+      rt.dismiss_notification(now_ms, AlertDismissReason::Command);
     }
     const auto eff = handle_device_cmd_dismiss_ringing(now_ms);
     if (eff.stop_sound) rt.stop_alarm_sound();
@@ -508,12 +508,19 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
   return true;
 }
 
-void dismiss_active_alert_banner(uint32_t now_ms) {
+void dismiss_active_alert_banner(uint32_t now_ms, AlertDismissReason reason) {
   auto &rs = runtime_state();
   auto &ab = rs.alert;
   auto &rt = latter_runtime();
   auto &ui = ui_bridge();
   const bool was_live_popup = rs.cameras.doorbell_live_popup_active;
+  if (ab.active || ab.active_alert_id > 0) {
+    const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
+    const bool has_cam = !ab.camera_url.empty() || !ab.camera_entity.empty();
+    LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_DISMISS id=%d reason=%s age=%lums cam=%d queued=%d",
+                     ab.active_alert_id, alert_dismiss_reason_name(reason),
+                     static_cast<unsigned long>(age_ms), has_cam ? 1 : 0, ab.queued_count());
+  }
   if (!is_camera_view_active(rs) &&
       (cam_listen_active() || cam_call_active() ||
        (intercom_call_state().is_doorbell() && intercom_call_busy()))) {

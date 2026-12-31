@@ -3462,6 +3462,51 @@ void test_dirty_rect_list_and_xy_scissor() {
   }
 }
 
+void test_alert_overlay_occludes_home_sky_cadence() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  reset_runtime_state();
+  frame_cadence().reset();
+  auto &rs = runtime_state();
+  auto &prefs = persisted_prefs();
+  prefs.weather_background = true;
+  rs.hw_usb_connected = true;
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.home_subpage = HomeSubpage::MAIN;
+  weather_state().condition = "partlycloudy";
+  weather_state().sun_state = "above_horizon";
+  weather_state().temperature = 64.0f;
+
+  bool act = false;
+  LATTER_CHECK(trigger_alert_banner(
+      "Doorbell Ringing", "Visitor at Front Door", "critical", 20,
+      "http://10.0.20.10/api/latter/camera/test?entity_id=camera.front_door",
+      21, 5000U, false, rs.alert, "camera.front_door", true, &act));
+  LATTER_CHECK(act && rs.alert.active && rs.alert.is_critical());
+
+  // Critical alert overlay must occlude Home live weather sky so step_20ms schedules
+  // a full-screen critical pulse frame (never a clipped calm_home_sky_band!).
+  record_ambient_frame_ms(4000U);
+  last_disp_update_end_ms() = 4000U;
+  const auto act20 = frame_cadence().step_20ms(
+      5200U, /*panel_on=*/true, /*wallpaper_loaded=*/false,
+      /*mww_running=*/false, /*va_running=*/false, /*tts_audio_active=*/false,
+      /*speaker_audio_busy=*/false, kHomeActivityRotateMs);
+  LATTER_CHECK(act20.anim_driving_disp);
+  LATTER_CHECK(act20.schedule_anim_full);
+  LATTER_CHECK(!act20.schedule_anim_band);
+
+  // step_250ms must also treat rs.alert.active as occluding Home activity rotations
+  const auto act250 = frame_cadence().step_250ms(
+      8000U, /*wallpaper_loaded=*/false, /*va_running=*/false, "", kHomeActivityRotateMs);
+  LATTER_CHECK(!act250.schedule_band_now && !act250.schedule_activity_rotate);
+
+  frame_cadence().reset();
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -3481,6 +3526,7 @@ void run_ui_layout_compositor_tests() {
   test_remote_compositor_invalidation_and_5s_auto_return();
   test_screensaver_and_clock_minute_rollover();
   test_dirty_rect_list_and_xy_scissor();
+  test_alert_overlay_occludes_home_sky_cadence();
 }
 
 }  // namespace latter_test

@@ -910,7 +910,8 @@ class LatterRuntime final : public ILatterRuntime,
   void trigger_firmware_update() noexcept override;
   void set_ble_profile_logging(bool enabled) noexcept override;
   void apply_device_prefs_effects(uint32_t now_ms) noexcept override;
-  void dismiss_notification(uint32_t now_ms) noexcept override;
+  void dismiss_notification(
+      uint32_t now_ms, AlertDismissReason reason = AlertDismissReason::Other) noexcept override;
   void toggle_find_my(uint32_t now_ms) noexcept override;
   void menu_scroll_transition(uint32_t now_ms) noexcept override;
   void ensure_ui_anim_poller() noexcept override;
@@ -1118,6 +1119,7 @@ class LatterRuntime final : public ILatterRuntime,
 
   static bool spk_unplayed_(const SpeakerAdapter &s) noexcept;
   static bool spk_running_unplayed_(const SpeakerAdapter &s) noexcept;
+  void schedule_camera_snapshot_fetch_(uint32_t delay_ms) noexcept;
 
   const char *device_name_{"latter-device"};
   const char *friendly_name_{"Latter Device"};

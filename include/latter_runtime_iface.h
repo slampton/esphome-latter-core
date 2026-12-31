@@ -27,6 +27,26 @@
 namespace latter_core {
 
 enum class AlertChimeId : uint8_t;
+enum class AlertDismissReason : uint8_t {
+  Other = 0,
+  Timeout = 1,
+  Touch = 2,
+  Button = 3,
+  Command = 4,
+  Showcase = 5,
+};
+
+inline constexpr const char *alert_dismiss_reason_name(AlertDismissReason r) noexcept {
+  switch (r) {
+    case AlertDismissReason::Timeout:  return "timeout";
+    case AlertDismissReason::Touch:    return "touch";
+    case AlertDismissReason::Button:   return "button";
+    case AlertDismissReason::Command:  return "cmd";
+    case AlertDismissReason::Showcase: return "showcase";
+    default:                           return "other";
+  }
+}
+
 enum class HibernateReason : uint8_t { OTHER = 0, CRITICAL = 1, IDLE = 2, KEY = 3, BUTTON = 4 };
 enum class WakeReason : uint8_t { TOUCH = 0, RAISE, CROWN, VOICE, NOTIFY, ALERT, MEDIA, OTHER, COUNT };
 enum class HardwareButtonKind : uint8_t { Action = 0, CrownShort = 1 };
@@ -109,7 +129,8 @@ class ILatterRuntime {
   virtual void trigger_firmware_update() noexcept = 0;
   virtual void set_ble_profile_logging(bool enabled) noexcept = 0;
   virtual void apply_device_prefs_effects(uint32_t now_ms) noexcept = 0;
-  virtual void dismiss_notification(uint32_t now_ms) noexcept = 0;
+  virtual void dismiss_notification(
+      uint32_t now_ms, AlertDismissReason reason = AlertDismissReason::Other) noexcept = 0;
   virtual void toggle_find_my(uint32_t now_ms) noexcept = 0;
   virtual void menu_scroll_transition(uint32_t now_ms) noexcept = 0;
   virtual void ensure_ui_anim_poller() noexcept = 0;
@@ -334,7 +355,7 @@ class NullLatterRuntime : public ILatterRuntime {
   void trigger_firmware_update() noexcept override {}
   void set_ble_profile_logging(bool) noexcept override {}
   void apply_device_prefs_effects(uint32_t) noexcept override {}
-  void dismiss_notification(uint32_t) noexcept override {}
+  void dismiss_notification(uint32_t, AlertDismissReason) noexcept override {}
   void toggle_find_my(uint32_t) noexcept override {}
   void menu_scroll_transition(uint32_t) noexcept override {}
   void ensure_ui_anim_poller() noexcept override {}

@@ -4532,6 +4532,113 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
   reset_runtime_state();
 }
 
+void test_doorbell_alert_dismiss_grace_and_explicit_pill() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Wrap-safe arrival grace & cold-audio snapshot fetch deferral helpers
+  LATTER_CHECK(!alert_dismiss_grace_active(1000U, 0U));
+  LATTER_CHECK(alert_dismiss_grace_active(1000U, 1000U));
+  LATTER_CHECK(alert_dismiss_grace_active(1749U, 1000U));
+  LATTER_CHECK(!alert_dismiss_grace_active(1750U, 1000U));
+  // Unsigned underflow (now_ms trails start_ms by a few ms): stays protected by grace
+  LATTER_CHECK(alert_dismiss_grace_active(995U, 1000U));
+  // uint32_t rollover boundary
+  LATTER_CHECK(alert_dismiss_grace_active(200U, 0xFFFFFE00U));
+  LATTER_CHECK(!alert_dismiss_grace_active(400U, 0xFFFFFE00U));
+
+  LATTER_CHECK(!alert_snapshot_fetch_should_defer(false, false, 1080U, 1000U));
+  LATTER_CHECK(alert_snapshot_fetch_should_defer(true, false, 1080U, 1000U));
+  LATTER_CHECK(alert_snapshot_fetch_should_defer(false, true, 1419U, 1000U));
+  LATTER_CHECK(!alert_snapshot_fetch_should_defer(true, true, 1420U, 1000U));
+  LATTER_CHECK(alert_snapshot_fetch_should_defer(true, false, 995U, 1000U));
+
+  // 2. Path B Snapshot doorbell popup: stray bezel touches NEVER dismiss; explicit Dismiss requires >= 750ms;
+  //    Answer / View work immediately even during the 750ms arrival grace.
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    rs.nav.display_power_state = 0;
+    rs.nav.gui_page = PageId::HOME;
+    cameras_state().records = {
+        CameraRecord{"camera.front_door", "Front Door", "entry",
+                     static_cast<uint16_t>(kCamCapAudio | kCamCapTalkback | kCamCapDoorbell), ""},
+    };
+    bool act = false;
+    LATTER_CHECK(trigger_alert_banner(
+        "Doorbell Ringing", "Visitor at Front Door", "critical", 20,
+        "http://10.0.20.10/api/latter/camera/test?entity_id=camera.front_door",
+        10, 10000U, false, rs.alert, "camera.front_door", true, &act));
+    LATTER_CHECK(act && rs.alert.active && !rs.cameras.doorbell_live_popup_active);
+
+    frame_hits().clear();
+    frame_hits().add_centered_rect(120, SCREEN_H - 46, 100, 40, WidgetId::NOTIF_ANSWER_BTN, kHitTap, 0);
+    frame_hits().add_centered_rect(SCREEN_W - 80, SCREEN_H - 46, 100, 40, WidgetId::NOTIF_DISMISS_BTN, kHitTap, 0);
+
+    // Stray bezel touch during grace (10150ms) and AFTER grace (12000ms) must NOT dismiss Path B camera popup
+    eng.on_touch_down(6, 6, 10150U);
+    eng.on_touch_up(10180U);
+    LATTER_CHECK(rs.alert.active && spy_runtime().dismiss_notification_calls == 0);
+    eng.on_touch_down(6, 6, 12000U);
+    eng.on_touch_up(12030U);
+    LATTER_CHECK(rs.alert.active && spy_runtime().dismiss_notification_calls == 0);
+
+    // Explicit Dismiss pill during arrival grace (10500ms < 10750ms) is ignored
+    eng.on_touch_down(SCREEN_W - 80, SCREEN_H - 46, 10500U);
+    eng.on_touch_up(10530U);
+    LATTER_CHECK(rs.alert.active && spy_runtime().dismiss_notification_calls == 0);
+
+    // Explicit Dismiss pill after arrival grace (10800ms >= 10750ms) dismisses with AlertDismissReason::Touch
+    eng.on_touch_down(SCREEN_W - 80, SCREEN_H - 46, 10800U);
+    eng.on_touch_up(10830U);
+    LATTER_CHECK(spy_runtime().dismiss_notification_calls == 1);
+    LATTER_CHECK(spy_runtime().last_dismiss_reason == AlertDismissReason::Touch);
+
+    // Re-trigger and verify Answer pill works IMMEDIATELY inside the 750ms grace (10100ms)
+    reset_test_spies();
+    LATTER_CHECK(trigger_alert_banner(
+        "Doorbell Ringing", "Visitor at Front Door", "critical", 20,
+        "http://10.0.20.10/api/latter/camera/test?entity_id=camera.front_door",
+        11, 20000U, false, rs.alert, "camera.front_door", true, &act));
+    eng.on_touch_down(120, SCREEN_H - 46, 20100U);
+    eng.on_touch_up(20130U);
+    LATTER_CHECK(!rs.alert.active && rs.nav.gui_page == PageId::CAMERAS);
+    LATTER_CHECK(rs.cameras.tab == CamerasTab::SINGLE);
+    LATTER_CHECK(spy_runtime().dismiss_notification_calls == 0);
+  }
+
+  // 3. Non-camera alert card: tap-anywhere ignored during arrival grace, dismisses after grace
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+    eng.runtime().panel_is_on = true;
+    rs.nav.display_power_state = 0;
+    bool act = false;
+    LATTER_CHECK(trigger_alert_banner(
+        "Laundry Done", "Washer finished", "normal", 15, "", 12, 30000U,
+        false, rs.alert, "", true, &act));
+    frame_hits().clear();
+
+    eng.on_touch_down(20, 20, 30200U);
+    eng.on_touch_up(30230U);
+    LATTER_CHECK(rs.alert.active && spy_runtime().dismiss_notification_calls == 0);
+
+    eng.on_touch_down(20, 20, 30800U);
+    eng.on_touch_up(30830U);
+    LATTER_CHECK(spy_runtime().dismiss_notification_calls == 1);
+    LATTER_CHECK(spy_runtime().last_dismiss_reason == AlertDismissReason::Touch);
+  }
+
+  reset_test_spies();
+  touch_gesture() = TouchGestureState{};
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_touch_engine_tests() {
@@ -4555,6 +4662,7 @@ void run_touch_engine_tests() {
   test_d139_thumb_roll_capture_and_dense_row_halos();
   test_phase3_multitouch_frame_and_pinch_suppression();
   test_phase4_iapp_polymorphism_pinch_and_buttons();
+  test_doorbell_alert_dismiss_grace_and_explicit_pill();
 }
 
 }  // namespace latter_test

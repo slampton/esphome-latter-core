@@ -293,7 +293,7 @@ inline void finish_showcase_effects(uint32_t now_ms,
   auto &rt = latter_runtime();
   auto &ui = ui_bridge();
   if (dismiss_notification) {
-    rt.dismiss_notification(now_ms);
+    rt.dismiss_notification(now_ms, AlertDismissReason::Showcase);
   }
   if (apply_theme) {
     ui.apply_theme_preset(now_ms);
@@ -415,7 +415,7 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
     rs.showcase.silent_alarm = false;
     if (rs.alert.active) {
       rs.alert.active = false;
-      latter_runtime().dismiss_notification(now_ms);
+      latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Showcase);
     }
   };
 

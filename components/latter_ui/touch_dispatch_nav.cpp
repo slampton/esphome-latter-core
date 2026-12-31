@@ -716,7 +716,7 @@ void TouchGestureEngine::teardown_before_remote_nav_(DeviceRuntimeState &rs,
   rs.showcase.music_hud_lock = false;
   if (rs.alert.active) {
     rs.alert.active = false;
-    latter_runtime().dismiss_notification(now_ms);
+    latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Command);
   }
   reset_common_nav_fields(rs, now_ms);
 }
@@ -1195,33 +1195,45 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
       return;
     }
     if (nwid == WidgetId::NOTIF_DISMISS_BTN) {
+      if (alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) return;
       rs.cameras.doorbell_live_popup_active = false;
       if (intercom_call_busy()) {
         latter_runtime().intercom_hangup_call(now_ms);
       }
       latter_runtime().stop_camera_stream();
-      latter_runtime().dismiss_notification(now_ms);
+      latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
     }
     return;
   }
 
-  if (is_cam_notif && (nwid == WidgetId::NOTIF_ANSWER_BTN ||
-                       nwid == WidgetId::NOTIF_VIEW_BTN)) {
-    const std::string focus_ent = rs.alert.camera_entity;
-    const bool want_listen = (nwid == WidgetId::NOTIF_ANSWER_BTN);
-    rs.alert.active = false;
-    rs.cameras.doorbell_live_popup_active = false;
-    rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-    leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-    latter_runtime().sync_audio_hw(kHwHintNone);
-    enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
-    mark_dirty_full();
-    rt.schedule_disp();
+  if (is_cam_notif) {
+    if (nwid == WidgetId::NOTIF_ANSWER_BTN || nwid == WidgetId::NOTIF_VIEW_BTN) {
+      const std::string focus_ent = rs.alert.camera_entity;
+      const bool want_listen = (nwid == WidgetId::NOTIF_ANSWER_BTN);
+      rs.alert.active = false;
+      rs.cameras.doorbell_live_popup_active = false;
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+      latter_runtime().sync_audio_hw(kHwHintNone);
+      enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
+      mark_dirty_full();
+      rt.schedule_disp();
+      return;
+    }
+    // Match Path A: camera/doorbell popups require an explicit Dismiss pill tap (with post-arrival
+    // grace) so stray bezel / PA-EMI contacts cannot silently swallow an incoming doorbell alert.
+    if (nwid == WidgetId::NOTIF_DISMISS_BTN &&
+        !alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
+      rs.cameras.doorbell_live_popup_active = false;
+      latter_runtime().stop_camera_stream();
+      latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
+    }
     return;
   }
+  if (alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) return;
   rs.cameras.doorbell_live_popup_active = false;
   latter_runtime().stop_camera_stream();
-  latter_runtime().dismiss_notification(now_ms);
+  latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
 }
 
 bool TouchGestureEngine::handle_tap_nav_and_takeovers_(

@@ -1352,7 +1352,8 @@ bool publish_display_state_if_changed(bool time_valid, int hour);
 void reconcile_deferred_remote_config_on_exit(uint32_t now_ms);
 bool reconcile_bedtime_schedule_hour(bool time_valid, int hour, uint32_t now_ms,
                                      bool queue_prefs_effects = true);
-void dismiss_active_alert_banner(uint32_t now_ms);
+void dismiss_active_alert_banner(uint32_t now_ms,
+                                 AlertDismissReason reason = AlertDismissReason::Other);
 void commit_menu_scroll_target();
 
 struct CoreStoreFootprint {
