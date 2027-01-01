@@ -321,7 +321,7 @@ inline bool compute_vol_ppa_rect(int cx, int cy, float eff_r,
 // Separable row-memoized Q16 CPU bilinear upscale for Nebula (non-PPA panels).
 // Vertical interpolation runs once per scanline across visible grid columns into internal-SRAM
 // scratch; horizontal loop steps per-grid-cell intervals, skipping dark spans without touching pal_hw.
-LATTER_NOINLINE void upscale_nebula_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy, float eff_r,
+LATTER_HOT_PIXEL LATTER_NOINLINE void upscale_nebula_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy, float eff_r,
                                         const uint8_t *g_lum, const uint8_t *g_chr,
                                         const uint16_t *pal_hw) noexcept {
   constexpr int N = kVolGridN;
@@ -452,7 +452,7 @@ LATTER_NOINLINE void upscale_nebula_cpu(Rgb565Surface &it, uint16_t *fb, int cx,
 // Separable row-memoized Q16 CPU bilinear upscale for Solaris corona/aurora (non-PPA panels).
 // Splits each scanline around the opaque photosphere disc (zero per-pixel dx^2+dy^2 test) and
 // hoists display endian mode outside the inner pixel loop.
-LATTER_NOINLINE void upscale_solaris_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy,
+LATTER_HOT_PIXEL LATTER_NOINLINE void upscale_solaris_cpu(Rgb565Surface &it, uint16_t *fb, int cx, int cy,
                                          float r_outer, float r_star,
                                          const uint8_t *g_solar, const uint8_t *g_aurora,
                                          const uint16_t *halo_raw, const uint16_t *em_raw) noexcept {
@@ -516,9 +516,17 @@ LATTER_NOINLINE void upscale_solaris_cpu(Rgb565Surface &it, uint16_t *fb, int cx
 
     auto write_raw = [&](int px, uint16_t raw_px) noexcept {
       if (row != nullptr) {
-        if (endian_mode == 1 || endian_mode < 0) row[px] = raw_px;
-        else if (endian_mode == 2) row[px] = bswap16_u16(raw_px);
-        else row[px] = encode_hw_rgb565_raw(raw_px);
+        if constexpr (kFixedFrameEndianMode == 1) {
+          row[px] = raw_px;
+        } else if constexpr (kFixedFrameEndianMode == 2) {
+          row[px] = bswap16_u16(raw_px);
+        } else if (endian_mode == 1 || endian_mode < 0) {
+          row[px] = raw_px;
+        } else if (endian_mode == 2) {
+          row[px] = bswap16_u16(raw_px);
+        } else {
+          row[px] = encode_hw_rgb565_raw(raw_px);
+        }
       } else {
         fast_pixel(it, px, py, rgb565_hw_to_uicolor(encode_hw_rgb565_raw(raw_px)));
       }
@@ -618,7 +626,7 @@ LATTER_NOINLINE void upscale_solaris_cpu(Rgb565Surface &it, uint16_t *fb, int cx
 // ==============================================================================
 // Profile 0: "Nebula" (Volumetric Ionization Nursery · 360° Light-Echo · PPA/Q16)
 // ==============================================================================
-void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &b = va_vol_buffers();
   if (!ensure_nebula_luts(b)) return;
 
@@ -971,7 +979,7 @@ void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc) {
 // ==============================================================================
 // Profile 1: "Solaris" (Jewel Core + Organic Plumes + Localized Flares · PPA/Q16)
 // ==============================================================================
-void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &b = va_vol_buffers();
   if (!ensure_solaris_luts(b)) return;
 

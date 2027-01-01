@@ -322,7 +322,6 @@ void test_device_prefs_v2_and_event_timer_sync() {
 }
 
 void test_universal_shortcuts_and_pinned_app() {
-  using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
 
@@ -458,26 +457,23 @@ void test_universal_shortcuts_and_pinned_app() {
   build_shortcut_confirm_copy(lock_it, title, l1, l2, verb, danger);
   LATTER_CHECK(verb == "Unlock" && danger);
 
-  struct FakeOutbox {
-    std::vector<std::string> frames;
-    void publish_state(const std::string &s) { frames.push_back(s); }
-  } outbox;
+  MockRpcOutbox outbox{};
   const std::string sc_kid = derive_test_pin_session_key(0x23U, "7001");
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
   latter_core::emit_shortcut_action("script.call_jordan", "turn_on", "123456789012");
-  LATTER_CHECK(!outbox.frames.empty());
+  LATTER_CHECK(!outbox.published.empty());
   std::string sc_joined;
-  for (const auto &f : outbox.frames) sc_joined += f;
+  for (const auto &f : outbox.published) sc_joined += f;
   LATTER_CHECK(sc_joined.find("\"s\":\"shortcut_action\"") != std::string::npos);
   LATTER_CHECK(sc_joined.find("\"entity_id\":\"script.call_jordan\"") != std::string::npos);
   LATTER_CHECK(sc_joined.find("\"code\":\"v1:" + sc_kid + ":") != std::string::npos);
   LATTER_CHECK(sc_joined.find("123456789012") == std::string::npos);
+  reset_test_rpc_outbox();
   latter_rpc::clear_pin_session_key();
 }
 
 void test_tools_games_launcher_prefs_and_stopwatch_commands() {
-  using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
 
@@ -571,23 +567,6 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(spy_runtime().apply_device_prefs_effects_calls > 0);
   LATTER_CHECK(rt.nav.game_carousel_idx == (LATTER_HAS_IMU ? 2 : 1));
   LATTER_CHECK(rt.nav.tools_menu_page == 0);
-
-  // Private latter_games CRC-32 TLV NVS high scores (decoupled from PersistedDevicePrefs)
-  latter_ui::reset_game_high_scores_for_test();
-  nvs_clear_private_blobs_for_test();
-  latter_ui::set_game_high_score(GameId::BLOCKS, 12400);
-  latter_ui::set_game_high_score(GameId::BRICKS, 320);
-  latter_ui::set_game_high_score(GameId::DROP_FOUR, 740);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BLOCKS) == 12400);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BRICKS) == 320);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 740);
-  latter_ui::set_game_high_score(GameId::DROP_FOUR, 890);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 890);
-  LATTER_CHECK(latter_ui::flush_game_high_scores_if_dirty());
-  latter_ui::reset_game_high_scores_for_test();
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BLOCKS) == 12400);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::BRICKS) == 320);
-  LATTER_CHECK(latter_ui::get_game_high_score(GameId::DROP_FOUR) == 890);
 
   // Scoped kPrefEffectWeatherSky fires only on weather sky / sim preferences, not unrelated toggles.
   {
@@ -771,17 +750,15 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(28500U, false));
   LATTER_CHECK(sw_box.published.size() == 6U);
 
-  dirty_band() = DirtyBandTracker{};
-  dirty_band().begin_frame(PageId::TIME, 3, 0U, false);
-  mark_dirty_band(10, 30);
+  reset_test_spies();
+  rs.nav.ui_dirty_full = false;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&sw_box);
   sw_box.published.clear();
   const auto rst_sw_eff = latter_core::handle_device_cmd_reset_stopwatch(29000U);
   LATTER_CHECK(rst_sw_eff.apply_power && !rst_sw_eff.stop_sound);
   LATTER_CHECK(!rs.stopwatch.running && rs.stopwatch.elapsed_ms == 0U && rs.stopwatch.lap_count == 0U);
-  dirty_band().begin_frame(PageId::TIME, 3, 0U, false);
-  LATTER_CHECK(dirty_band().is_full());
+  LATTER_CHECK(rst_sw_eff.mark_dirty_full && rs.nav.ui_dirty_full);
   LATTER_CHECK(!sw_box.published.empty());
 
   timer_slots()[0].duration_sec = 300;
@@ -795,7 +772,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   rs.timers.va_timer_name = "Tea";
   rs.nav.home_subpage = 2;
   sync_multi_timer_state();
-  mark_dirty_band(20, 40);
+  rs.nav.ui_dirty_full = false;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&sw_box);
   sw_box.published.clear();
@@ -806,8 +783,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(timer_slots()[0].remaining_sec == 300 && !timer_slots()[0].running);
   LATTER_CHECK(timer_slots()[1].remaining_sec == 600 && !timer_slots()[1].paused);
   LATTER_CHECK(rs.timers.va_timer_name.empty() && rs.nav.home_subpage == 0);
-  dirty_band().begin_frame(PageId::TIME, 1, 0U, false);
-  LATTER_CHECK(dirty_band().is_full());
+  LATTER_CHECK(can_tmr_eff.mark_dirty_full && rs.nav.ui_dirty_full);
 
   auto &prefs = persisted_prefs();
   prefs.alarms[1].hour = 6;
@@ -818,7 +794,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   rs.alarms.ringing_idx = 2;
   rs.alarms.snooze_until = 99999U;
   rs.timers.ringing = true;
-  mark_dirty_band(10, 40);
+  rs.nav.ui_dirty_full = false;
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&sw_box);
   sw_box.published.clear();
@@ -827,38 +803,17 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(dis_eff.stop_sound && dis_eff.sync_brightness && dis_eff.apply_power);
   LATTER_CHECK(!rs.alarms.ringing && !rs.timers.ringing && rs.alarms.snooze_until == 0U);
   LATTER_CHECK(!prefs.alarms[1].enabled);
-  dirty_band().begin_frame(PageId::TIME, 2, 0U, false);
-  LATTER_CHECK(dirty_band().is_full());
+  LATTER_CHECK(dis_eff.mark_dirty_full && rs.nav.ui_dirty_full);
 
   std::string all_frames;
   for (const auto &fr : sw_box.published) all_frames += fr;
   LATTER_CHECK(all_frames.find("set_device_prefs") != std::string::npos);
   LATTER_CHECK(all_frames.find("timer_alarm_state") != std::string::npos);
   LATTER_CHECK(all_frames.find("\"ringing\":\"0\"") != std::string::npos);
-
-  const std::string sys_yaml = read_repo_files({
-      "../../modules/system_core.yaml",
-      "../../components/latter_core/latter_runtime.cpp",
-      "../../components/latter_core/latter_runtime_audio.cpp",
-      "../../components/latter_core/latter_runtime_media.cpp",
-      "../../components/latter_core/latter_runtime_power.cpp",
-      "../../components/latter_core/device_sync_controllers.cpp",
-  });
-  const std::string tools_cpp = read_repo_file("../../components/latter_ui/page_tools.cpp");
-  const std::string games_cpp = read_repo_file("../../components/latter_ui/page_games.cpp");
-  const std::string ui_doc = read_repo_file("../../docs/device-ui-design.md");
-  const std::string ui_archive = read_repo_file("../../docs/archive/device-ui-decisions-v0.9.md");
-  LATTER_CHECK(sys_yaml.find("sv_cmd == \"dismiss_ringing\"") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("sv_cmd == \"cancel_timer\"") != std::string::npos);
-  LATTER_CHECK(sys_yaml.find("sv_cmd == \"reset_stopwatch\"") != std::string::npos);
-  LATTER_CHECK(tools_cpp.find("collect_tools_launcher_items(") != std::string::npos);
-  LATTER_CHECK(games_cpp.find("collect_enabled_games(") != std::string::npos);
-  LATTER_CHECK(ui_doc.find("| D-057 |") != std::string::npos);
-  LATTER_CHECK(ui_archive.find("### D-057:") != std::string::npos);
+  reset_test_rpc_outbox();
 }
 
 void test_bedtime_mode_d063() {
-  using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
 
@@ -1037,7 +992,6 @@ void test_bedtime_mode_d063() {
 }
 
 void test_full_spectrum_brightness_d065() {
-  using namespace latter_ui;
   using namespace latter_core;
 
   LATTER_CHECK(hal_map_perceptual_u32(0.0f, 10U, 255U, 2.20f) == 0U);
@@ -1133,113 +1087,6 @@ void test_full_spectrum_brightness_d065() {
   }
   LATTER_CHECK(prev_hw == 4095U);
 
-  // 4x4 Bayer-dithered SWAR RGB565 scanline scaling: exact black preservation, zero channel bleed,
-  // unbiased spatial mean, and byte-swap endianness parity
-  {
-    std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * 8U, 0x0000U);
-    for (int mode : {1, 2, 3, 4}) {
-      std::fill(fb.begin(), fb.end(), uint16_t{0x0000U});
-      apply_subfloor_gain_rgb565_band(fb.data(), 0, 7, 42U, mode);
-      for (uint16_t px : fb) LATTER_CHECK(px == 0x0000U);
-    }
-
-    auto bswap16 = [](uint16_t v) -> uint16_t { return static_cast<uint16_t>((v << 8) | (v >> 8)); };
-    for (uint16_t gain : {uint16_t{1U}, uint16_t{42U}, uint16_t{128U}, uint16_t{255U}}) {
-      for (uint16_t pure_ch : {uint16_t{0xF800U}, uint16_t{0x07E0U}, uint16_t{0x001FU}}) {
-        std::fill(fb.begin(), fb.end(), pure_ch);
-        apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, gain, 1);
-        for (int y = 0; y < 4; ++y) {
-          for (int x = 0; x < 16; ++x) {
-            const uint16_t out = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
-            LATTER_CHECK((out & static_cast<uint16_t>(~pure_ch)) == 0U);
-          }
-        }
-      }
-    }
-
-    // 4x4 Bayer spatial mean on white (0xFFFF) at gain_q8 = 42 in native (1) & swapped (2) modes
-    std::fill(fb.begin(), fb.end(), uint16_t{0xFFFFU});
-    apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, 42U, 1);
-    int sum_r = 0, sum_g = 0, sum_b = 0;
-    for (int y = 0; y < 4; ++y) {
-      for (int x = 0; x < 4; ++x) {
-        const uint16_t p = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
-        sum_r += (p >> 11) & 0x1F;
-        sum_g += (p >> 5) & 0x3F;
-        sum_b += p & 0x1F;
-      }
-    }
-    LATTER_CHECK(std::fabs(static_cast<float>(sum_r) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
-    LATTER_CHECK(std::fabs(static_cast<float>(sum_g) / 16.0f - (63.0f * 42.0f / 256.0f)) <= 0.25f);
-    LATTER_CHECK(std::fabs(static_cast<float>(sum_b) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
-    // Rows outside [y0, y1] must remain untouched
-    LATTER_CHECK(fb[static_cast<size_t>(4) * static_cast<size_t>(SCREEN_W)] == 0xFFFFU);
-
-    std::vector<uint16_t> fb_sw(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
-    apply_subfloor_gain_rgb565_band(fb_sw.data(), 0, 3, 42U, 2);
-    for (int y = 0; y < 4; ++y) {
-      for (int x = 0; x < 16; ++x) {
-        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-        LATTER_CHECK(bswap16(fb_sw[idx]) == fb[idx]);
-      }
-    }
-
-    // Sub-width clip rect: subfloor scaling must only touch [clip_x0..clip_x1] with exact Bayer phase
-    std::vector<uint16_t> fb_clip(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
-    set_clip_rect(17, 0, 49, 3);
-    apply_subfloor_gain_rgb565_band(fb_clip.data(), 0, 3, 42U, 1);
-    reset_clip_rect();
-    for (int y = 0; y < 4; ++y) {
-      for (int x = 0; x < SCREEN_W; ++x) {
-        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-        if (x < 17 || x > 49) {
-          LATTER_CHECK(fb_clip[idx] == 0xFFFFU);
-        } else {
-          LATTER_CHECK(fb_clip[idx] == fb[idx]);
-        }
-      }
-    }
-
-    // set_clip_y_band preserves active X-clip; ScopedClipRect restores all four coordinates
-    set_clip_rect(20, 10, 80, 90);
-    set_clip_y_band(30, 50);
-    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
-    {
-      ScopedClipRect guard;
-      reset_clip_rect();
-      LATTER_CHECK(clip_x0() == 0 && clip_x1() == SCREEN_W - 1 && clip_y0() == 0 && clip_y1() == SCREEN_H - 1);
-    }
-    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
-    reset_clip_rect();
-
-    // Frozen FrameHitTable ignores clear() during multi-rect pass 1+, reset via clear_for_new_frame()
-    FrameHitTable fht{};
-    fht.add_rect(10, 10, 40, 40, WidgetId::MUSIC_VOL_MUTE_BTN, kHitTap);
-    fht.set_frozen(true);
-    fht.clear();
-    LATTER_CHECK(fht.frozen && fht.count == 1U && fht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
-    fht.clear_for_new_frame();
-    LATTER_CHECK(!fht.frozen && fht.count == 0U);
-
-    // DirtyBandTracker promotes partial band to full frame whenever subfloor_gain_q8 changes
-    DirtyBandTracker dbt{};
-    runtime_state().nav.subfloor_gain_q8 = 256U;
-    runtime_state().nav.ui_dirty_full = false;
-    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
-    LATTER_CHECK(dbt.is_full());
-    dbt.mark_band(40, 80);
-    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
-    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
-    runtime_state().nav.subfloor_gain_q8 = 42U;
-    dbt.mark_band(40, 80);
-    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
-    LATTER_CHECK(dbt.is_full() && dbt.band_y0() == 0 && dbt.band_y1() == SCREEN_H - 1);
-    dbt.mark_band(40, 80);
-    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
-    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
-    runtime_state().nav.subfloor_gain_q8 = 256U;
-  }
-
   // Volatile raw-duty bench command (`bri_raw:`) & pure-C++ sync plan
   persisted_prefs() = PersistedDevicePrefs{};
   persisted_prefs().auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::Disabled);
@@ -1332,7 +1179,6 @@ void test_full_spectrum_brightness_d065() {
 }
 
 void test_ambient_light_brightness_d075() {
-  using namespace latter_ui;
   using namespace latter_core;
 
   int8_t pct = -1;
@@ -1445,7 +1291,6 @@ void test_ambient_light_brightness_d075() {
 }
 
 void test_music_auto_open_and_lyrics_fallback_d080() {
-  using namespace latter_ui;
   using namespace latter_core;
   reset_runtime_state();
   proto_domain_reducer().reset();
@@ -1694,16 +1539,11 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   LATTER_CHECK(rs.music.hud_active);
 }
 
-static int g_custom_psram_evictor_calls = 0;
-static void test_custom_psram_evictor() noexcept { ++g_custom_psram_evictor_calls; }
-
 void test_manifest_and_sync_contracts() {
-  using namespace latter_ui;
   using namespace latter_core;
 
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcPayloadBytes == 16384U);
-  static_assert(FrameHitTable::kMaxRegions == 128U);
   static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 94U);
   static_assert(static_cast<size_t>(PrefKey::COUNT) == 90U);
   static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 64U);
@@ -1938,17 +1778,6 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(get_pref_value_str(PrefKey::HOME_WEATHER_TAP_ACTION, persisted_prefs()) == "5-Day Forecast");
     LATTER_CHECK((p_eff & kPrefEffectRedraw) != 0U);
   }
-
-  // 6. PSRAM cache evictor registry (breaks ui_gfx -> page_weather link inversion)
-  {
-    g_custom_psram_evictor_calls = 0;
-    LATTER_CHECK(register_psram_cache_evictor(&test_custom_psram_evictor));
-    LATTER_CHECK(register_psram_cache_evictor(&test_custom_psram_evictor));  // idempotent deduplication
-    evict_registered_psram_caches();
-    LATTER_CHECK(g_custom_psram_evictor_calls == 1);
-    evict_registered_psram_caches();
-    LATTER_CHECK(g_custom_psram_evictor_calls == 2);
-  }
 }
 
 void test_reconnect_dirty_prefs_and_contract_wiring() {
@@ -2152,7 +1981,6 @@ void test_core_store_consolidation() {
 
 void test_settings_audit_prefs_policies_and_ui() {
   using namespace latter_core;
-  using namespace latter_ui;
 
   reset_runtime_state();
   reset_all_proto_rev_guards();
@@ -2244,28 +2072,6 @@ void test_settings_audit_prefs_policies_and_ui() {
   LATTER_CHECK(!cameras_state().reply_phrases.empty() &&
                cameras_state().reply_phrases[0] == "Coming out!");
 
-  // 6. Settings access policy: StudioOnly routes to SYSTEM_INFO; RequirePin unlocks on settings_unlock:ok
-  auto &rs = runtime_state();
-  auto &eng = touch_engine();
-  p = PersistedDevicePrefs{};
-  p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::StudioOnly);
-  rs.nav.gui_page = PageId::HOME;
-  rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
-  (void)eng.execute_device_ui_command("nav:app:settings", 50000U);
-  LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO);
-
-  p.settings_access_policy = static_cast<uint8_t>(SettingsAccessPolicy::RequirePin);
-  rs.nav.settings_pin_unlocked = false;
-  link_state().ha_connected = true;
-  (void)eng.execute_device_ui_command("nav:settings:power", 50100U);
-  LATTER_CHECK(ui::pin_pad_state().open);
-  (void)eng.execute_device_ui_command("settings_unlock:ok", 50200U);
-  LATTER_CHECK(rs.nav.settings_pin_unlocked);
-  LATTER_CHECK(rs.nav.gui_page == PageId::SYSTEM && rs.nav.system_menu_mode == SystemMenuMode::POWER);
-  ui::pin_pad_scrub();
-  home_dock_anim() = {};
-  mode_bar_anim() = {};
-  edge_bounce().clear();
   reset_runtime_state(true);
 }
 

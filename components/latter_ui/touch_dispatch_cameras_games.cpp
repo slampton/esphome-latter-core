@@ -339,8 +339,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
   };
 
   if (rs.cameras.quick_reply_open) {
-    std::vector<std::string> replies;
-    const int reply_cnt = resolved_doorbell_reply_phrases(cs, replies);
+    const int reply_cnt = touch_detail::doorbell_reply_phrase_count(cs);
     const int active_cam_idx =
         (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
             ? pinned_idx
@@ -364,7 +363,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
         rs.cameras.hud_active = true;
         rs.cameras.hud_timer = now_rel;
         rs.intercom.cam_action = "quick_reply";
-        rs.intercom.cam_message = replies[static_cast<size_t>(r_idx)];
+        rs.intercom.cam_message = touch_detail::doorbell_reply_phrase_cstr(cs, r_idx);
         cam_intercom_status() = "REPLY SENT";
         rs.intercom.cam_status_ms = now_rel;
         latter_runtime().intercom_quick_reply(rs.intercom.cam_message, now_rel);
@@ -419,8 +418,7 @@ bool TouchGestureEngine::handle_tap_cameras_games_(
       }
     }
   } else if (rs.cameras.tab == CamerasTab::CAROUSEL) {
-    std::vector<int> car;
-    const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
+    const int car_cnt = touch_detail::count_carousel_cameras(cams.data(), c_total);
     if (wid == WidgetId::CAM_VIDEO_TAP &&
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       rs.cameras.hud_active = !rs.cameras.hud_active;

@@ -232,7 +232,7 @@ inline bool col_in_clip_rect(int x) {
   return x >= active_clip_x0_ref() && x <= active_clip_x1_ref();
 }
 
-static constexpr uint8_t kBayer4[4][4] = {
+inline constexpr uint8_t kBayer4[4][4] = {
     {0, 8, 2, 10},
     {12, 4, 14, 6},
     {3, 11, 1, 9},
@@ -247,7 +247,7 @@ inline constexpr uint32_t bswap16x2_u32(uint32_t w) noexcept {
 // G6 pre-shifted by 5) — mathematically identical to 3-channel scalar Q8 blending with zero
 // clamping branches, zero per-pixel array lookups, and 32-bit aligned PSRAM pair bursts.
 template <int Mode>
-inline uint16_t blend_swar_q8_px(uint16_t hw, uint32_t inv, uint32_t base_rb, uint32_t base_g_s5) noexcept {
+LATTER_ALWAYS_INLINE uint16_t blend_swar_q8_px(uint16_t hw, uint32_t inv, uint32_t base_rb, uint32_t base_g_s5) noexcept {
   const uint16_t p = decode_hw_rgb565_mode<Mode>(hw);
   const uint32_t rb = (static_cast<uint32_t>(p & 0xF800U) << 5) | static_cast<uint32_t>(p & 0x001FU);
   const uint32_t rb_sum = base_rb + rb * inv;
@@ -259,7 +259,7 @@ inline uint16_t blend_swar_q8_px(uint16_t hw, uint32_t inv, uint32_t base_rb, ui
 }
 
 template <int Mode>
-inline uint16_t blend_black_q8_px(uint16_t hw, uint32_t inv) noexcept {
+LATTER_ALWAYS_INLINE uint16_t blend_black_q8_px(uint16_t hw, uint32_t inv) noexcept {
   return blend_swar_q8_px<Mode>(hw, inv, (128U << 16) | 128U, 128U << 5);
 }
 
@@ -279,7 +279,7 @@ inline void fast_pixel(DisplayT &it, int x, int y, UiColor c) {
   it.draw_pixel_at(x, y, c);
 }
 
-inline void fill_hw16_span(uint16_t *dst, int len, uint16_t hw) noexcept {
+LATTER_ALWAYS_INLINE void fill_hw16_span(uint16_t *dst, int len, uint16_t hw) noexcept {
   if (len <= 0) return;
   if ((reinterpret_cast<uintptr_t>(dst) & 2U) != 0U) {
     *dst++ = hw;
@@ -1032,21 +1032,31 @@ inline void blit_rgb565_scanline(DisplayT &it, int start_x, int y, int span_w,
   uint16_t *fb = active_frame_buf16();
   if (fb != nullptr) {
     uint16_t *dst = fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(start_x);
-    const int mode = active_frame_endian_mode();
-    if (mode == 1 || mode < 0) {
+    if constexpr (kFixedFrameEndianMode == 1) {
       std::memcpy(dst, row_buf, static_cast<size_t>(span_w) * sizeof(uint16_t));
       return;
-    }
-    if (mode == 2) {
+    } else if constexpr (kFixedFrameEndianMode == 2) {
       for (int i = 0; i < span_w; i++) {
         dst[i] = bswap16_u16(row_buf[i]);
       }
       return;
+    } else {
+      const int mode = active_frame_endian_mode();
+      if (mode == 1 || mode < 0) {
+        std::memcpy(dst, row_buf, static_cast<size_t>(span_w) * sizeof(uint16_t));
+        return;
+      }
+      if (mode == 2) {
+        for (int i = 0; i < span_w; i++) {
+          dst[i] = bswap16_u16(row_buf[i]);
+        }
+        return;
+      }
+      for (int i = 0; i < span_w; i++) {
+        dst[i] = encode_hw_rgb565_raw(row_buf[i]);
+      }
+      return;
     }
-    for (int i = 0; i < span_w; i++) {
-      dst[i] = encode_hw_rgb565_raw(row_buf[i]);
-    }
-    return;
   }
 
   int i = 0;

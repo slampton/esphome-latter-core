@@ -944,8 +944,7 @@ bool TouchGestureEngine::handle_tap_system_tools_(
     } else if (rs.nav.remote_subpage == RemoteSubpage::DEVICES) {
       if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
           touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        std::vector<int> other_slots;
-        const int other_count = collect_other_remote_slots(act_slot, other_slots);
+        const int other_count = touch_detail::count_other_remote_slots(act_slot);
         const int per_pg = remote_devices_grid_per_page();
         const int max_pg = std::max(0, (other_count - 1) / per_pg);
         remote_control_page() = std::clamp(

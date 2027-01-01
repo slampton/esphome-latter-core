@@ -304,12 +304,14 @@ bool firmware_rolled_back() {
 void pm_log_profile() {
   PmProfileSnapshot snap{};
   if (!pm_take_profile_snapshot(snap, /*clear_dump_pending=*/false)) return;
-  static uint32_t last_ms = 0, last_slept_us = 0, last_sleeps = 0, last_gpio = 0, last_synth = 0, last_dump_ms = 0;
+  static uint32_t last_ms = 0, last_sleeps = 0, last_gpio = 0, last_synth = 0, last_dump_ms = 0;
+  static uint64_t last_slept_us = 0;
   const uint32_t now_ms = esphome::millis();
   uint32_t permille = 0;
-  if (last_ms != 0 && now_ms != last_ms) {
-    permille = (snap.slept_us - last_slept_us) / (now_ms - last_ms);
-    if (permille > 1000U) permille = 1000U;
+  if (last_ms != 0 && now_ms != last_ms && snap.slept_us >= last_slept_us) {
+    const uint64_t raw_permille =
+        (snap.slept_us - last_slept_us) / static_cast<uint64_t>(now_ms - last_ms);
+    permille = (raw_permille > 1000ULL) ? 1000U : static_cast<uint32_t>(raw_permille);
   }
   LATTER_PROF_LOGI("[PROF:PM] lock=%s ls=%lu.%lu%% sleeps=%lu gpio_wakes=%lu synth=%lu arm=0x%02lx loop=%lums",
                    snap.awake ? "held" : "released", static_cast<unsigned long>(permille / 10U),

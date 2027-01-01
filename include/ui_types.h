@@ -68,11 +68,11 @@ namespace AreaSubpage {
   static constexpr int MORE_CATEGORIES = 3;
 }  // namespace AreaSubpage
 
-// Trigonometric & Circular Clipping Lookup Tables (.rodata Flash)
-static constexpr float PI_F = 3.14159265358979323846f;
-static constexpr float HALF_PI_F = 1.57079632679489661923f;
+// Trigonometric & Circular Clipping Lookup Tables (.rodata Flash — single COMDAT instance)
+inline constexpr float PI_F = 3.14159265358979323846f;
+inline constexpr float HALF_PI_F = 1.57079632679489661923f;
 
-static constexpr float DIAL_SIN[60] = {
+inline constexpr float DIAL_SIN[60] = {
   0.000000f, 0.104528f, 0.207912f, 0.309017f, 0.406737f, 0.500000f,
   0.587785f, 0.669131f, 0.743145f, 0.809017f, 0.866025f, 0.913545f,
   0.951057f, 0.978148f, 0.994522f, 1.000000f, 0.994522f, 0.978148f,
@@ -85,7 +85,7 @@ static constexpr float DIAL_SIN[60] = {
   -0.587785f, -0.500000f, -0.406737f, -0.309017f, -0.207912f, -0.104528f
 };
 
-static constexpr float DIAL_COS[60] = {
+inline constexpr float DIAL_COS[60] = {
   1.000000f, 0.994522f, 0.978148f, 0.951057f, 0.913545f, 0.866025f,
   0.809017f, 0.743145f, 0.669131f, 0.587785f, 0.500000f, 0.406737f,
   0.309017f, 0.207912f, 0.104528f, 0.000000f, -0.104528f, -0.207912f,
@@ -121,7 +121,7 @@ inline bool is_inside_bezel(int x, int y, int inset = 5) {
 }
 
 // 256-step power-of-2 sine table (+wrap sentinel at [256]) for division-free fast_sin/fast_cos/fast_sincos.
-static constexpr float kFastSin256[257] = {
+inline constexpr float kFastSin256[257] = {
    0.0000000f,  0.0245412f,  0.0490677f,  0.0735646f,  0.0980171f,  0.1224107f,  0.1467305f,  0.1709619f,
    0.1950903f,  0.2191012f,  0.2429802f,  0.2667128f,  0.2902847f,  0.3136817f,  0.3368899f,  0.3598950f,
    0.3826834f,  0.4052413f,  0.4275551f,  0.4496113f,  0.4713967f,  0.4928982f,  0.5141027f,  0.5349976f,

@@ -601,9 +601,12 @@ void LatterTouchscreen::update_touches() {
       const uint8_t raw_cnt = static_cast<uint8_t>(buf[0] & 0x0FU);
       if (raw_cnt > 1U && raw_cnt <= TouchDecodedMultiFrame::kMaxPoints) {
         const uint8_t extra_bytes = static_cast<uint8_t>((raw_cnt - 1U) * 6U);
-        if (this->read_bytes(0x07, buf + 5U, extra_bytes)) {
-          valid_len = 5U + static_cast<size_t>(extra_bytes);
+        if (!this->read_bytes(0x07, buf + 5U, extra_bytes)) {
+          tel.i2c_errors++;
+          this->skip_update_ = true;
+          return;
         }
+        valid_len = 5U + static_cast<size_t>(extra_bytes);
       }
       dec = decode_focaltech_multitouch(buf, valid_len);
       break;
@@ -658,9 +661,12 @@ void LatterTouchscreen::update_touches() {
                                       ? TouchDecodedMultiFrame::kMaxPoints
                                       : num;
           const size_t need = static_cast<size_t>(clamped - 1U) * 5U;
-          if (this->read_register16(0xD007, extra, need) == i2c::ERROR_OK) {
-            extra_len = need;
+          if (this->read_register16(0xD007, extra, need) != i2c::ERROR_OK) {
+            tel.i2c_errors++;
+            this->skip_update_ = true;
+            return;
           }
+          extra_len = need;
         }
       }
       dec = decode_cst9217_multitouch(hdr, (extra_len > 0U) ? extra : nullptr, extra_len);

@@ -20,6 +20,8 @@
 namespace esphome::latter_beacon {
 
 static const char *const TAG = "latter_beacon";
+static constexpr const char *kBeaconNvsNamespace = "latter_prefs";
+static constexpr const char *kBeaconUuidNvsKey = "ble_uuid";
 
 static constexpr uint32_t STEP_TIMEOUT_MS = 1000;
 static constexpr uint32_t RETRY_AFTER_FAILURE_MS = 60000;
@@ -172,15 +174,87 @@ static int hex_nibble(char c) {
 
 void LatterBeacon::setup() {
   nvs_handle_t h = 0;
-  if (nvs_open("latter_cfg", NVS_READONLY, &h) == ESP_OK) {
+  if (nvs_open(kBeaconNvsNamespace, NVS_READONLY, &h) == ESP_OK) {
     std::array<uint8_t, 16> stored{};
     size_t sz = stored.size();
-    if (nvs_get_blob(h, "ble_uuid", stored.data(), &sz) == ESP_OK && sz == stored.size()) {
+    if (nvs_get_blob(h, kBeaconUuidNvsKey, stored.data(), &sz) == ESP_OK && sz == stored.size()) {
       this->uuid_ = stored;
     }
     nvs_close(h);
   }
   this->disable_loop();
+}
+
+void LatterBeacon::refresh_adv_payload_() {
+  if (!this->transport_ready_)
+    return;
+  if (this->active_) {
+    this->pause();
+    if (this->configured_) {
+      this->configured_ = false;
+      this->step_ = this->relax_params_pending_ ? 1 : 2;
+      this->relax_params_pending_ = false;
+    }
+    this->enable();
+  } else if (this->paused_ && this->configured_) {
+    this->configured_ = false;
+    this->step_ = this->relax_params_pending_ ? 1 : 2;
+    this->relax_params_pending_ = false;
+  }
+}
+
+void LatterBeacon::set_major(uint16_t major) {
+  if (this->major_ == major)
+    return;
+  this->major_ = major;
+  this->refresh_adv_payload_();
+}
+
+void LatterBeacon::set_minor(uint16_t minor) {
+  if (this->minor_ == minor)
+    return;
+  this->minor_ = minor;
+  this->refresh_adv_payload_();
+}
+
+void LatterBeacon::set_measured_power(int8_t power) {
+  if (this->measured_power_ == power)
+    return;
+  this->measured_power_ = power;
+  this->refresh_adv_payload_();
+}
+
+#ifndef USE_LATTER_BEACON_HOSTED
+void LatterBeacon::set_tx_power(esp_power_level_t level) {
+  if (this->tx_power_ == level)
+    return;
+  this->tx_power_ = level;
+  if (this->transport_ready_) {
+    esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, this->tx_power_);
+  }
+}
+#endif
+
+bool LatterBeacon::set_tx_power_dbm(int8_t dbm) {
+#ifndef USE_LATTER_BEACON_HOSTED
+  esp_power_level_t lvl = ESP_PWR_LVL_P3;
+  switch (dbm) {
+    case -12: lvl = ESP_PWR_LVL_N12; break;
+    case -9:  lvl = ESP_PWR_LVL_N9;  break;
+    case -6:  lvl = ESP_PWR_LVL_N6;  break;
+    case -3:  lvl = ESP_PWR_LVL_N3;  break;
+    case 0:   lvl = ESP_PWR_LVL_N0;  break;
+    case 3:   lvl = ESP_PWR_LVL_P3;  break;
+    case 6:   lvl = ESP_PWR_LVL_P6;  break;
+    case 9:   lvl = ESP_PWR_LVL_P9;  break;
+    default:  return false;
+  }
+  this->set_tx_power(lvl);
+  return true;
+#else
+  (void)dbm;
+  return false;
+#endif
 }
 
 bool LatterBeacon::set_uuid_hex(std::string_view uuid_str) {
@@ -203,27 +277,13 @@ bool LatterBeacon::set_uuid_hex(std::string_view uuid_str) {
 
   this->uuid_ = parsed;
   nvs_handle_t h = 0;
-  if (nvs_open("latter_cfg", NVS_READWRITE, &h) == ESP_OK) {
-    if (nvs_set_blob(h, "ble_uuid", this->uuid_.data(), this->uuid_.size()) == ESP_OK) {
+  if (nvs_open(kBeaconNvsNamespace, NVS_READWRITE, &h) == ESP_OK) {
+    if (nvs_set_blob(h, kBeaconUuidNvsKey, this->uuid_.data(), this->uuid_.size()) == ESP_OK) {
       nvs_commit(h);
     }
     nvs_close(h);
   }
-  if (this->transport_ready_) {
-    if (this->active_) {
-      this->pause();
-      if (this->configured_) {
-        this->configured_ = false;
-        this->step_ = this->relax_params_pending_ ? 1 : 2;  // re-send Adv_Params if steady step-down pending, plus Adv_Data
-        this->relax_params_pending_ = false;
-      }
-      this->enable();
-    } else if (this->paused_ && this->configured_) {
-      this->configured_ = false;
-      this->step_ = this->relax_params_pending_ ? 1 : 2;
-      this->relax_params_pending_ = false;
-    }
-  }
+  this->refresh_adv_payload_();
   return true;
 }
 

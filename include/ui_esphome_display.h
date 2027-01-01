@@ -111,19 +111,28 @@ inline void probe_frame_buffer_endian(esphome::display::Display &it, uint16_t *b
   it.draw_pixel_at(0, 0, esphome::Color(255, 0, 0));
   const uint16_t red_probe = buf16[0];
   buf16[0] = orig_px0;
+  int probed = 0;
   if (red_probe == 0xF800U) {
-    active_frame_endian_mode() = 1;
+    probed = 1;
   } else if (red_probe == 0x00F8U) {
-    active_frame_endian_mode() = 2;
+    probed = 2;
   } else if (red_probe == 0x001FU) {
-    active_frame_endian_mode() = 3;
+    probed = 3;
   } else if (red_probe == 0x1F00U) {
-    active_frame_endian_mode() = 4;
-  } else {
-    active_frame_endian_mode() = 0;
+    probed = 4;
   }
-  ESP_LOGD("disp_fb", "Bound direct RGB565 framebuffer: ptr=%p endian_mode=%d",
-           static_cast<void *>(buf16), active_frame_endian_mode());
+  if constexpr (kFixedFrameEndianMode > 0) {
+    if (probed != kFixedFrameEndianMode) {
+      ESP_LOGE("disp_fb",
+               "Framebuffer endian mismatch (probed=%d expected=%d); falling back to Display path",
+               probed, kFixedFrameEndianMode);
+      active_frame_endian_mode() = 0;
+      return;
+    }
+  }
+  active_frame_endian_mode() = probed;
+  ESP_LOGD("disp_fb", "Bound direct RGB565 framebuffer: ptr=%p endian_mode=%d (fixed=%d)",
+           static_cast<void *>(buf16), active_frame_endian_mode(), kFixedFrameEndianMode);
 }
 
 struct DisplayUpdateScheduler {
@@ -436,7 +445,9 @@ inline Rgb565Surface bind_frame_buffer(DispT *disp, esphome::display::Display &i
     }
   }
   uint16_t *buf16 = reinterpret_cast<uint16_t *>(raw);
-  if (active_frame_endian_mode() < 0) {
+  static bool s_endian_probed = false;
+  if (!s_endian_probed || active_frame_endian_mode() < 0) {
+    s_endian_probed = true;
     probe_frame_buffer_endian(it, buf16);
   }
   active_frame_buf16() = (active_frame_endian_mode() > 0) ? buf16 : nullptr;

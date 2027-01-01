@@ -120,6 +120,8 @@ class LatterRuntime final : public ILatterRuntime,
     ble_.set_uuid_hex_fn = +[](void *c, std::string_view sv) -> bool {
       return static_cast<BleT *>(c)->set_uuid_hex(sv);
     };
+    ble_.major_fn = +[](void *c) -> uint16_t { return static_cast<BleT *>(c)->major(); };
+    ble_.minor_fn = +[](void *c) -> uint16_t { return static_cast<BleT *>(c)->minor(); };
   }
 
   template <typename LightT>

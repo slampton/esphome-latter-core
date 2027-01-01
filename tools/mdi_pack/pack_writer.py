@@ -104,6 +104,14 @@ CPP_RUNTIME = (
 // ==============================================================================
 // Runtime LZSS Bucket Decoder + 4x Supersampled Nonzero-Winding Scanline Engine
 // ==============================================================================
+#ifndef LATTER_HOT_PIXEL
+#if defined(__GNUC__) && !defined(__clang__)
+#define LATTER_HOT_PIXEL [[gnu::optimize("O2")]]
+#else
+#define LATTER_HOT_PIXEL
+#endif
+#endif
+
 namespace {
 
 constexpr uint8_t kOpMove  = 251;
@@ -141,7 +149,7 @@ struct MdiRuntimeScratch {
 };
 
 #if defined(CONFIG_IDF_TARGET_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32P4)
-constexpr std::size_t kRasterCacheSlots = 64;
+constexpr std::size_t kRasterCacheSlots = 24;
 constexpr std::size_t kMaxCachedSpans = 2048;
 #else
 constexpr std::size_t kRasterCacheSlots = 24;
@@ -254,10 +262,7 @@ MdiRuntimeScratch *mdi_scratch() noexcept {
 """
     "    void *p = heap_caps_calloc("
     "1, sizeof(MdiRuntimeScratch), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);\n"
-    r"""    if (p == nullptr) {
-      p = heap_caps_calloc(1, sizeof(MdiRuntimeScratch), MALLOC_CAP_8BIT);
-    }
-    s_ptr = static_cast<MdiRuntimeScratch *>(p);
+    r"""    s_ptr = static_cast<MdiRuntimeScratch *>(p);
   }
   return s_ptr;
 #else
@@ -343,7 +348,7 @@ int find_mdi_icon_id(uint32_t hash) noexcept {
 }
 
 """
-    "bool lzss_decode_bucket(std::size_t bucket_idx, uint8_t *dst, "
+    "LATTER_HOT_PIXEL bool lzss_decode_bucket(std::size_t bucket_idx, uint8_t *dst, "
     "std::size_t dst_cap, std::size_t &out_len) noexcept {\n"
     r"""  if (bucket_idx >= kMdiBucketCount) return false;
   const uint32_t c0 = kMdiBucketCompOffsets[bucket_idx];
@@ -697,7 +702,7 @@ void mdi_raster_cache_drop() noexcept {
 
 namespace {
 
-int rasterize_mdi_hash_internal(uint32_t hash, int x0_box, int y0_box, int size_px,
+LATTER_HOT_PIXEL int rasterize_mdi_hash_internal(uint32_t hash, int x0_box, int y0_box, int size_px,
                                 MdiSpanEmitFn emit_fn, void *user, bool &out_ok) noexcept {
   out_ok = false;
   if (hash == 0U || size_px < 4) return -1;
@@ -957,6 +962,14 @@ def render_mdi_pack_cpp(
 
 #if defined(USE_ESP32) || defined(ESP_PLATFORM)
 #include <esp_heap_caps.h>
+#endif
+
+#ifndef LATTER_HOT_PIXEL
+#if defined(__GNUC__) && !defined(__clang__)
+#define LATTER_HOT_PIXEL [[gnu::optimize("O2")]]
+#else
+#define LATTER_HOT_PIXEL
+#endif
 #endif
 
 namespace latter_ui {{

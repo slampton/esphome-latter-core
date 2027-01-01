@@ -43,6 +43,7 @@ CONF_MIN_INTERVAL = "min_interval"
 CONF_MAX_INTERVAL = "max_interval"
 
 ESP32_HOSTED_DOMAIN = "esp32_hosted"
+DEFAULT_BEACON_UUID = "4C415454-4552-434F-5245-000000000220"
 DEFAULT_TX_POWER_DBM = 3
 
 latter_beacon_ns = cg.esphome_ns.namespace("latter_beacon")
@@ -75,7 +76,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(LatterBeacon),
-            cv.Required(CONF_UUID): cv.uuid,
+            cv.Optional(CONF_UUID, default=DEFAULT_BEACON_UUID): cv.uuid,
             cv.Optional(CONF_MAJOR, default=1): cv.uint16_t,
             cv.Required(CONF_MINOR): cv.uint16_t,
             cv.Optional(CONF_MEASURED_POWER, default=-59): cv.int_range(

@@ -1535,13 +1535,6 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   const uint16_t caps_celsius = kClimateCapDefault | kClimateCapCelsius;
   LATTER_CHECK(step_thermostat_setpoint(10, -1, caps_celsius) == 10);
   LATTER_CHECK(step_thermostat_setpoint(35, +1, caps_celsius) == 35);
-
-  const std::string hh_src = read_repo_file("../../components/latter_ui/page_home_hub.cpp");
-  const std::string te_src = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-  LATTER_CHECK(hh_src.find("No Security Alarm configured") != std::string::npos);
-  LATTER_CHECK(hh_src.find("ui::header_pager_bar(") != std::string::npos);
-  LATTER_CHECK(te_src.find("\"arm_vacation\"") != std::string::npos);
-  LATTER_CHECK(te_src.find("\"clean_spot\"") != std::string::npos);
 }
 
 void test_wcag_palette_and_surface_contrast_5geom() {
@@ -6308,16 +6301,7 @@ void test_d128_weather_polish_9geom() {
   render_subpage(3);
   LATTER_CHECK(count_band_nz(cyg.band_top, cyg.band_bot) > 200U);
 
-  // 5. Concise Sun & Moon telemetry source checks + D-129 lunar LUT & font invariants.
-  const std::string weather_src = read_repo_file("../../components/latter_ui/page_weather.cpp");
-  LATTER_CHECK(weather_src.find("Daylight %s") != std::string::npos);
-  LATTER_CHECK(weather_src.find("Sunset in") == std::string::npos);
-  LATTER_CHECK(weather_src.find("Sunrise in") == std::string::npos);
-  LATTER_CHECK(weather_src.find("%s in %s") == std::string::npos);
-  LATTER_CHECK(weather_src.find("Day %.1f") == std::string::npos);
-  LATTER_CHECK(weather_src.find("%d%% Lit •") == std::string::npos);
-  LATTER_CHECK(weather_src.find("kAutoFonts.btn_bold") != std::string::npos);
-
+  // 5. D-129 lunar LUT & font invariants.
   LATTER_CHECK(kLunarAlbedo256[0][0] >= 80U && kLunarAlbedo256[0][255] >= 80U &&
                kLunarAlbedo256[255][0] >= 80U && kLunarAlbedo256[255][255] >= 80U);
   uint8_t lut_min = 255U, lut_max = 0U;

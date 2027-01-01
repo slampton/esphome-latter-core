@@ -527,7 +527,7 @@ inline float nixie_base_curve_px(int w) noexcept {
   return std::clamp(static_cast<float>(w) * 0.045f, 2.0f, 6.0f);
 }
 
-LATTER_NX_NOINLINE void render_nixie_curved_base(Rgb565Surface &it, uint16_t *fb,
+LATTER_HOT_PIXEL LATTER_NX_NOINLINE void render_nixie_curved_base(Rgb565Surface &it, uint16_t *fb,
                                                  int cx, int seam_y0, int w, int base_h,
                                                  float glow_strength) noexcept {
   if (w < 8 || base_h < 4) return;
@@ -601,7 +601,7 @@ LATTER_NX_NOINLINE void render_nixie_curved_base(Rgb565Surface &it, uint16_t *fb
   }
 }
 
-LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
+LATTER_HOT_PIXEL LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
                                           const NixieTubeRect &tr, NixieSizeCache &sc,
                                           int cur_d, float cur_w,
                                           int prev_d, float prev_w) noexcept {
@@ -873,7 +873,7 @@ LATTER_NX_NOINLINE void render_nixie_tube(Rgb565Surface &it, uint16_t *fb,
 // ------------------------------------------------------------------------------
 // 7. Miniature Glass INS-1 / NE-2 Neon Colon Separator Capsule
 // ------------------------------------------------------------------------------
-LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
+LATTER_HOT_PIXEL LATTER_NX_NOINLINE void render_nixie_colon(Rgb565Surface &it, uint16_t *fb,
                                            const NixieColonRect &cr,
                                            float bulb_gain) noexcept {
   const int x0 = cr.cx - cr.w / 2;

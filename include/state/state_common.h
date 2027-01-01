@@ -325,12 +325,17 @@ inline constexpr std::string_view utf8_safe_prefix(std::string_view sv, size_t m
   return sv.substr(0U, end);
 }
 
-template <size_t N>
-inline void copy_bounded_cstr(char (&dst)[N], std::string_view src) {
-  static_assert(N > 0, "Destination buffer must be non-empty");
-  const std::string_view safe = utf8_safe_prefix(src, N - 1U);
+inline void copy_bounded_cstr(char *dst, size_t cap, std::string_view src) noexcept {
+  if (dst == nullptr || cap == 0U) return;
+  const std::string_view safe = utf8_safe_prefix(src, cap - 1U);
   if (!safe.empty()) std::memcpy(dst, safe.data(), safe.size());
   dst[safe.size()] = '\0';
+}
+
+template <size_t N>
+inline void copy_bounded_cstr(char (&dst)[N], std::string_view src) noexcept {
+  static_assert(N > 0, "Destination buffer must be non-empty");
+  copy_bounded_cstr(dst, N, src);
 }
 
 inline std::string_view trim_ascii_ws(std::string_view sv) noexcept {

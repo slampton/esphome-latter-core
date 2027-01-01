@@ -118,7 +118,7 @@ inline uint16_t encode_dithered_hw_rgb565(float r_f, float g_f, float b_f, int g
 
 // Fast integer Q8 bilinear RGB565 upscaler for S3 / host / partial bands (zero blocky cells,
 // PSRAM row scratch kept off the 8 KB loopTask stack).
-LATTER_SS_NOINLINE void blit_ss_field_sw_bilinear(uint16_t *fb, const uint16_t *src, int fw, int fh) noexcept {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void blit_ss_field_sw_bilinear(uint16_t *fb, const uint16_t *src, int fw, int fh) noexcept {
   const int y0 = clip_y0();
   const int y1 = clip_y1();
   uint8_t *const rows = (fw <= kSsFieldW) ? acquire_ss_bilinear_rows() : nullptr;
@@ -246,7 +246,7 @@ inline int safe_margin_x_at(int y, int extra_pad = 12) noexcept {
 // 1. AURORA — Filmic tone-mapped 3-color (emerald, ice-cyan, alive violet)
 //    asymmetric curtains with 2D slanted light shafts, polar stars & alpine ridge
 // ==============================================================================
-LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   float *cols = acquire_ss_aurora_cols();
   if (field == nullptr || cols == nullptr) {
@@ -399,7 +399,7 @@ LATTER_SS_NOINLINE void render_screensaver_aurora(Rgb565Surface &it, uint32_t no
 // 2. STARFIELD — Annular frustum warp (clean quiet center, focus on stars
 //    sweeping outward off-screen) with crisp dp-scaled silver/slate/ice-blue stars
 // ==============================================================================
-LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, int cy,
                                   uint32_t now_ms, bool plugged_in) {
   frame_base(it, UiColor(2, 3, 6));
   const int area_k = (SCREEN_W * SCREEN_H) / 1000;
@@ -480,7 +480,7 @@ LATTER_SS_NOINLINE void render_screensaver_starfield(Rgb565Surface &it, int cx, 
 //    sub-row continuous fractional light flow (organic glide on fixed digital grid)
 //    & 3D depth parallax (pure leading glyph, NO enclosing circle!)
 // ==============================================================================
-LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const UiFrameContext &ctx,
                                      uint32_t now_ms) {
   frame_base(it, UiColor(0, 2, 1));
   static constexpr const char kGlyphs[] = "0123456789ABCDEFZXYK7391582460";
@@ -574,7 +574,7 @@ LATTER_SS_NOINLINE void render_screensaver_digital_rain(Rgb565Surface &it, const
 //    telephoto 3D projection, cohesive +-4.5% spherical Peony / Golden Willow /
 //    3D Fibonacci Pistil (NO flat inner ring), wispy fading trails & glowing embers
 // ==============================================================================
-LATTER_SS_NOINLINE void render_screensaver_fireworks(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_fireworks(Rgb565Surface &it, uint32_t now_ms) {
   frame_base(it, UiColor(3, 5, 11));
 
   static constexpr UiColor kPalettes[6][2] = {
@@ -883,7 +883,7 @@ LATTER_SS_NOINLINE void draw_biolum_jellyfish(Rgb565Surface &it, float cx, float
   }
 }
 
-LATTER_SS_NOINLINE void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_reef(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(2, 10, 22));
@@ -1008,7 +1008,7 @@ LATTER_SS_NOINLINE void draw_solar_disc(Rgb565Surface &it, float cx, float cy,
   }
 }
 
-LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int cy, uint32_t now_ms) {
   frame_base(it, UiColor(3, 4, 9));
   const float t = static_cast<float>(now_ms) * 0.001f;
 
@@ -1114,7 +1114,7 @@ LATTER_SS_NOINLINE void render_screensaver_orrery(Rgb565Surface &it, int cx, int
 // 7. PRISM SILK — Deep jewel-toned iridescent silk interference ribbons (PPA field)
 //    slowly evolving across 5 complementary 2-color palettes with filmic highlight roll-off
 // ==============================================================================
-LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_prism_silk(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(4, 5, 12));
@@ -1274,7 +1274,7 @@ LATTER_SS_NOINLINE void draw_glass_raindrop(Rgb565Surface &it, float cx, float c
   }
 }
 
-LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
+LATTER_HOT_PIXEL LATTER_SS_NOINLINE void render_screensaver_rain_glass(Rgb565Surface &it, uint32_t now_ms) {
   uint16_t *field = acquire_ss_field_buf();
   if (field == nullptr) {
     frame_base(it, UiColor(6, 10, 18));

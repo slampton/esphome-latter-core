@@ -1,9 +1,11 @@
 #if __has_include("latter_rpc.h")
 #include "latter_rpc.h"
 #include "latter_json.h"
+#include "hal_manifest.h"
 #else
 #include "../../include/latter_rpc.h"
 #include "../../include/latter_json.h"
+#include "../../include/hal_manifest.h"
 #endif
 
 #if __has_include("esphome/core/defines.h")
@@ -424,13 +426,9 @@ std::string wrap_pin_code(
 
 RpcQueueState &rpc_state() {
   static RpcQueueState st;
-  if (st.boot_id == 0) {
-#ifdef USE_ESP32
-    uint32_t r = esp_random();
-    st.boot_id = (r == 0) ? 1U : r;
-#else
-    st.boot_id = 0x4C415433U;
-#endif
+  if (st.boot_id == 0U) {
+    const uint32_t bid = latter_core::device_boot_id();
+    st.boot_id = (bid != 0U) ? bid : 1U;
   }
   return st;
 }

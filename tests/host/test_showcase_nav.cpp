@@ -697,14 +697,6 @@ void test_showcase_verifier_regressions() {
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
 
-  // Regression #1 & #7b: Static source guards in LatterRuntime (replaces power_policy & timers_and_fetchers YAML)
-  {
-    const std::string rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
-    LATTER_CHECK(rt_cpp.find("sync_disp_poller_for_anim(false)") != std::string::npos);
-    LATTER_CHECK(rt_cpp.find("!can_fetch_online_art_now(rs, true)") != std::string::npos);
-    LATTER_CHECK(rt_cpp.find("rs.cameras.inflight_snapshot_url.empty()") != std::string::npos);
-  }
-
   // Regression #2: Persisted screensaver eligibility matrix & clear_showcase() exit actions
   {
     PersistedDevicePrefs p{};

@@ -965,7 +965,7 @@ bool ppa_blend_glass_rect_rgb565(uint16_t *fb, int &inout_x0, int &inout_x1,
 
 // 2-lane SWAR span blitter using shared blend_swar_q8_px<Mode> and 2-pixel Mode-2 bswap bursts.
 template <int Mode>
-inline void blend_swar_q8_span(uint16_t *dst_row, const uint16_t *src_row, int x0, int x1,
+LATTER_ALWAYS_INLINE void blend_swar_q8_span(uint16_t *dst_row, const uint16_t *src_row, int x0, int x1,
                                uint32_t inv, const uint32_t base_rb[4],
                                const uint32_t base_g_s5[4]) noexcept {
   if (x1 < x0) return;
@@ -1061,8 +1061,12 @@ void blend_linear_wash_edges_cpu(uint16_t *dst_fb, const uint16_t *src_bg, size_
     const uint32_t base_rb = ((static_cast<uint32_t>(sr5 * a) + d) << 16) |
                              (static_cast<uint32_t>(sb5 * a) + d);
     const uint32_t base_g_s5 = (static_cast<uint32_t>(sg6 * a) + d) << 5;
-    dst_fb[idx] = (mode == 3) ? blend_swar_q8_px<3>(src_bg[idx], inv, base_rb, base_g_s5)
-                              : blend_swar_q8_px<1>(src_bg[idx], inv, base_rb, base_g_s5);
+    if constexpr (kFixedFrameEndianMode == 1 || kFixedFrameEndianMode == 2) {
+      dst_fb[idx] = blend_swar_q8_px<kFixedFrameEndianMode>(src_bg[idx], inv, base_rb, base_g_s5);
+    } else {
+      dst_fb[idx] = (mode == 3) ? blend_swar_q8_px<3>(src_bg[idx], inv, base_rb, base_g_s5)
+                                : blend_swar_q8_px<1>(src_bg[idx], inv, base_rb, base_g_s5);
+    }
   }
 }
 #endif
@@ -1162,7 +1166,7 @@ const VerticalWashRowLut &ensure_vertical_wash_lut_row(VerticalWashLut &lut, int
 
 // Bit-exact direct hardware-endian channel extraction (hw MUST remain uint16_t so right shifts stay bounded).
 template <int Mode>
-inline uint16_t blend_vertical_wash_lut_px(uint16_t hw, const VerticalWashColLut &col) noexcept {
+LATTER_ALWAYS_INLINE uint16_t blend_vertical_wash_lut_px(uint16_t hw, const VerticalWashColLut &col) noexcept {
   if constexpr (Mode == 1) {
     return static_cast<uint16_t>(col.r[hw >> 11] | col.g[(hw >> 5) & 0x3FU] | col.b[hw & 0x1FU]);
   } else if constexpr (Mode == 2) {
@@ -1177,7 +1181,7 @@ inline uint16_t blend_vertical_wash_lut_px(uint16_t hw, const VerticalWashColLut
 }
 
 template <int Mode>
-inline void blend_vertical_wash_lut_span(uint16_t *dst_row, const uint16_t *src_row, int x0, int x1,
+LATTER_ALWAYS_INLINE void blend_vertical_wash_lut_span(uint16_t *dst_row, const uint16_t *src_row, int x0, int x1,
                                          const VerticalWashRowLut &row_lut) noexcept {
   if (x1 < x0) return;
 
@@ -1244,7 +1248,7 @@ inline void blend_vertical_wash_lut_span(uint16_t *dst_row, const uint16_t *src_
 }
 
 template <int Mode>
-void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int lo_y, int hi_y,
+LATTER_HOT_PIXEL void blend_vertical_wash_cpu_mode(uint16_t *dst_fb, const uint16_t *src_bg, int lo_y, int hi_y,
                                   int sr5, int sg6, int sb5, int sheet_q8, int falloff_drop,
                                   int round_inset, int cx) noexcept {
   const int inset = std::max(0, round_inset);
@@ -2323,19 +2327,10 @@ bool blend_psram_vertical_wash_fast(uint16_t *dst_fb, const uint16_t *src_bg, in
   const int sr5 = wash_r >> 3;
   const int sg6 = wash_g >> 2;
   const int sb5 = wash_b >> 3;
-  if (mode == 1 || mode < 0) {
-    blend_vertical_wash_cpu_mode<1>(dst_fb, src_bg, lo_y, hi_y, sr5, sg6, sb5, clamped_q8,
-                                    falloff_drop, round_inset, cx);
-  } else if (mode == 2) {
-    blend_vertical_wash_cpu_mode<2>(dst_fb, src_bg, lo_y, hi_y, sr5, sg6, sb5, clamped_q8,
-                                    falloff_drop, round_inset, cx);
-  } else if (mode == 4) {
-    blend_vertical_wash_cpu_mode<4>(dst_fb, src_bg, lo_y, hi_y, sr5, sg6, sb5, clamped_q8,
-                                    falloff_drop, round_inset, cx);
-  } else {
-    blend_vertical_wash_cpu_mode<3>(dst_fb, src_bg, lo_y, hi_y, sr5, sg6, sb5, clamped_q8,
-                                    falloff_drop, round_inset, cx);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    blend_vertical_wash_cpu_mode<Mode>(dst_fb, src_bg, lo_y, hi_y, sr5, sg6, sb5, clamped_q8,
+                                       falloff_drop, round_inset, cx);
+  });
   return false;
 }
 
@@ -2528,7 +2523,7 @@ uint8_t active_glass_style_raw() noexcept {
 namespace {
 
 template <int Mode>
-GlassBackdrop sample_glass_backdrop_mode(const uint16_t *fb, int xs, int xe, int ys, int ye, int w, int h) {
+LATTER_HOT_PIXEL GlassBackdrop sample_glass_backdrop_mode(const uint16_t *fb, int xs, int xe, int ys, int ye, int w, int h) {
   GlassBackdrop out;
   const int step_x = std::max(4, w / 6);
   const int step_y = std::max(3, h / 6);
@@ -2588,7 +2583,7 @@ GlassBackdrop sample_glass_backdrop_mode(const uint16_t *fb, int xs, int xe, int
 }
 
 template <int Mode>
-GlassBackdrop sample_glass_mean_mode(const uint16_t *fb, int xs, int xe, int ys, int ye, int w, int h) {
+LATTER_HOT_PIXEL GlassBackdrop sample_glass_mean_mode(const uint16_t *fb, int xs, int xe, int ys, int ye, int w, int h) {
   GlassBackdrop out;
   const int step = std::max(4, std::max(w, h) / 6);
   uint32_t tr = 0, tg = 0, tb = 0, n = 0;
@@ -2664,10 +2659,9 @@ GlassBackdrop sample_glass_backdrop(int x0, int y0, int w, int h) {
   const int ye = std::min(SCREEN_H, std::min(clip_y1() + 1, y0 + h));
   if (fb == nullptr || xe <= xs || ye <= ys) return out;
   const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) return sample_glass_backdrop_mode<1>(fb, xs, xe, ys, ye, w, h);
-  if (mode == 2) return sample_glass_backdrop_mode<2>(fb, xs, xe, ys, ye, w, h);
-  if (mode == 4) return sample_glass_backdrop_mode<4>(fb, xs, xe, ys, ye, w, h);
-  return sample_glass_backdrop_mode<3>(fb, xs, xe, ys, ye, w, h);
+  return dispatch_frame_endian(mode, [&]<int Mode>() {
+    return sample_glass_backdrop_mode<Mode>(fb, xs, xe, ys, ye, w, h);
+  });
 }
 
 GlassBackdrop sample_glass_mean(int x0, int y0, int w, int h) {
@@ -2680,10 +2674,9 @@ GlassBackdrop sample_glass_mean(int x0, int y0, int w, int h) {
   const int ye = std::min(SCREEN_H, std::min(clip_y1() + 1, y0 + h));
   if (fb == nullptr || xe <= xs || ye <= ys) return out;
   const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) return sample_glass_mean_mode<1>(fb, xs, xe, ys, ye, w, h);
-  if (mode == 2) return sample_glass_mean_mode<2>(fb, xs, xe, ys, ye, w, h);
-  if (mode == 4) return sample_glass_mean_mode<4>(fb, xs, xe, ys, ye, w, h);
-  return sample_glass_mean_mode<3>(fb, xs, xe, ys, ye, w, h);
+  return dispatch_frame_endian(mode, [&]<int Mode>() {
+    return sample_glass_mean_mode<Mode>(fb, xs, xe, ys, ye, w, h);
+  });
 }
 
 bool is_semantic_glass_color(UiColor c) {
@@ -3026,7 +3019,7 @@ void resolve_action_pill_glass(int x0, int y0, int w, int h,
   out_rim_bot = base_rim_bot;
 }
 
-void fill_round_rect_aa_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
+LATTER_HOT_PIXEL void fill_round_rect_aa_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
                              UiColor c_top, UiColor c_bot, int hole) {
   if (w <= 0 || h <= 0) return;
   const int ys = std::max(clip_y0(), y0);
@@ -3146,7 +3139,7 @@ inline void build_bayer_row_bases(const uint8_t *th, uint32_t tr_a, uint32_t tg_
 }
 
 template <int Mode>
-inline void glass_mix_px_pre_mode(uint16_t &dst, uint32_t tr_a, uint32_t tg_a, uint32_t tb_a,
+LATTER_ALWAYS_INLINE void glass_mix_px_pre_mode(uint16_t &dst, uint32_t tr_a, uint32_t tg_a, uint32_t tb_a,
                                   uint32_t ia, uint32_t t) noexcept {
   const uint16_t p = decode_hw_rgb565_mode<Mode>(dst);
   const uint32_t rb = (static_cast<uint32_t>(p & 0xF800U) << 5) | static_cast<uint32_t>(p & 0x001FU);
@@ -3159,7 +3152,7 @@ inline void glass_mix_px_pre_mode(uint16_t &dst, uint32_t tr_a, uint32_t tg_a, u
 }
 
 template <int Mode>
-inline void glass_mix_px_mode(uint16_t &dst, uint32_t tr, uint32_t tg, uint32_t tb, int a, int t) noexcept {
+LATTER_ALWAYS_INLINE void glass_mix_px_mode(uint16_t &dst, uint32_t tr, uint32_t tg, uint32_t tb, int a, int t) noexcept {
   const uint16_t bg = decode_hw_rgb565_mode<Mode>(dst);
   const uint32_t ia = static_cast<uint32_t>(256 - a);
   const uint32_t ua = static_cast<uint32_t>(a);
@@ -3176,7 +3169,7 @@ inline void glass_mix_px_mode(uint16_t &dst, uint32_t tr, uint32_t tg, uint32_t 
 }
 
 template <int Mode>
-void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, float rad,
+LATTER_HOT_PIXEL void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, float rad,
                                 UiColor tint, int a_top, int a_bot, int hole) {
   const int cx0 = clip_x0();
   const int cx1 = clip_x1();
@@ -3340,7 +3333,7 @@ void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, int w, int h, floa
 }
 
 template <int Mode>
-void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int h, float rad,
+LATTER_HOT_PIXEL void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int h, float rad,
                                        UiColor rim_tint, int rim_top, int rim_bot,
                                        UiColor fill_tint, int fill_top, int fill_bot,
                                        float rad_in_override) {
@@ -3618,7 +3611,7 @@ void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, int y0, int w, int 
 namespace {
 
 template <int Mode>
-inline void blend_icon_span_mode(uint16_t *fb, int x0, int x1_excl, int y, int cy0, int cy1,
+LATTER_ALWAYS_INLINE void blend_icon_span_mode(uint16_t *fb, int x0, int x1_excl, int y, int cy0, int cy1,
                                  uint32_t r5, uint32_t g6, uint32_t b5, uint32_t a_q8) noexcept {
   if (a_q8 == 0U || y < cy0 || y > cy1) return;
   const int cx0 = clip_x0();
@@ -3636,7 +3629,7 @@ inline void blend_icon_span_mode(uint16_t *fb, int x0, int x1_excl, int y, int c
 }
 
 template <int Mode>
-void render_mdi_icon_mode(uint16_t *fb, std::string_view eff_name, int cx, int cy, int size_px,
+LATTER_HOT_PIXEL void render_mdi_icon_mode(uint16_t *fb, std::string_view eff_name, int cx, int cy, int size_px,
                           int cy0, int cy1, UiColor color, uint16_t full_hw, bool drop_shadow) {
   struct IconSpanCtx {
     uint16_t *fb;
@@ -3695,7 +3688,7 @@ void render_mdi_icon_mode(uint16_t *fb, std::string_view eff_name, int cx, int c
 }
 
 template <int Mode>
-void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy, int size_px,
+LATTER_HOT_PIXEL void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy, int size_px,
                                 int cy0, int cy1, UiColor color, uint16_t full_hw,
                                 bool drop_shadow) noexcept {
   const int n = static_cast<int>(sv.count);
@@ -3748,7 +3741,7 @@ void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView sv, int cx, int cy
 }
 
 template <int Mode>
-void blend_solid_span_q8_mode(uint16_t *dst_row, int x0, int x1, UiColor c, int a_255) noexcept {
+LATTER_HOT_PIXEL void blend_solid_span_q8_mode(uint16_t *dst_row, int x0, int x1, UiColor c, int a_255) noexcept {
   const uint32_t a_q8 = static_cast<uint32_t>(a_255 + (a_255 >> 7));
   const uint32_t inv = 256U - a_q8;
   const uint32_t sr5 = (static_cast<uint32_t>(c.r) * 31U + 127U) / 255U;
@@ -3790,15 +3783,9 @@ void fast_hline_blend_impl(Rgb565Surface &it, int x0, int w, int y, UiColor colo
   uint16_t *const row = fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
   const int x1 = x0 + w - 1;
   const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) {
-    blend_solid_span_q8_mode<1>(row, x0, x1, fg, alpha_255);
-  } else if (mode == 2) {
-    blend_solid_span_q8_mode<2>(row, x0, x1, fg, alpha_255);
-  } else if (mode == 4) {
-    blend_solid_span_q8_mode<4>(row, x0, x1, fg, alpha_255);
-  } else {
-    blend_solid_span_q8_mode<3>(row, x0, x1, fg, alpha_255);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    blend_solid_span_q8_mode<Mode>(row, x0, x1, fg, alpha_255);
+  });
 }
 
 void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int cy, int size_px,
@@ -3836,15 +3823,9 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
   const int mode = active_frame_endian_mode();
   MdiSpanListView sv = get_mdi_raster_spans(name, size_px);
   if (sv.spans != nullptr) {
-    if (mode == 1 || mode < 0) {
-      render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-    } else if (mode == 2) {
-      render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-    } else if (mode == 4) {
-      render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-    } else {
-      render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-    }
+    dispatch_frame_endian(mode, [&]<int Mode>() {
+      render_mdi_icon_spans_mode<Mode>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
+    });
     return;
   }
 
@@ -3853,27 +3834,15 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
   if (eff_name != name) {
     sv = get_mdi_raster_spans(eff_name, size_px);
     if (sv.spans != nullptr) {
-      if (mode == 1 || mode < 0) {
-        render_mdi_icon_spans_mode<1>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-      } else if (mode == 2) {
-        render_mdi_icon_spans_mode<2>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-      } else if (mode == 4) {
-        render_mdi_icon_spans_mode<4>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-      } else {
-        render_mdi_icon_spans_mode<3>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-      }
+      dispatch_frame_endian(mode, [&]<int Mode>() {
+        render_mdi_icon_spans_mode<Mode>(fb, sv, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
+      });
       return;
     }
   }
-  if (mode == 1 || mode < 0) {
-    render_mdi_icon_mode<1>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-  } else if (mode == 2) {
-    render_mdi_icon_mode<2>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-  } else if (mode == 4) {
-    render_mdi_icon_mode<4>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-  } else {
-    render_mdi_icon_mode<3>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    render_mdi_icon_mode<Mode>(fb, eff_name, cx, cy, size_px, cy0, cy1, fg, full_hw, drop_shadow);
+  });
 }
 
 void fill_round_rect_glass_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
@@ -3887,15 +3856,9 @@ void fill_round_rect_glass_impl(Rgb565Surface &it, int x0, int y0, int w, int h,
   }
   const UiColor m_tint = map_panel_color(tint);
   const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) {
-    fill_round_rect_glass_mode<1>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
-  } else if (mode == 2) {
-    fill_round_rect_glass_mode<2>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
-  } else if (mode == 4) {
-    fill_round_rect_glass_mode<4>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
-  } else {
-    fill_round_rect_glass_mode<3>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    fill_round_rect_glass_mode<Mode>(fb, x0, y0, w, h, rad, m_tint, a_top, a_bot, hole);
+  });
 }
 
 void fill_round_rect_glass_rimmed_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
@@ -3916,19 +3879,10 @@ void fill_round_rect_glass_rimmed_impl(Rgb565Surface &it, int x0, int y0, int w,
   const UiColor m_rim = map_panel_color(rim_tint);
   const UiColor m_fill = map_panel_color(fill_tint);
   const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) {
-    fill_round_rect_glass_rimmed_mode<1>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
-                                         m_fill, fill_top, fill_bot, rad_in);
-  } else if (mode == 2) {
-    fill_round_rect_glass_rimmed_mode<2>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
-                                         m_fill, fill_top, fill_bot, rad_in);
-  } else if (mode == 4) {
-    fill_round_rect_glass_rimmed_mode<4>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
-                                         m_fill, fill_top, fill_bot, rad_in);
-  } else {
-    fill_round_rect_glass_rimmed_mode<3>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
-                                         m_fill, fill_top, fill_bot, rad_in);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    fill_round_rect_glass_rimmed_mode<Mode>(fb, x0, y0, w, h, rad, m_rim, rim_top, rim_bot,
+                                            m_fill, fill_top, fill_bot, rad_in);
+  });
 }
 
 // ------------------------------------------------------------------------------
@@ -4034,7 +3988,7 @@ inline constexpr uint16_t bswap16_u16(uint16_t v) noexcept {
 }
 
 template <bool SwapBytes>
-inline uint16_t scale_subfloor_swar_q8_px(uint16_t hw, uint32_t g, uint32_t d_rb, uint32_t d_g_s5) noexcept {
+LATTER_ALWAYS_INLINE uint16_t scale_subfloor_swar_q8_px(uint16_t hw, uint32_t g, uint32_t d_rb, uint32_t d_g_s5) noexcept {
   if (hw == 0U) return 0U;
   const uint16_t p = SwapBytes ? bswap16_u16(hw) : hw;
   const uint32_t rb =
@@ -4047,7 +4001,7 @@ inline uint16_t scale_subfloor_swar_q8_px(uint16_t hw, uint32_t g, uint32_t d_rb
 }
 
 template <bool SwapBytes>
-void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_x, int hi_x,
+LATTER_HOT_PIXEL void apply_subfloor_gain_rgb565_band_mode(uint16_t *fb, int lo_x, int hi_x,
                                           int lo_y, int hi_y, uint32_t g) noexcept {
   for (int py = lo_y; py <= hi_y; ++py) {
     uint16_t *const row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
@@ -4113,7 +4067,13 @@ void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain
   const int hi_y = std::min(SCREEN_H - 1, y1);
   if (hi_x < lo_x || hi_y < lo_y) return;
   const uint32_t g = std::max<uint32_t>(1U, static_cast<uint32_t>(gain_q8));
-  if (endian_mode == 2 || endian_mode == 4) {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    (void)endian_mode;
+    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, lo_y, hi_y, g);
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    (void)endian_mode;
+    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, lo_y, hi_y, g);
+  } else if (endian_mode == 2 || endian_mode == 4) {
     apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, lo_y, hi_y, g);
   } else {
     apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, lo_y, hi_y, g);

@@ -110,6 +110,20 @@ std::string ws_build_upgrade_request(const ParsedWsUrl &url, std::string_view cl
 bool ws_validate_upgrade_response(std::string_view response_headers,
                                   std::string_view expected_accept) noexcept;
 
+// Extract numeric HTTP status code from the response status line (0 if missing/malformed).
+int ws_extract_http_status_code(std::string_view response_headers) noexcept;
+
+// True for terminal HTTP auth/not-found/gone codes where WS reconnect must abort immediately.
+inline constexpr bool ws_is_terminal_http_status(int status_code) noexcept {
+  return status_code == 401 || status_code == 403 || status_code == 404 || status_code == 410;
+}
+
+// Exponential WS reconnect backoff (0-based attempt): 250 -> 500 -> 1000 -> 2000 -> 4000 ms cap.
+inline constexpr uint32_t compute_intercom_reconnect_backoff_ms(uint32_t attempt) noexcept {
+  const uint32_t shift = (attempt < 4U) ? attempt : 4U;
+  return 250U << shift;
+}
+
 enum class WsOpcode : uint8_t {
   Continuation = 0x0U,
   Text = 0x1U,
@@ -213,6 +227,20 @@ class IntercomPcmRing {
   void flush_consumer() noexcept {
     const uint32_t h = head_.load(std::memory_order_acquire);
     tail_.store(h, std::memory_order_release);
+  }
+
+  // Consumer-only drop of up to `count` oldest samples (records dropped count for telemetry).
+  size_t discard_oldest(size_t count) noexcept {
+    if (count == 0U) return 0U;
+    const uint32_t h = head_.load(std::memory_order_acquire);
+    const uint32_t t = tail_.load(std::memory_order_relaxed);
+    const size_t avail = static_cast<size_t>(h - t);
+    const size_t to_drop = (count <= avail) ? count : avail;
+    if (to_drop > 0U) {
+      tail_.store(t + static_cast<uint32_t>(to_drop), std::memory_order_release);
+      drops_.fetch_add(static_cast<uint32_t>(to_drop), std::memory_order_relaxed);
+    }
+    return to_drop;
   }
 
   size_t available() const noexcept {

@@ -106,7 +106,7 @@
 #define LATTER_HAS_HW_JPEG LATTER_CHIP_P4
 #endif
 #ifndef LATTER_VIDEO_MAX_VIEWPORT_DIM
-#define LATTER_VIDEO_MAX_VIEWPORT_DIM (LATTER_HAS_HW_JPEG ? 768 : 512)
+#define LATTER_VIDEO_MAX_VIEWPORT_DIM (LATTER_HAS_HW_JPEG ? 1280 : 512)
 #endif
 
 // ------------------------------------------------------------------------------

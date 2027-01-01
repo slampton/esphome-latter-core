@@ -83,23 +83,72 @@ constexpr BaseType_t kIntercomTaskCore = tskNO_AFFINITY;
 constexpr int kWsConnectTimeoutMs = 2000;
 constexpr int kWsHandshakeTimeoutMs = 2500;
 constexpr int kWsPollMs = 5;
-constexpr int kWsWriteTimeoutMs = 150;
-constexpr int32_t kPttDuckGainQ15 = 2048;   // ~-24 dB during non-AEC PTT transmit
-constexpr int32_t kUnityGainQ15 = 32768;    // 0 dB unity
+constexpr int kWsHandshakeWriteTimeoutMs = 250;
+constexpr uint32_t kWsAudioTxMaxWaitMs = 40U;
+constexpr size_t kRxJitterPrefillFrames = 3U;      // 60 ms @ 20 ms/frame prefill watermark
+constexpr size_t kRxJitterQueueSlots = 8U;         // 160 ms PSRAM jitter ring ceiling
+constexpr uint32_t kRxJitterMaxHoldMs = 80U;       // Flush short 1-2 frame tail bursts
+constexpr uint32_t kRxJitterReprimeGapMs = 160U;   // Re-prime after talkspurt silence gap
+constexpr size_t kMaxQueuedTxMicFrames = 3U;       // Drop stale mic frames on TCP congestion
+constexpr int32_t kPttDuckGainQ15 = 2048;          // ~-24 dB during non-AEC PTT transmit
+constexpr int32_t kUnityGainQ15 = 32768;           // 0 dB unity
+
+struct RxJitterSlot {
+  uint16_t sample_cnt{0U};
+  int16_t pcm[kIntercomFrameSamples]{};
+};
+
+enum class WsTxResult : uint8_t {
+  Sent = 0,
+  DroppedClean = 1,
+  TransportError = 2,
+};
 
 inline uint32_t ic_now_ms() noexcept {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000LL);
 }
 
-bool write_all(esp_transport_handle_t t, const uint8_t *buf, size_t len) noexcept {
+bool write_all(esp_transport_handle_t t, const uint8_t *buf, size_t len,
+               int per_call_timeout_ms = kWsHandshakeWriteTimeoutMs) noexcept {
   size_t off = 0U;
   while (off < len) {
     const int w = esp_transport_write(
-        t, reinterpret_cast<const char *>(buf + off), static_cast<int>(len - off), kWsWriteTimeoutMs);
+        t, reinterpret_cast<const char *>(buf + off), static_cast<int>(len - off), per_call_timeout_ms);
     if (w <= 0) return false;
     off += static_cast<size_t>(w);
   }
   return true;
+}
+
+// Cap total per-frame WS write wait to `max_wait_ms` (40 ms) so TCP TX congestion never starves RX speaker playout.
+// If 0 bytes of the RFC 6455 frame were written before the deadline, drops the frame cleanly without breaking WS framing;
+// if a partial frame was written and cannot finish within the deadline, signals TransportError for clean reconnect.
+WsTxResult write_ws_frame_bounded(esp_transport_handle_t t,
+                                  const uint8_t *buf,
+                                  size_t len,
+                                  uint32_t max_wait_ms = kWsAudioTxMaxWaitMs) noexcept {
+  if (t == nullptr || buf == nullptr || len == 0U) return WsTxResult::TransportError;
+  const uint32_t start_ms = ic_now_ms();
+  const int pw = esp_transport_poll_write(t, static_cast<int>(max_wait_ms));
+  if (pw < 0) return WsTxResult::TransportError;
+  if (pw == 0) return WsTxResult::DroppedClean;
+
+  size_t off = 0U;
+  while (off < len) {
+    const uint32_t elapsed = monotonic_elapsed_ms(ic_now_ms(), start_ms);
+    if (elapsed >= max_wait_ms) {
+      return (off == 0U) ? WsTxResult::DroppedClean : WsTxResult::TransportError;
+    }
+    const int rem_ms = static_cast<int>(max_wait_ms - elapsed);
+    const int w = esp_transport_write(
+        t, reinterpret_cast<const char *>(buf + off), static_cast<int>(len - off), rem_ms);
+    if (w < 0) return WsTxResult::TransportError;
+    if (w == 0) {
+      return (off == 0U) ? WsTxResult::DroppedClean : WsTxResult::TransportError;
+    }
+    off += static_cast<size_t>(w);
+  }
+  return WsTxResult::Sent;
 }
 
 }  // namespace
@@ -193,7 +242,9 @@ struct LatterIntercomClient::Impl {
 
   esp_transport_handle_t connect_and_handshake(const ParsedWsUrl &url,
                                                char *hdr_buf,
-                                               size_t hdr_cap) noexcept {
+                                               size_t hdr_cap,
+                                               int &out_http_status) noexcept {
+    out_http_status = 0;
     esp_transport_handle_t t = nullptr;
     if (url.use_tls) {
 #if LATTER_INTERCOM_HAS_SSL
@@ -258,6 +309,10 @@ struct LatterIntercomClient::Impl {
       }
     }
 
+    if (hdr_len > 0U) {
+      out_http_status = ws_extract_http_status_code(
+          std::string_view(hdr_buf, (hdr_end != std::string::npos) ? hdr_end : hdr_len));
+    }
     if (hdr_end == std::string::npos ||
         !ws_validate_upgrade_response(std::string_view(hdr_buf, hdr_end), expected_accept)) {
       esp_transport_close(t);
@@ -321,9 +376,12 @@ struct LatterIntercomClient::Impl {
     auto *aec_out = static_cast<int16_t *>(heap_caps_malloc(kIntercomFramePcmBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     auto *spk_48k = static_cast<int16_t *>(
         heap_caps_malloc(kIntercomOutFrameSamples * 2U * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    auto *rx_jitter = static_cast<RxJitterSlot *>(
+        heap_caps_malloc(sizeof(RxJitterSlot) * kRxJitterQueueSlots, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 
     if (rx_tmp == nullptr || tx_ws_buf == nullptr || tx_pkt_buf == nullptr ||
-        mic_pcm == nullptr || ref_pcm == nullptr || aec_out == nullptr || spk_48k == nullptr) {
+        mic_pcm == nullptr || ref_pcm == nullptr || aec_out == nullptr ||
+        spk_48k == nullptr || rx_jitter == nullptr) {
       heap_caps_free(rx_tmp);
       heap_caps_free(tx_ws_buf);
       heap_caps_free(tx_pkt_buf);
@@ -331,6 +389,7 @@ struct LatterIntercomClient::Impl {
       heap_caps_free(ref_pcm);
       heap_caps_free(aec_out);
       heap_caps_free(spk_48k);
+      heap_caps_free(rx_jitter);
       aec.deinit();
       aec_active.store(false, std::memory_order_release);
       release_echo_ref();
@@ -341,24 +400,41 @@ struct LatterIntercomClient::Impl {
     uint32_t tx_frames = 0U;
     uint32_t rx_frames = 0U;
     uint32_t rx_drops = 0U;
+    uint32_t tx_congestion_drops = 0U;
     uint32_t reconnects = 0U;
+    uint32_t backoff_attempt = 0U;
     uint32_t last_prof_ms = ic_now_ms();
     const uint32_t start_gen = session_gen.load(std::memory_order_acquire);
 
+    auto wait_reconnect_backoff = [&](uint32_t delay_ms) noexcept {
+      uint32_t waited_ms = 0U;
+      while (waited_ms < delay_ms &&
+             !stop_requested.load(std::memory_order_acquire) &&
+             session_gen.load(std::memory_order_acquire) == start_gen) {
+        const uint32_t slice_ms = std::min<uint32_t>(50U, delay_ms - waited_ms);
+        vTaskDelay(pdMS_TO_TICKS(slice_ms));
+        waited_ms += slice_ms;
+      }
+    };
+
     while (!stop_requested.load(std::memory_order_acquire) &&
            session_gen.load(std::memory_order_acquire) == start_gen) {
+      int http_status = 0;
       esp_transport_handle_t t =
-          connect_and_handshake(parsed, reinterpret_cast<char *>(rx_tmp), 1024U);
+          connect_and_handshake(parsed, reinterpret_cast<char *>(rx_tmp), 1024U, http_status);
       if (t == nullptr) {
+        connected.store(false, std::memory_order_release);
+        if (ws_is_terminal_http_status(http_status)) {
+          ESP_LOGW(kIntercomTag, "Intercom WS handshake rejected with terminal HTTP %d; aborting",
+                   http_status);
+          stop_requested.store(true, std::memory_order_release);
+          break;
+        }
+        const uint32_t backoff_ms = compute_intercom_reconnect_backoff_ms(backoff_attempt);
+        if (backoff_attempt < 8U) ++backoff_attempt;
         ++reconnects;
         stat_reconnects.store(reconnects, std::memory_order_relaxed);
-        connected.store(false, std::memory_order_release);
-        for (int i = 0;
-             i < 10 && !stop_requested.load(std::memory_order_acquire) &&
-                 session_gen.load(std::memory_order_acquire) == start_gen;
-             ++i) {
-          vTaskDelay(pdMS_TO_TICKS(50));
-        }
+        wait_reconnect_backoff(backoff_ms);
         continue;
       }
 
@@ -370,6 +446,15 @@ struct LatterIntercomClient::Impl {
       aec.flush_fifo();
       echo_sup.reset();
       speech_agc.reset();
+
+      size_t rx_q_head = 0U;
+      size_t rx_q_tail = 0U;
+      size_t rx_q_count = 0U;
+      bool rx_primed = false;
+      uint32_t rx_first_queued_ms = 0U;
+      uint32_t rx_last_arrival_ms = 0U;
+      const uint32_t session_rx_base = rx_frames;
+      const uint32_t session_tx_base = tx_frames;
 
       connected.store(true, std::memory_order_release);
       LATTER_PROF_LOGI("[PROF:INTERCOM] connected aec=%d mode=%u recon=%lu host=%s:%u",
@@ -457,35 +542,37 @@ struct LatterIntercomClient::Impl {
               if (unpack_intercom_audio_frame(frame.payload, frame.length, flags, seq, ts,
                                               pcm_bytes, sample_cnt) &&
                   sample_cnt > 0U && sample_cnt <= kIntercomFrameSamples) {
-                std::memcpy(ref_pcm, pcm_bytes, sample_cnt * sizeof(int16_t));
-                const bool duck_rx =
-                    (cur_mode == IntercomDuplexMode::Ptt) && is_talking && !is_muted;
-                const size_t out_vals = upsampler.process(
-                    ref_pcm, sample_cnt, spk_48k, spk_channels,
-                    duck_rx ? kPttDuckGainQ15 : kUnityGainQ15);
-                if (spk_write_fn != nullptr && out_vals > 0U) {
-                  const size_t want_bytes = out_vals * sizeof(int16_t);
-                  const size_t written = spk_write_fn(
-                      spk_ctx, reinterpret_cast<const uint8_t *>(spk_48k), want_bytes, 15U);
-                  if (written < want_bytes) ++rx_drops;
-                  const size_t bytes_per_frame_48k = sizeof(int16_t) * spk_channels;
-                  const uint32_t accepted_48k =
-                      static_cast<uint32_t>(written / bytes_per_frame_48k);
-                  if (accepted_48k > 0U) {
-                    echo_ref->push_written(ref_pcm, sample_cnt, accepted_48k);
-                  }
+                const uint32_t pkt_now_ms = ic_now_ms();
+                if (rx_primed && rx_q_count == 0U && rx_last_arrival_ms != 0U &&
+                    monotonic_elapsed_ms(pkt_now_ms, rx_last_arrival_ms) >= kRxJitterReprimeGapMs) {
+                  rx_primed = false;
+                }
+                rx_last_arrival_ms = pkt_now_ms;
+                if (rx_q_count >= kRxJitterQueueSlots) {
+                  rx_q_tail = (rx_q_tail + 1U) % kRxJitterQueueSlots;
+                  --rx_q_count;
+                  ++rx_drops;
+                }
+                RxJitterSlot &slot = rx_jitter[rx_q_head];
+                slot.sample_cnt = static_cast<uint16_t>(sample_cnt);
+                std::memcpy(slot.pcm, pcm_bytes, sample_cnt * sizeof(int16_t));
+                rx_q_head = (rx_q_head + 1U) % kRxJitterQueueSlots;
+                if (rx_q_count == 0U) {
+                  rx_first_queued_ms = pkt_now_ms;
+                }
+                ++rx_q_count;
+                if (!rx_primed && rx_q_count >= kRxJitterPrefillFrames) {
+                  rx_primed = true;
                 }
                 ++rx_frames;
-                const uint16_t pkt_rms = compute_intercom_pcm_rms(ref_pcm, sample_cnt);
-                stat_spk_rms.store(pkt_rms, std::memory_order_relaxed);
-                rx_recent_rms = pkt_rms;
-                rx_recent_ms = ic_now_ms();
               }
             } else if (frame.opcode == WsOpcode::Ping) {
               const size_t pong_len = ws_encode_client_frame(
                   tx_ws_buf, kIntercomFrameTotalBytes + 16U, WsOpcode::Pong,
                   frame.payload, std::min<size_t>(frame.length, 125U), esp_random());
-              if (pong_len > 0U && !write_all(t, tx_ws_buf, pong_len)) {
+              if (pong_len > 0U &&
+                  write_ws_frame_bounded(t, tx_ws_buf, pong_len, kWsAudioTxMaxWaitMs) ==
+                      WsTxResult::TransportError) {
                 disc_reason = "pong_tx";
                 link_ok = false;
               }
@@ -501,6 +588,54 @@ struct LatterIntercomClient::Impl {
             link_ok = false;
             break;
           }
+        }
+
+        // Release queued RX jitter frames into intercom_mixing_input once the 3-frame (60 ms)
+        // prefill watermark is reached (or after 80 ms hold for short 1-2 frame tail spurts).
+        if (link_ok && rx_q_count > 0U) {
+          if (!rx_primed &&
+              monotonic_elapsed_ms(ic_now_ms(), rx_first_queued_ms) >= kRxJitterMaxHoldMs) {
+            rx_primed = true;
+          }
+          if (rx_primed) {
+            const bool duck_rx =
+                (cur_mode == IntercomDuplexMode::Ptt) && is_talking && !is_muted;
+            size_t drain_budget = 3U;
+            while (rx_q_count > 0U && drain_budget-- > 0U) {
+              const RxJitterSlot &slot = rx_jitter[rx_q_tail];
+              const size_t sample_cnt = slot.sample_cnt;
+              const size_t out_vals = upsampler.process(
+                  slot.pcm, sample_cnt, spk_48k, spk_channels,
+                  duck_rx ? kPttDuckGainQ15 : kUnityGainQ15);
+              if (spk_write_fn != nullptr && out_vals > 0U) {
+                const size_t want_bytes = out_vals * sizeof(int16_t);
+                const size_t written = spk_write_fn(
+                    spk_ctx, reinterpret_cast<const uint8_t *>(spk_48k), want_bytes, 10U);
+                if (written < want_bytes) ++rx_drops;
+                const size_t bytes_per_frame_48k = sizeof(int16_t) * spk_channels;
+                const uint32_t accepted_48k =
+                    static_cast<uint32_t>(written / bytes_per_frame_48k);
+                if (accepted_48k > 0U) {
+                  echo_ref->push_written(slot.pcm, sample_cnt, accepted_48k);
+                }
+              }
+              const uint16_t pkt_rms = compute_intercom_pcm_rms(slot.pcm, sample_cnt);
+              stat_spk_rms.store(pkt_rms, std::memory_order_relaxed);
+              rx_recent_rms = pkt_rms;
+              rx_recent_ms = ic_now_ms();
+              rx_q_tail = (rx_q_tail + 1U) % kRxJitterQueueSlots;
+              --rx_q_count;
+            }
+          }
+        }
+
+        // Trim stale queued mic audio if TCP congestion caused backlog > kMaxQueuedTxMicFrames.
+        if (mic_ring->available() > kIntercomFrameSamples * kMaxQueuedTxMicFrames) {
+          const size_t excess_frames =
+              (mic_ring->available() / kIntercomFrameSamples) - kMaxQueuedTxMicFrames;
+          const size_t dropped_samples =
+              mic_ring->discard_oldest(excess_frames * kIntercomFrameSamples);
+          mic_pop_total_16k += static_cast<uint64_t>(dropped_samples);
         }
 
         // 2. Drain 20 ms mic frames -> HW-timestamped AEC/NS -> Echo Suppressor -> Far-End-Safe AGC -> WS TX
@@ -557,9 +692,20 @@ struct LatterIntercomClient::Impl {
           const size_t ws_len = ws_encode_client_frame(
               tx_ws_buf, kIntercomFrameTotalBytes + 16U, WsOpcode::Binary,
               tx_pkt_buf, pkt_len, esp_random());
-          if (ws_len == 0U || !write_all(t, tx_ws_buf, ws_len)) {
+          if (ws_len == 0U) {
             disc_reason = "tx_err";
             link_ok = false;
+            break;
+          }
+          const WsTxResult tx_res = write_ws_frame_bounded(t, tx_ws_buf, ws_len, kWsAudioTxMaxWaitMs);
+          if (tx_res == WsTxResult::TransportError) {
+            disc_reason = "tx_err";
+            link_ok = false;
+            break;
+          }
+          if (tx_res == WsTxResult::DroppedClean) {
+            ++tx_congestion_drops;
+            // Yield back to RX polling immediately so congested uplink never starves speaker playout.
             break;
           }
           ++tx_frames;
@@ -573,10 +719,17 @@ struct LatterIntercomClient::Impl {
           stat_ref_lat_ms.store(echo_ref->last_est_latency_ms(), std::memory_order_relaxed);
         }
 
+        if ((rx_frames > session_rx_base) || (tx_frames - session_tx_base >= 5U)) {
+          backoff_attempt = 0U;
+        }
+
         stat_tx_frames.store(tx_frames, std::memory_order_relaxed);
         stat_rx_frames.store(rx_frames, std::memory_order_relaxed);
         stat_rx_drops.store(rx_drops, std::memory_order_relaxed);
-        stat_mic_drops.store(mic_ring->dropped_samples(), std::memory_order_relaxed);
+        stat_mic_drops.store(
+            mic_ring->dropped_samples() +
+                static_cast<uint32_t>(tx_congestion_drops * kIntercomFrameSamples),
+            std::memory_order_relaxed);
         stat_reconnects.store(reconnects, std::memory_order_relaxed);
 
         const uint32_t now = ic_now_ms();
@@ -612,25 +765,22 @@ struct LatterIntercomClient::Impl {
                          static_cast<unsigned long>(rx_frames));
       }
 
-      // Send clean RFC 6455 Close frame before tearing down transport
+      // Send clean RFC 6455 Close frame before tearing down transport (bounded <=40ms)
       const size_t close_len = ws_encode_client_frame(
           tx_ws_buf, kIntercomFrameTotalBytes + 16U, WsOpcode::Close, nullptr, 0U, esp_random());
       if (close_len > 0U) {
-        (void)write_all(t, tx_ws_buf, close_len);
+        (void)write_ws_frame_bounded(t, tx_ws_buf, close_len, kWsAudioTxMaxWaitMs);
       }
       esp_transport_close(t);
       esp_transport_destroy(t);
       connected.store(false, std::memory_order_release);
       if (!stop_requested.load(std::memory_order_acquire) &&
           session_gen.load(std::memory_order_acquire) == start_gen) {
+        const uint32_t backoff_ms = compute_intercom_reconnect_backoff_ms(backoff_attempt);
+        if (backoff_attempt < 8U) ++backoff_attempt;
         ++reconnects;
         stat_reconnects.store(reconnects, std::memory_order_relaxed);
-        for (int i = 0;
-             i < 5 && !stop_requested.load(std::memory_order_acquire) &&
-                 session_gen.load(std::memory_order_acquire) == start_gen;
-             ++i) {
-          vTaskDelay(pdMS_TO_TICKS(50));
-        }
+        wait_reconnect_backoff(backoff_ms);
       }
     }
 
@@ -645,6 +795,7 @@ struct LatterIntercomClient::Impl {
     heap_caps_free(ref_pcm);
     heap_caps_free(aec_out);
     heap_caps_free(spk_48k);
+    heap_caps_free(rx_jitter);
   }
 
   static void task_entry(void *arg) {

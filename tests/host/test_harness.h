@@ -2,8 +2,8 @@
 
 // ==============================================================================
 // Latter Core — Shared C++20 Multi-TU Host Test Harness (tests/host/test_harness.h)
-// Zero unity-build `#include "*.cpp"` hacks; links cleanly against compiled
-// latter_core + latter_ui TUs across all 5 canonical panel geometries.
+// Zero unity-build `#include "*.cpp"` hacks; supports both the geometry-agnostic
+// Core Host Binary (`LATTER_HOST_CORE_ONLY=1`) and the 9 UI Geometry Binaries.
 // ==============================================================================
 
 #include <algorithm>
@@ -13,11 +13,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <initializer_list>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -42,6 +39,8 @@
 #include "../../include/hal/hal_registry.h"
 #include "../../include/state/device_runtime_state.h"
 #include "../../include/state/state_nvs_snapshot.h"
+
+#ifndef LATTER_HOST_CORE_ONLY
 #include "../../include/ui_app_module.h"
 #include "../../include/ui_cadence.h"
 #include "../../include/ui_color.h"
@@ -62,6 +61,7 @@
 #include "../../include/ui_touch_recognizer.h"
 #include "../../include/ui_types.h"
 #include "../../include/ui_widgets.h"
+#endif
 
 #define LATTER_CHECK(expr)                                                                         \
   do {                                                                                             \
@@ -397,7 +397,11 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   void release_hidden_camera() noexcept override { ++release_hidden_camera_calls; }
   void sync_camera_stream() noexcept override { ++sync_camera_stream_calls; }
   void stop_camera_stream() noexcept override { ++stop_camera_stream_calls; }
-  void stop_and_release_all_fetchers(bool) noexcept override { ++stop_and_release_all_fetchers_calls; }
+  int stop_and_release_all_fetchers_last_keep{0};
+  void stop_and_release_all_fetchers(bool keep) noexcept override {
+    ++stop_and_release_all_fetchers_calls;
+    stop_and_release_all_fetchers_last_keep = keep ? 1 : 0;
+  }
 };
 
 struct SpyUiBridge final : public latter_core::NullUiBridge {
@@ -435,7 +439,9 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
 
   void mark_dirty_full() noexcept override {
     ++mark_dirty_full_calls;
+#ifndef LATTER_HOST_CORE_ONLY
     latter_ui::mark_dirty_full();
+#endif
   }
   void schedule_disp_update() noexcept override { ++schedule_disp_calls; }
   void schedule_coalesced_disp_update() noexcept override {
@@ -470,14 +476,25 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   void scrub_security_modals(bool) noexcept override { ++scrub_security_modals_calls; }
   void teardown_active_app_for_sleep() noexcept override {
     ++teardown_active_app_calls;
+#ifndef LATTER_HOST_CORE_ONLY
     for (size_t i = 0U; i < latter_ui::kAppModuleCount; ++i) {
       latter_ui::app_module(static_cast<int>(i)).on_sleep_teardown();
     }
+#else
+    latter_core::runtime_state().nav.active_game = 0;
+#endif
   }
   bool install_dynamic_mdi_icon(uint32_t hash, const uint8_t *bytecode, size_t len) noexcept override {
     ++install_dynamic_mdi_icon_calls;
+#ifndef LATTER_HOST_CORE_ONLY
     return latter_ui::mdi_install_dynamic_icon(hash, bytecode, len);
+#else
+    (void)hash;
+    (void)bytecode;
+    return len > 0U;
+#endif
   }
+#ifndef LATTER_HOST_CORE_ONLY
   bool on_hardware_button(latter_core::HardwareButtonKind kind, uint32_t now_ms) noexcept override {
     const auto &rs = latter_core::runtime_state();
     return latter_ui::active_app_module(rs).on_hardware_button(
@@ -503,6 +520,20 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
     auto &rs = latter_core::runtime_state();
     return latter_ui::active_app_module(rs).check_idle_timeout(rs, touch_idle_ms, now_ms);
   }
+#else
+  bool active_app_keeps_awake() const noexcept override {
+    const auto &rs = latter_core::runtime_state();
+    return rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0;
+  }
+  bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t) noexcept override {
+    auto &rs = latter_core::runtime_state();
+    if (rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0 && touch_idle_ms >= 180000U) {
+      rs.nav.active_game = 0;
+      return true;
+    }
+    return false;
+  }
+#endif
   void set_weather_sim_dirty() noexcept override { ++set_weather_sim_dirty_calls; }
   void cancel_ambient_weather_step() noexcept override { ++cancel_ambient_weather_step_calls; }
   void release_remote_album_art() noexcept override { ++release_remote_album_art_calls; }
@@ -510,16 +541,28 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   void release_screensaver_photo_art_buf() noexcept override { ++release_screensaver_photo_art_buf_calls; }
   void release_camera_snapshot_art() noexcept override { ++release_camera_snapshot_art_calls; }
   bool is_pin_pad_open() const noexcept override {
+#ifndef LATTER_HOST_CORE_ONLY
     return pin_pad_open_override || latter_ui::ui::pin_pad_state().open;
+#else
+    return pin_pad_open_override;
+#endif
   }
   bool is_touch_active() const noexcept override {
+#ifndef LATTER_HOST_CORE_ONLY
     return touch_active_override || latter_ui::touch_gesture().active;
+#else
+    return touch_active_override;
+#endif
   }
   uint32_t last_touch_ms() const noexcept override {
+#ifndef LATTER_HOST_CORE_ONLY
     return (last_touch_override != 0U) ? last_touch_override : latter_ui::touch_gesture().last_touch_ms;
+#else
+    return last_touch_override;
+#endif
   }
-  int screen_w() const noexcept override { return latter_ui::SCREEN_W; }
-  int screen_h() const noexcept override { return latter_ui::SCREEN_H; }
+  int screen_w() const noexcept override { return LATTER_SCREEN_W; }
+  int screen_h() const noexcept override { return LATTER_SCREEN_H; }
 };
 
 inline SpyLatterRuntime &spy_runtime() noexcept {
@@ -550,14 +593,6 @@ struct PanelSpec5 {
   bool chip_p4;
   int view_scale_pct;
   bool stationary;
-};
-
-inline constexpr PanelSpec5 kFlagshipPanels[5] = {
-    {"p4_320x480_rect",   320, 480, false, false,   0, 165, true,  145, false},
-    {"s3_410x502_wrist",  410, 502, false, true,  116, 315, false, 100, false},
-    {"s3_466x466_pocket", 466, 466, true,  false, 233, 266, false, 100, false},
-    {"s3_480x480_mobile", 480, 480, false, false,  76, 313, false, 100, false},
-    {"p4_720x720_desk",   720, 720, false, false,   0, 254, true,  145, true},
 };
 
 inline constexpr PanelSpec5 kAllNinePanels[9] = {
@@ -646,62 +681,7 @@ inline bool is_valid_utf8(std::string_view sv) {
   return true;
 }
 
-inline std::filesystem::path host_test_dir() {
-  return std::filesystem::path(__FILE__).parent_path();
-}
-
-inline std::string read_repo_file(const std::filesystem::path &rel_from_test_dir) {
-  const auto target = host_test_dir() / rel_from_test_dir;
-  std::ifstream ifs(target, std::ios::binary);
-  if (!ifs.good()) {
-    std::fprintf(stderr, "[HOST TEST FAIL] Missing repo file: %s\n", target.string().c_str());
-    std::exit(1);
-  }
-  std::ostringstream oss;
-  oss << ifs.rdbuf();
-  return oss.str();
-}
-
-inline std::string read_repo_files(std::initializer_list<const char *> rel_paths) {
-  std::string out;
-  for (const char *rel : rel_paths) {
-    if (!out.empty()) out.push_back('\n');
-    out += read_repo_file(rel);
-  }
-  return out;
-}
-
-inline std::string read_repo_glob(const std::filesystem::path &rel_dir,
-                                  std::string_view prefix,
-                                  std::string_view suffix) {
-  const auto dir = host_test_dir() / rel_dir;
-  LATTER_CHECK(std::filesystem::is_directory(dir));
-  std::vector<std::filesystem::path> matched;
-  for (const auto &entry : std::filesystem::directory_iterator(dir)) {
-    if (!entry.is_regular_file()) continue;
-    const std::string fname = entry.path().filename().string();
-    if (!prefix.empty() && fname.rfind(prefix, 0) != 0U) continue;
-    if (!suffix.empty() &&
-        (fname.size() < suffix.size() ||
-         std::string_view(fname).substr(fname.size() - suffix.size()) != suffix)) {
-      continue;
-    }
-    matched.push_back(entry.path());
-  }
-  std::sort(matched.begin(), matched.end());
-  LATTER_CHECK(!matched.empty());
-  std::string out;
-  for (const auto &p : matched) {
-    if (!out.empty()) out.push_back('\n');
-    std::ifstream ifs(p, std::ios::binary);
-    LATTER_CHECK(ifs.good());
-    std::ostringstream oss;
-    oss << ifs.rdbuf();
-    out += oss.str();
-  }
-  return out;
-}
-
+#ifndef LATTER_HOST_CORE_ONLY
 struct HostSurfaceFixture {
   std::vector<uint16_t> pixels;
   latter_ui::Rgb565Surface surf{};
@@ -756,12 +736,18 @@ struct HostSurfaceFixture {
     latter_ui::frame_base_begin();
   }
 };
+#endif
 
+// Core Host Binary suites
 void run_json_fuzz_tests();
 void run_nvs_tlv_migration_tests();
 void run_protocol_rpc_tests();
 void run_state_prefs_nvs_tests();
+void run_intercom_audio_tests();
 void run_power_audio_hal_tests();
+void run_beacon_vhci_tests();
+
+// 9-Geometry UI Host Binary suites
 void run_ui_layout_compositor_tests();
 void run_ui_rgb565_5geom_tests();
 void run_touch_engine_tests();
@@ -770,6 +756,6 @@ void run_showcase_nav_tests();
 void run_mdi_plus_tests();
 void run_games_tests();
 void run_tile_grid_tests();
-void run_intercom_audio_tests();
+void run_page_music_tests();
 
 }  // namespace latter_test

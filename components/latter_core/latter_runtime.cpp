@@ -262,6 +262,12 @@ void LatterRuntime::on_boot_late() noexcept {
     this->ble_.format_uuid_fn(this->ble_.ctx, beacon_uuid_buf);
     set_manifest_beacon_uuid(beacon_uuid_buf);
   }
+  if (this->ble_.major_fn != nullptr) {
+    set_manifest_beacon_major(this->ble_.major_fn(this->ble_.ctx));
+  }
+  if (this->ble_.minor_fn != nullptr) {
+    set_manifest_beacon_minor(this->ble_.minor_fn(this->ble_.ctx));
+  }
   ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", this->fw_version_,
            static_cast<long>(LATTER_CORE_REV), last_reset_reason());
   start_stall_guard();

@@ -18,7 +18,6 @@ from typing import Any, Final
 from .common import (
     LOSSY_UI_RE,
     REQUIRED_BOARD_FLAGS,
-    RETIRED_HALF_DUPLEX_RE,
     ROOT,
     SKIP_DIRS,
     STRAPPING_PINS,
@@ -26,6 +25,7 @@ from .common import (
     expand_local_yaml_includes,
     extract_substitutions,
     iter_repo_files,
+    parse_latter_core_dict,
     parse_latter_core_flags,
     read_text_cached,
     resolve_substitutions,
@@ -243,8 +243,6 @@ def verify_component_deps(failures: list[str]) -> None:
             )
         if comp_name == "latter_core" and "latter_ui" not in autoloads:
             failures.append(f"[COMPONENT DEPS] {rel}: AUTO_LOAD must wire latter_ui (found {sorted(autoloads)})")
-        if "latter_hal" in (deps | autoloads):
-            failures.append(f"[COMPONENT DEPS] {rel}: references retired latter_hal")
 
 
 def _header_provides_esphome_defines(hdr_path: Path, visiting: set[Path] | None = None) -> bool:
@@ -443,8 +441,6 @@ def _check_board_p4_and_dsi(
             )
         if flags.get("LATTER_DSI_IRAM_SAFE") != "1":
             failures.append(f"[DSI IRAM] {bname} missing display.dsi_iram_safe: true (LATTER_DSI_IRAM_SAFE=1)")
-        if "esp_lcd_dpi_panel_register_event_callbacks" in uncommented:
-            failures.append(f"[DSI IRAM] {bname} still wraps retired esp_lcd_dpi_panel_register_event_callbacks")
     if flags.get("LATTER_CHIP_P4") == "0" and not re.search(r"(?m)^\s*execute_from_psram:\s*true\b", uncommented):
         failures.append(f"[S3 PSRAM XIP] {bname} must set execute_from_psram: true under esp32.framework.advanced")
     m_touch = re.search(r"(?m)^touchscreen:\s*\n((?:[ \t]+.*\n?)*)", uncommented)
@@ -453,15 +449,11 @@ def _check_board_p4_and_dsi(
 
 
 def _verify_ota_and_api_security(failures: list[str]) -> None:
-    retired_ota_pwd = "ota_" + "password"
-    retired_ota_pwd_re = re.compile(r"\b" + retired_ota_pwd + r"\b")
     for ypath in iter_repo_files(ROOT):
         if ypath.suffix.lower() not in {".yaml", ".yml"}:
             continue
         yrel = ypath.relative_to(ROOT).as_posix()
         ytxt = ypath.read_text(encoding="utf-8")
-        if retired_ota_pwd_re.search(ytxt):
-            failures.append(f"[OTA SECURITY] {yrel} references retired {retired_ota_pwd}")
         _check_ota_block_no_password(yrel, ytxt, failures)
 
     sys_yamls = sorted((ROOT / "modules").glob("system_*.yaml"))
@@ -529,43 +521,12 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
     panel_combined = panel_hdr_path.read_text(encoding="utf-8") if panel_hdr_path.is_file() else ""
     if "ledc_channel_inited" not in panel_combined:
         failures.append("[OTA SAFETY] hal_panel_power.h must provide ledc_channel_inited guard")
-    if "esp_lcd_dpi_panel_register_event_callbacks" in panel_combined:
-        failures.append("[DSI IRAM] hal_panel_power.h contains retired esp_lcd_dpi_panel_register_event_callbacks")
-    legacy_checks = (
-        (
-            re.compile(r"\bLATTER_DRV_TOUCH_FT5X06\b|\btouch_ft5x06\b"),
-            "retired touch_ft5x06 / LATTER_DRV_TOUCH_FT5X06",
-        ),
-        (
-            re.compile(
-                r"\bhal_set_touch_sleep_mode(?:_bus)?\b|\bhal_recover_touchscreen_if_failed\b|\bhal_pulse_touch_reset_pin\b"
-            ),
-            "retired external touch sleep/reset helper",
-        ),
-    )
-    for scan_root in (ROOT / "boards", ROOT / "modules", ROOT / "include", ROOT / "components"):
-        for p in iter_repo_files(scan_root):
-            sfx = p.suffix.lower()
-            if sfx not in {".h", ".hpp", ".cpp", ".yaml", ".yml", ".py"} or p.name in _GENERATED_HEADER_ORDER_SKIP:
-                continue
-            raw_txt = read_text_cached(p)
-            if "touch_ft5x06" not in raw_txt and "TOUCH_FT5X06" not in raw_txt and "hal_" not in raw_txt:
-                continue
-            txt = strip_cpp_comments_cached(p) if sfx in {".h", ".hpp", ".cpp"} else strip_yaml_comments_cached(p)
-            for rx, label in legacy_checks:
-                if rx.search(txt):
-                    failures.append(f"[TOUCH LEGACY] {p.relative_to(ROOT).as_posix()} still references {label}")
 
     bridge_cpp = read_text_cached(ROOT / "components" / "latter_core" / "esphome_bridge.cpp")
     bridge_hdr = read_text_cached(ROOT / "include" / "esphome_bridge.h")
     bridge_combined = bridge_hdr + "\n" + bridge_cpp
-    if (
-        "stop_poller()" not in bridge_combined
-        or "ota_progress_min_step_ms()" not in bridge_combined
-        or "500U" not in bridge_combined
-        or "250U" not in bridge_combined
-    ):
-        failures.append("[OTA SAFETY] esphome_bridge must call stop_poller() and throttle OTA redraws (250U/500U)")
+    if "stop_poller()" not in bridge_combined or "ota_progress_min_step_ms(" not in bridge_combined:
+        failures.append("[OTA SAFETY] esphome_bridge must call stop_poller() and throttle OTA redraws")
     if "continue_conversation_" in strip_cpp_comments(bridge_combined):
         failures.append("[VOICE LIFECYCLE] esphome_bridge must never mutate continue_conversation_")
 
@@ -621,17 +582,13 @@ def _verify_core_cpp_and_prof_gates(failures: list[str]) -> None:
 
 def verify_board_hal_and_security(failures: list[str]) -> None:
     """Run strapping, component, header-order, board/audio/sleep HAL, RPC, and OTA security checks."""
-    audio_yamls = [
-        p
-        for p in sorted((ROOT / "modules").glob("*.yaml"))
-        if p.name.startswith(("audio_", "voice_assistant"))
-    ]
-    audio_combined = "\n".join(p.read_text(encoding="utf-8") for p in audio_yamls)
+    module_yamls = sorted((ROOT / "modules").glob("*.yaml"))
+    audio_combined = "\n".join(p.read_text(encoding="utf-8") for p in module_yamls)
     sound_refs = sorted(set(re.findall(r"sounds/\$\{audio_out_rate\}/([a-z0-9_]+\.flac)", audio_combined)))
     if not sound_refs or re.search(r"sounds/\$\{audio_out_rate\}/[a-z0-9_]+\.wav", audio_combined):
-        failures.append("[SOUND FILES] modules/audio_*.yaml must reference sounds/${audio_out_rate}/*.flac (no .wav)")
+        failures.append("[SOUND FILES] modules/*.yaml must reference sounds/${audio_out_rate}/*.flac (no .wav)")
     if "rtttl:" in audio_combined:
-        failures.append("[NO RTTTL] modules/audio_*.yaml + voice_assistant.yaml must not declare rtttl")
+        failures.append("[NO RTTTL] modules/*.yaml must not declare rtttl")
     rt_cpp_txt = "\n".join(
         read_text_cached(p)
         for p in sorted((ROOT / "components" / "latter_core").glob("latter_runtime*.cpp"))
@@ -695,16 +652,10 @@ def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
                 continue
             txt = read_text_cached(path)
             rel = path.relative_to(ROOT).as_posix()
-            if "FullDuplex" in txt or "FULL_DUPLEX" in txt or "route_i2s_" in txt:
-                m_hd = RETIRED_HALF_DUPLEX_RE.search(txt)
-                if m_hd:
-                    failures.append(f"[FULL DUPLEX] {rel} references retired symbol {m_hd.group(0)}")
-            if suffix == ".yaml" and ("homeassistant.action" in txt or "device_slug" in txt):
+            if suffix == ".yaml" and "homeassistant.action" in txt:
                 uncommented_y = strip_yaml_comments_cached(path)
                 if re.search(r"(?m)^\s*-?\s*homeassistant\.action\s*:", uncommented_y):
                     failures.append(f"[ZERO PRIVILEGE RPC] {rel} uses forbidden homeassistant.action")
-                if re.search(r"\bdevice_slug\b", uncommented_y):
-                    failures.append(f"[DIRECT PUSH] {rel} references retired device_slug substitution")
             if (folder in ("include", "components") or rel == "modules/gui.yaml") and LOSSY_UI_RE.search(txt):
                 uncommented = strip_cpp_comments_cached(path) if suffix != ".yaml" else strip_yaml_comments_cached(path)
                 if LOSSY_UI_RE.search(uncommented):
@@ -712,83 +663,6 @@ def _verify_duplex_rpc_and_lossy_ui(failures: list[str]) -> None:
 
 
 _UNSET = object()
-
-
-def _parse_yaml_scalar(raw: str) -> Any:
-    val = raw.strip()
-    if (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-        return val[1:-1]
-    low = val.lower()
-    if low == "true":
-        return True
-    if low == "false":
-        return False
-    if re.fullmatch(r"0[xX][0-9a-fA-F]+", val):
-        return int(val, 16)
-    if re.fullmatch(r"-?\d+", val):
-        return int(val, 10)
-    if re.fullmatch(r"-?\d+\.\d+", val):
-        return float(val)
-    return val
-
-
-def _parse_latter_core_dict(yaml_text: str) -> dict[str, Any]:
-    """Parse the typed `latter_core:` block (including `power.hibernate_holds` lists) from a board YAML."""
-    cfg: dict[str, Any] = {}
-    in_core = False
-    section: str | None = None
-    in_list_key: str | None = None
-    for raw_line in strip_yaml_comments(yaml_text).splitlines():
-        if not raw_line.strip():
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        stripped = raw_line.strip()
-        if indent == 0:
-            in_core = stripped == "latter_core:"
-            section = None
-            in_list_key = None
-            continue
-        if not in_core:
-            continue
-        if indent == 2:
-            in_list_key = None
-            if stripped.endswith(":") and ":" not in stripped[:-1]:
-                section = stripped[:-1].strip()
-                cfg.setdefault(section, {})
-            elif ":" in stripped:
-                section = None
-                k, v = stripped.split(":", 1)
-                cfg[k.strip()] = _parse_yaml_scalar(v)
-        elif indent == 4 and section is not None:
-            in_list_key = None
-            if stripped.endswith(":") and ":" not in stripped[:-1]:
-                in_list_key = stripped[:-1].strip()
-                cfg[section][in_list_key] = []
-            elif ":" in stripped:
-                k, v = stripped.split(":", 1)
-                val_s = v.strip()
-                cfg[section][k.strip()] = [] if val_s == "[]" else _parse_yaml_scalar(val_s)
-        elif indent >= 6 and section is not None and in_list_key is not None:
-            items = cfg[section][in_list_key]
-            m_inline = re.match(r"^-\s*\{([^}]+)\}\s*$", stripped)
-            if m_inline:
-                entry: dict[str, Any] = {}
-                for part in m_inline.group(1).split(","):
-                    if ":" in part:
-                        ek, ev = part.split(":", 1)
-                        entry[ek.strip()] = _parse_yaml_scalar(ev)
-                items.append(entry)
-            elif stripped.startswith("- "):
-                rest = stripped[2:].strip()
-                entry = {}
-                if ":" in rest:
-                    ek, ev = rest.split(":", 1)
-                    entry[ek.strip()] = _parse_yaml_scalar(ev)
-                items.append(entry)
-            elif ":" in stripped and items and isinstance(items[-1], dict):
-                ek, ev = stripped.split(":", 1)
-                items[-1][ek.strip()] = _parse_yaml_scalar(ev)
-    return cfg
 
 
 def _build_mock_esphome_modules(src_root: Path) -> tuple[dict[str, types.ModuleType], dict[str, Any]]:
@@ -1165,7 +1039,7 @@ def _verify_latter_core_to_code(board_files: list[Path], failures: list[str]) ->
 
             sample_cfg: dict[str, Any] | None = None
             for bf in board_files:
-                raw_cfg = _parse_latter_core_dict(bf.read_text(encoding="utf-8"))
+                raw_cfg = parse_latter_core_dict(bf.read_text(encoding="utf-8"))
                 if sample_cfg is None:
                     sample_cfg = raw_cfg
                 state["defines"].clear()

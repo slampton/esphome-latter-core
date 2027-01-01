@@ -49,7 +49,10 @@ _SEARCH_BASE_DIRS: Final[tuple[Path, ...]] = (
     ROOT / "include",
     ROOT / "components" / "latter_core",
     ROOT / "components" / "latter_ui",
+    ROOT / "components" / "latter_beacon",
     ROOT / "tests" / "host",
+    ROOT / "tests" / "host" / "stubs" / "esphome",
+    ROOT / "tests" / "host" / "stubs" / "idf",
 )
 
 

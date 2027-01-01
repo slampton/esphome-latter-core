@@ -107,6 +107,8 @@ struct BleBeaconAdapter {
   void (*set_prof_fn)(void *, bool){nullptr};
   void (*format_uuid_fn)(void *, char *){nullptr};
   bool (*set_uuid_hex_fn)(void *, std::string_view){nullptr};
+  uint16_t (*major_fn)(void *){nullptr};
+  uint16_t (*minor_fn)(void *){nullptr};
 
   bool is_active() const noexcept { return is_active_fn != nullptr && is_active_fn(ctx); }
   bool is_paused() const noexcept { return is_paused_fn != nullptr && is_paused_fn(ctx); }

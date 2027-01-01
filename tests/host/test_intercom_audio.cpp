@@ -1,12 +1,10 @@
 // ==============================================================================
 // Latter Host Unit Tests — True Two-Way Audio, RFC 6455 WS, Resampler,
-// Intercom Protocol/FSM & 9-Geometry Call/Peer/Doorbell UI (test_intercom_audio.cpp)
+// & Intercom Protocol/FSM (test_intercom_audio.cpp)
 // ==============================================================================
 
 #include "test_harness.h"
 #include "hal_intercom_audio.h"
-#include "ui_control_grid.h"
-#include "ui_pages.h"
 
 #include <cmath>
 #include <cstring>
@@ -520,272 +518,31 @@ void test_intercom_protocol_and_session_fsm() {
   proto_domain_reducer().reduce("intercom_call", 3300U);
 
   // 3. Session controller RPC outputs
-  struct FakeOutbox {
-    std::vector<std::string> frames;
-    void publish_state(const std::string &s) { frames.push_back(s); }
-  } outbox;
+  MockRpcOutbox outbox{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
 
   intercom_session().toggle_mute(3500U);
-  LATTER_CHECK(!outbox.frames.empty() && outbox.frames.back().find("\"mute\"") != std::string::npos);
+  LATTER_CHECK(!outbox.published.empty() && outbox.published.back().find("\"mute\"") != std::string::npos);
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
   intercom_session().toggle_mute(3600U);
-  LATTER_CHECK(outbox.frames.back().find("\"unmute\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("\"unmute\"") != std::string::npos);
 
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
   intercom_session().set_ptt(true, 3700U);
-  LATTER_CHECK(outbox.frames.back().find("\"ptt_start\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("\"ptt_start\"") != std::string::npos);
 
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
   intercom_session().call_area("office", 4000U, true);
-  LATTER_CHECK(outbox.frames.back().find("\"call_area\"") != std::string::npos);
-  LATTER_CHECK(outbox.frames.back().find("\"office\"") != std::string::npos);
-  LATTER_CHECK(outbox.frames.back().find("doorbell_intercom") == std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("\"call_area\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("\"office\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("doorbell_intercom") == std::string::npos);
 
+  reset_test_rpc_outbox();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  reset_runtime_state();
-}
-
-void test_intercom_call_and_hub_ui_9geom() {
-  using namespace latter_core;
-  using namespace latter_ui;
-
-  reset_runtime_state();
-  reset_test_spies();
-  HostSurfaceFixture fix;
-  TouchGestureEngine eng;
-  auto &rs = runtime_state();
-  auto &ic = intercom_call_state();
-
-  auto render_at = [&](uint32_t now_ms) {
-    fix.fill(0U);
-    fix.ctx.now_ms = now_ms;
-    fix.ctx.panel_is_on = true;
-    frame_hits().clear();
-    mark_dirty_full();
-    FrameRenderPlan plan{};
-    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
-    render_composed_frame(fix.surf, fix.ctx, plan);
-  };
-
-  // 1. Incoming Call Takeover -> Answer & Decline buttons hit-test cleanly without overlap
-  ic = IntercomCallState{};
-  ic.call_id = "ic_in";
-  ic.state = "ringing_in";
-  ic.kind = "device";
-  ic.peer_name = "Kitchen Desk";
-  ic.peer_area = "Kitchen";
-  ic.state_rev = 1U;
-  render_at(10000U);
-  const HitRegion *ans = frame_hits().find_by_id(WidgetId::CALL_ANSWER_BTN);
-  const HitRegion *dec = frame_hits().find_by_id(WidgetId::CALL_DECLINE_BTN);
-  LATTER_CHECK(ans != nullptr && dec != nullptr);
-  LATTER_CHECK(ans->x1 < dec->x0 || dec->x1 < ans->x0 ||
-               ans->y1 < dec->y0 || dec->y1 < ans->y0);
-  LATTER_CHECK(!can_go_home(rs));
-  eng.on_touch_down(ans->cx(), ans->cy(), 10100U);
-  eng.on_touch_up(10150U);
-  LATTER_CHECK(spy_runtime().intercom_answer_call_calls == 1);
-  eng.on_touch_down(dec->cx(), dec->cy(), 10400U);
-  eng.on_touch_up(10450U);
-  LATTER_CHECK(spy_runtime().intercom_decline_call_calls == 1);
-
-  // 2. Outgoing Call Takeover -> Cancel button calls intercom_hangup_call
-  ic.state = "ringing_out";
-  ic.state_rev = 2U;
-  render_at(11000U);
-  const HitRegion *cancel = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
-  LATTER_CHECK(cancel != nullptr);
-  eng.on_touch_down(cancel->cx(), cancel->cy(), 11100U);
-  eng.on_touch_up(11150U);
-  LATTER_CHECK(spy_runtime().intercom_hangup_call_calls == 1);
-
-  // 3. Active Full-Duplex Call -> Mute + End pills, steady cadence occlusion & dirty-band 1 Hz timer
-  rs.nav.gui_page = PageId::HOME;
-  rs.nav.home_subpage = HomeSubpage::MAIN;
-  persisted_prefs().weather_background = true;
-  weather_state().condition = "rainy";
-  weather_state().sun_state = "above_horizon";
-  weather_state().temperature = 68.0f;
-  ic.state = "active";
-  ic.duplex = "full";
-  ic.local_active_since_ms = 11500U;
-  ic.state_rev = 3U;
-  render_at(15500U);
-  const HitRegion *mute_r = frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN);
-  const HitRegion *end_r = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
-  LATTER_CHECK(mute_r != nullptr && end_r != nullptr);
-  // Active call occludes Home Live Weather Sky (stops 8 FPS background anim poller)
-  frame_cadence().reset();
-  const auto cad_active = frame_cadence().step_20ms(
-      15600U, true, false, false, false, false, true, 8000U);
-  LATTER_CHECK(!cad_active.anim_driving_disp);
-
-  // Same-second tick -> idle skip (zero wasted redraws)
-  {
-    fix.ctx.now_ms = 15800U;
-    FrameRenderPlan skip_plan{};
-    LATTER_CHECK(!prepare_frame_plan(fix.ctx, skip_plan));
-  }
-  // Next-second tick (00:04 -> 00:05) -> localized dirty-band redraw ONLY, preserving all pill hits!
-  {
-    int want_y0 = 0, want_y1 = SCREEN_H - 1;
-    intercom_call_duration_dirty_band(want_y0, want_y1);
-    LATTER_CHECK(want_y1 > want_y0 && (want_y1 - want_y0 + 1) < (SCREEN_H / 2));
-    fix.ctx.now_ms = 16600U;
-    FrameRenderPlan band_plan{};
-    LATTER_CHECK(prepare_frame_plan(fix.ctx, band_plan));
-    LATTER_CHECK(!dirty_band().is_full());
-    LATTER_CHECK(band_plan.band_y0 == want_y0 && band_plan.band_y1 == want_y1);
-    render_composed_frame(fix.surf, fix.ctx, band_plan);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN) != nullptr);
-  }
-  eng.on_touch_down(mute_r->cx(), mute_r->cy(), 15600U);
-  eng.on_touch_up(15650U);
-  LATTER_CHECK(spy_runtime().intercom_toggle_mute_calls == 1);
-
-  // Ringing call keeps anim poller alive for smooth bezel pulse even over static Home Hub
-  rs.nav.gui_page = PageId::HOME_HUB;
-  ic.state = "ringing_in";
-  ic.state_rev = 30U;
-  frame_cadence().reset();
-  const auto cad_ring = frame_cadence().step_20ms(
-      15900U, true, false, false, false, false, false, 8000U);
-  LATTER_CHECK(cad_ring.anim_driving_disp);
-  ic.state = "active";
-
-  // 4. Active PTT Call -> Speak + End pills
-  ic.duplex = "ptt";
-  ic.talking = false;
-  ic.state_rev = 4U;
-  render_at(16000U);
-  const HitRegion *ptt_r = frame_hits().find_by_id(WidgetId::CALL_PTT_BTN);
-  LATTER_CHECK(ptt_r != nullptr && frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN) != nullptr);
-  eng.on_touch_down(ptt_r->cx(), ptt_r->cy(), 16100U);
-  eng.on_touch_up(16150U);
-  LATTER_CHECK(spy_runtime().intercom_set_ptt_calls == 1 && spy_runtime().last_intercom_ptt_talking);
-
-  // 5. Home Hub -> Intercom (Call | Broadcast segmented toggle + Peer rows)
-  ic = IntercomCallState{};
-  rs.nav.gui_page = PageId::HOME_HUB;
-  home_hub_tab() = HomeHubTab::INTERCOM;
-  home_hub_state().catalog_epoch = 1U;
-  home_hub_state().home_categories = "intercom";
-  home_hub_state().broadcast_phrase_list = {"Dinner is ready", "Come downstairs"};
-  intercom_peers_state().peers = {
-      IntercomPeerRecord{"kitchen-desk", "Kitchen Desk", "Kitchen", 'd', 'r'},
-      IntercomPeerRecord{"office", "Office", "", 'a', 'r'},
-  };
-  intercom_peers_state().state_rev = 5U;
-  rs.intercom.subtab = 0;
-  render_at(17000U);
-  const HitRegion *tab_call = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_CALL);
-  const HitRegion *tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
-  const HitRegion *peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
-  LATTER_CHECK(tab_call != nullptr && tab_bc != nullptr && peer0 != nullptr);
-
-  eng.on_touch_down(peer0->cx(), peer0->cy(), 17100U);
-  eng.on_touch_up(17150U);
-  LATTER_CHECK(spy_runtime().intercom_call_device_calls == 1 &&
-               spy_runtime().last_intercom_target == "kitchen-desk");
-
-  const HitRegion *peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 1U);
-  if (intercom_call_grid_per_page() < 2) {
-    const HitRegion *next_p = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
-    LATTER_CHECK(next_p != nullptr);
-    eng.on_touch_down(next_p->cx(), next_p->cy(), 17250U);
-    eng.on_touch_up(17300U);
-    render_at(17350U);
-    peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
-    tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
-  }
-  LATTER_CHECK(peer1 != nullptr && tab_bc != nullptr);
-
-  eng.on_touch_down(peer1->cx(), peer1->cy(), 17400U);
-  eng.on_touch_up(17450U);
-  LATTER_CHECK(spy_runtime().intercom_call_area_calls == 1 &&
-               spy_runtime().last_intercom_target == "office");
-
-  // Switch to Broadcast subtab -> renders ControlTileGrid quick phrases + Speak button
-  eng.on_touch_down(tab_bc->cx(), tab_bc->cy(), 17800U);
-  eng.on_touch_up(17850U);
-  LATTER_CHECK(rs.intercom.subtab == 1);
-  render_at(18000U);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN) != nullptr);
-
-  // Multi-page Call tile grid -> header < > chevrons page cleanly
-  rs.intercom.subtab = 0;
-  rs.intercom.peer_page = 0;
-  intercom_peers_state().peers.clear();
-  for (int pi = 0; pi < 10; ++pi) {
-    intercom_peers_state().peers.push_back(IntercomPeerRecord{
-        "peer_" + std::to_string(pi), "Panel " + std::to_string(pi + 1), "Area", 'd', 'r'});
-  }
-  intercom_peers_state().state_rev = 6U;
-  render_at(18200U);
-  const HitRegion *pg_next = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
-  LATTER_CHECK(pg_next != nullptr);
-  eng.on_touch_down(pg_next->cx(), pg_next->cy(), 18250U);
-  eng.on_touch_up(18300U);
-  LATTER_CHECK(rs.intercom.peer_page == 1);
-  render_at(18400U);
-  const HitRegion *pg2_peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
-  LATTER_CHECK(pg2_peer0 != nullptr && pg2_peer0->param == intercom_call_grid_per_page());
-
-  // 6. Cameras Single Doorbell Live 2-Way buttons (Listen/Talk)
-  rs.nav.gui_page = PageId::CAMERAS;
-  rs.cameras.tab = CamerasTab::SINGLE;
-  rs.cameras.hud_active = true;
-  cameras_state().records = {
-      CameraRecord{"camera.front", "Front Door", "porch",
-                   static_cast<uint16_t>(kCamCapAudio | kCamCapTalkback | kCamCapDoorbell | kCamCapReply),
-                   ""},
-  };
-  render_at(19000U);
-  const HitRegion *cam_listen = frame_hits().find_by_id(WidgetId::CAM_LISTEN_BTN);
-  const HitRegion *cam_talk = frame_hits().find_by_id(WidgetId::CAM_PTT_BTN);
-  LATTER_CHECK(cam_listen != nullptr && cam_talk != nullptr);
-  eng.on_touch_down(cam_talk->cx(), cam_talk->cy(), 19100U);
-  eng.on_touch_up(19150U);
-  LATTER_CHECK(spy_runtime().intercom_call_doorbell_calls == 1 && !spy_runtime().last_intercom_listen_only);
-
-  // 7. H5: Listen-only camera snapshot popup opens Cameras in listen_only=true mode
-  cameras_state().records = {
-      CameraRecord{"camera.driveway", "Driveway", "yard",
-                   static_cast<uint16_t>(kCamCapAudio), ""},
-  };
-  rs.alert = AlertBannerState{};
-  rs.alert.active = true;
-  rs.alert.title = "Motion";
-  rs.alert.camera_entity = "camera.driveway";
-  rs.alert.camera_url = "http://10.0.0.1/snap.jpg";
-  rs.cameras.doorbell_live_popup_active = false;
-  render_at(20000U);
-  const HitRegion *snap_ans = frame_hits().find_by_id(WidgetId::NOTIF_ANSWER_BTN);
-  LATTER_CHECK(snap_ans != nullptr);
-  eng.on_touch_down(snap_ans->cx(), snap_ans->cy(), 20100U);
-  eng.on_touch_up(20150U);
-  LATTER_CHECK(spy_runtime().intercom_call_doorbell_calls == 2 && spy_runtime().last_intercom_listen_only);
-
-  // 8. H4: leave_active_app(..., force_stop_intercom=true) stops non-doorbell intercom calls even for PageId::CAMERAS
-  rs.alert.active = false;
-  rs.nav.gui_page = PageId::CAMERAS;
-  ic = IntercomCallState{};
-  ic.call_id = "ic_sleep";
-  ic.state = "active";
-  ic.kind = "device";
-  ic.peer_name = "Kitchen Desk";
-  intercom_session().sync_from_call_state(21000U);
-  LATTER_CHECK(intercom_call_busy());
-  eng.teardown_before_remote_nav_(rs, 21100U, /*target_is_camera=*/true);
-  LATTER_CHECK(ic.is_idle());
-
   reset_runtime_state();
 }
 
@@ -795,7 +552,6 @@ void run_intercom_audio_tests() {
   test_intercom_wire_codec_and_ws_engine();
   test_intercom_dsp_rings_and_upsampler();
   test_intercom_protocol_and_session_fsm();
-  test_intercom_call_and_hub_ui_9geom();
 }
 
 }  // namespace latter_test

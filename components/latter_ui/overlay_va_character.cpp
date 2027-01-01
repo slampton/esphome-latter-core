@@ -131,7 +131,7 @@ inline UiColor rgb565_to_uicolor(uint16_t c565) noexcept {
   };
 }
 
-bool decode_lzss_12_4(const uint8_t *comp, size_t comp_len, uint8_t *dst, size_t expected_len) noexcept {
+LATTER_HOT_PIXEL bool decode_lzss_12_4(const uint8_t *comp, size_t comp_len, uint8_t *dst, size_t expected_len) noexcept {
   size_t pos = 0U;
   size_t wr = 0U;
   while (pos < comp_len && wr < expected_len) {
@@ -156,7 +156,7 @@ bool decode_lzss_12_4(const uint8_t *comp, size_t comp_len, uint8_t *dst, size_t
   return wr == expected_len;
 }
 
-bool apply_rle6_layer(const VaCharacterBuffers &b, uint8_t layer_idx) noexcept {
+LATTER_HOT_PIXEL bool apply_rle6_layer(const VaCharacterBuffers &b, uint8_t layer_idx) noexcept {
   if (layer_idx >= b.layer_count || b.rle_stream == nullptr || b.comp_idx == nullptr) return false;
   const Lpk2LayerHdr &ly = b.layers[layer_idx];
   const uint64_t rle_end_u64 = static_cast<uint64_t>(ly.rle_off) + static_cast<uint64_t>(ly.rle_len);
@@ -371,7 +371,7 @@ void update_spotlight_lut(VaCharacterBuffers &b, UiColor theme_primary, uint32_t
   b.sprite_valid = false;
 }
 
-void rebuild_sprite_hw(VaCharacterBuffers &b) noexcept {
+LATTER_HOT_PIXEL void rebuild_sprite_hw(VaCharacterBuffers &b) noexcept {
   const int cw = static_cast<int>(b.cw);
   const int ch = static_cast<int>(b.ch);
   const int cx = cw / 2;
@@ -443,7 +443,7 @@ inline uint16_t bilerp_rgb565_raw(uint16_t p00, uint16_t p10, uint16_t p01, uint
                                (b > 31U ? 31U : b));
 }
 
-void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *sprite_hw, int sw, int sh,
+LATTER_HOT_PIXEL void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *sprite_hw, int sw, int sh,
                         int dst_x0, int dst_y0, int dst_w, int dst_h) noexcept {
   if (sprite_hw == nullptr || sw < 2 || sh < 2 || dst_w <= 0 || dst_h <= 0) return;
 

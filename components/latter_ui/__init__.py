@@ -59,31 +59,35 @@ GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
     "ui_esphome_display.h",
 )
 
-# On 8 MB PSRAM ESP32-S3 builds (`compiler_optimization: SIZE`), reclaim ~600 KB of XIP PSRAM
-# globally with -Os while keeping the 13 self-contained hot pixel/raster TUs at -O2.
-_HOT_UI_OPT_CMAKE = r"""function(_latter_ui_optimize_hot_tus)
-  if(CONFIG_COMPILER_OPTIMIZATION_SIZE)
-    set(_latter_lib "${COMPONENT_LIB}")
-    if(NOT _latter_lib AND COMMAND idf_component_get_property)
-      idf_component_get_property(_latter_lib src COMPONENT_LIB)
-    endif()
-    if(_latter_lib AND TARGET ${_latter_lib})
-      get_target_property(_latter_ui_srcs ${_latter_lib} SOURCES)
-      set(_latter_ui_o2_count 0)
-      foreach(_latter_s IN LISTS _latter_ui_srcs)
-        if(_latter_s MATCHES "(^|/)latter_ui/(ui_gfx|ui_gfx_text_art|ui_widgets_icons_chrome|weather_sky_fx|ui_mdi|overlay_voice_assistant|overlay_va_waves|overlay_va_volumetric|overlay_va_character|screensaver_fx|clock_faces|clock_nixie|page_cameras)\\.cpp$")
-          set_property(SOURCE "${_latter_s}" APPEND PROPERTY COMPILE_OPTIONS "-O2")
-          set_property(SOURCE "${_latter_s}" PROPERTY SKIP_PRECOMPILE_HEADERS ON)
-          math(EXPR _latter_ui_o2_count "${_latter_ui_o2_count} + 1")
-        endif()
-      endforeach()
-      if(_latter_ui_o2_count GREATER 0)
-        message(STATUS "Latter UI: compiling ${_latter_ui_o2_count} hot render TUs with -O2 under SIZE build")
-      endif()
-    endif()
-  endif()
-endfunction()
-cmake_language(DEFER DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} CALL _latter_ui_optimize_hot_tus)"""
+# Hot pixel/raster TUs carry inline `LATTER_HOT_PIXEL` (`[[gnu::optimize("O2")]]`) attributes directly
+# on their pixel kernels so global `-Os` (`compiler_optimization: SIZE`) stays compact on 8 MB S3 XIP
+# PSRAM without per-file CMake `-O2` or `SKIP_PRECOMPILE_HEADERS` overrides.
+_HOT_UI_PIXEL_TUS_RE = (
+    r"(^|/)latter_ui/(ui_gfx|ui_gfx_text_art|weather_sky_fx|ui_mdi|"
+    r"overlay_va_waves|overlay_va_volumetric|overlay_va_character|"
+    r"screensaver_fx|clock_nixie)\\.cpp$"
+)
+
+
+def _resolve_fixed_frame_endian_mode(full_cfg: dict[str, Any]) -> int:
+    """Resolve compile-time RGB565 framebuffer endian mode (1=LE mipi_dsi, 2=BE mipi_spi, 0=runtime probe)."""
+    entries = full_cfg.get("display")
+    if entries is None:
+        return 0
+    items = [entries] if isinstance(entries, dict) else (list(entries) if isinstance(entries, list) else [])
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        cid = entry.get(CONF_ID)
+        if cid is not None and str(cid) != "disp1":
+            continue
+        plat = str(entry.get("platform", "")).strip().lower()
+        if plat == "mipi_dsi":
+            return 1
+        if plat == "mipi_spi":
+            byte_order = str(entry.get("byte_order", "big_endian")).strip().lower()
+            return 1 if byte_order in ("little_endian", "little") else 2
+    return 0
 
 
 def _copy_if_changed(src_file: Path, dst_file: Path) -> None:
@@ -158,12 +162,11 @@ async def _wire_latter_ui_bridge(bridge: Any) -> None:
 async def to_code(config: dict[str, Any]) -> None:
     """ESPHome component code generation hook."""
     _stage_ui_headers()
+    full_cfg = CORE.config or {}
     if CORE.is_esp32:
-        from esphome.components import esp32
+        cg.add_define("LATTER_FIXED_FRAME_ENDIAN_MODE", _resolve_fixed_frame_endian_mode(full_cfg))
 
-        esp32.add_src_cmake(_HOT_UI_OPT_CMAKE)
-
-    if "display" in (CORE.config or {}):
+    if "display" in full_cfg:
         cg.add_global(
             cg.RawStatement('#include "esphome/components/latter_ui/latter_ui_bridge.h"')
         )

@@ -12,6 +12,9 @@
 
 #include <cstdio>
 
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+#include <esp_timer.h>
+#endif
 #if defined(USE_ESP32) && defined(USE_WIFI)
 #include <esp_event.h>
 #include <esp_wifi.h>
@@ -187,8 +190,16 @@ std::string link_report_line(uint32_t now_ms, const char *reset_reason) {
   char sleep[160] = "";
   PmSleepStats pm;
   if (pm_sleep_stats(pm, now_ms)) {
-    const uint32_t slp = link_report_permille(pm.slept_us, static_cast<uint64_t>(now_ms) * 1000ULL);
-    const uint32_t awk = link_report_permille(pm.awake_ms, now_ms);
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+    const int64_t raw_up_us = esp_timer_get_time();
+    const uint64_t up_us =
+        (raw_up_us > 0) ? static_cast<uint64_t>(raw_up_us) : (static_cast<uint64_t>(now_ms) * 1000ULL);
+#else
+    const uint64_t up_us = static_cast<uint64_t>(now_ms) * 1000ULL;
+#endif
+    const uint64_t up_ms = (up_us >= 1000ULL) ? (up_us / 1000ULL) : static_cast<uint64_t>(now_ms);
+    const uint32_t slp = link_report_permille(pm.slept_us, up_us);
+    const uint32_t awk = link_report_permille(pm.awake_ms, up_ms);
     std::snprintf(sleep, sizeof(sleep), " ls=%lu slp=%lu.%lu awk=%lu.%lu wk=%lu/%lu/%lu/%lu gp=%lu/%lu/%lu/%lu/%lu",
                   static_cast<unsigned long>(pm.sleeps), static_cast<unsigned long>(slp / 10U),
                   static_cast<unsigned long>(slp % 10U), static_cast<unsigned long>(awk / 10U),

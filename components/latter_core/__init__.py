@@ -382,13 +382,19 @@ def _final_validate_latter_core(config: dict[str, Any]) -> dict[str, Any]:
     full_cfg = fv.full_config.get(None) or CORE.config or {}
     caps = config.get(CONF_CAPABILITIES) or {}
     if not bool(caps.get(CONF_GAMES, True)):
-        audio_files = full_cfg.get("audio_file")
-        if isinstance(audio_files, list):
-            full_cfg["audio_file"] = [
-                af
-                for af in audio_files
-                if not (isinstance(af, dict) and str(af.get(CONF_ID, "")).startswith("sound_sfx_"))
-            ]
+        for cfg_target in (full_cfg, CORE.config):
+            if not isinstance(cfg_target, dict):
+                continue
+            audio_files = cfg_target.get("audio_file")
+            if isinstance(audio_files, list):
+                audio_files[:] = [
+                    af
+                    for af in audio_files
+                    if not (
+                        isinstance(af, dict)
+                        and str(af.get(CONF_ID, "")).startswith("sound_sfx_")
+                    )
+                ]
     _sync_audio_dac_volume_bounds(config, full_cfg)
     auto_fonts = _auto_fonts_for_config(config)
     for font_entry in full_cfg.get("font") or ():

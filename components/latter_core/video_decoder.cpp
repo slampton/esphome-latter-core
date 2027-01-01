@@ -243,7 +243,7 @@ bool video_decoder_ensure(VideoDecoderContext *dec, uint16_t max_w, uint16_t max
 #endif
   const size_t want_frame_bytes = static_cast<size_t>(want_w) * static_cast<size_t>(want_h) * sizeof(uint16_t);
 
-  if (dec->alloc_w == want_w && dec->alloc_h == want_h && dec->jpeg_buf != nullptr &&
+  if (dec->alloc_w >= want_w && dec->alloc_h >= want_h && dec->jpeg_buf != nullptr &&
       dec->buf[0] != nullptr && dec->buf[1] != nullptr
 #if LATTER_VIDEO_HW_JPEG
       && dec->hw_dec != nullptr

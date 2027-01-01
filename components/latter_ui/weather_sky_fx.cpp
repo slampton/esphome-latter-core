@@ -66,20 +66,36 @@ inline float wx_next_01(uint32_t &state) noexcept {
   return static_cast<float>(wx_next_u32(state) & 0xFFFFU) * (1.0f / 65536.0f);
 }
 
-inline uint16_t decode_fb_px_mode(uint16_t raw, int endian_mode) noexcept {
-  if (endian_mode == 1) return raw;
-  if (endian_mode == 2) return static_cast<uint16_t>((raw >> 8) | (raw << 8));
-  return decode_hw_rgb565_raw(raw);
+LATTER_ALWAYS_INLINE uint16_t decode_fb_px_mode(uint16_t raw, int endian_mode) noexcept {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    (void)endian_mode;
+    return raw;
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    (void)endian_mode;
+    return bswap16_u16(raw);
+  } else {
+    if (endian_mode == 1) return raw;
+    if (endian_mode == 2) return static_cast<uint16_t>((raw >> 8) | (raw << 8));
+    return decode_hw_rgb565_raw(raw);
+  }
 }
 
-inline uint16_t encode_fb_px_mode(uint16_t rgb565, int endian_mode) noexcept {
-  if (endian_mode == 1) return rgb565;
-  if (endian_mode == 2) return static_cast<uint16_t>((rgb565 >> 8) | (rgb565 << 8));
-  return encode_hw_rgb565_raw(rgb565);
+LATTER_ALWAYS_INLINE uint16_t encode_fb_px_mode(uint16_t rgb565, int endian_mode) noexcept {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    (void)endian_mode;
+    return rgb565;
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    (void)endian_mode;
+    return bswap16_u16(rgb565);
+  } else {
+    if (endian_mode == 1) return rgb565;
+    if (endian_mode == 2) return static_cast<uint16_t>((rgb565 >> 8) | (rgb565 << 8));
+    return encode_hw_rgb565_raw(rgb565);
+  }
 }
 
-inline void blend_fb_px_mapped_q8(uint16_t &dst_hw, int sr5, int sg6, int sb5,
-                                  int alpha_q8, int endian_mode) noexcept {
+LATTER_ALWAYS_INLINE void blend_fb_px_mapped_q8(uint16_t &dst_hw, int sr5, int sg6, int sb5,
+                                                int alpha_q8, int endian_mode) noexcept {
   if (alpha_q8 >= 256) {
     dst_hw = encode_fb_px_mode(static_cast<uint16_t>((sr5 << 11) | (sg6 << 5) | sb5), endian_mode);
     return;
@@ -107,7 +123,7 @@ inline void blend_sky_pixel_q8(Rgb565Surface &it, uint16_t *fb, int x, int y,
 
 // Floating-point sub-pixel Wu anti-aliased tapered streak rasterizer (major-Y and major-X)
 // with fractional head/tail tip coverage and constant-energy 2-tap / 3-tap minor-axis AA.
-inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
+LATTER_HOT_PIXEL inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
                                       float tx, float ty, float hx, float hy,
                                       UiColor col_tail, UiColor col_head,
                                       int a_tail_q8, int a_head_q8,
@@ -282,10 +298,7 @@ inline void draw_tapered_streak_aa_q8(Rgb565Surface &it, uint16_t *fb,
       }
     };
 
-    if (endian_mode == 1 || endian_mode < 0) run_swar.template operator()<1>();
-    else if (endian_mode == 2) run_swar.template operator()<2>();
-    else if (endian_mode == 4) run_swar.template operator()<4>();
-    else run_swar.template operator()<3>();
+    dispatch_frame_endian(endian_mode, run_swar);
     return;
   }
 
@@ -467,7 +480,7 @@ bool is_night_meteor_active(uint32_t now_ms);
 
 RainTier classify_rain_tier(std::string_view cond, bool is_storm) noexcept;
 void init_rain_streaks(WeatherParticleEngine &eng, RainTier tier);
-void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainTier tier,
+LATTER_HOT_PIXEL void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainTier tier,
                            float dt_s, float precip_alpha, float par_x, float par_y,
                            WeatherParticleEngine &eng);
 bool step_storm_lightning_envelope(uint32_t now_ms, float precip_alpha, LightningFlashState &lt,
@@ -477,7 +490,7 @@ void render_storm_lightning_bolts(Rgb565Surface &it, uint16_t *fb,
 void render_wind_gusts_and_leaves(Rgb565Surface &it, uint16_t *fb, int cy, bool is_night,
                                   float dt_s, float precip_alpha, float par_x, float par_y,
                                   WeatherParticleEngine &eng);
-void render_snowfall_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
+LATTER_HOT_PIXEL void render_snowfall_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
                         float dt_s, float precip_alpha, float par_x, float par_y,
                         WeatherParticleEngine &eng);
 void render_hail_sleet_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
@@ -553,7 +566,7 @@ int lunar_aa_half_span(int moon_r, int my) {
   return (w > moon_r) ? moon_r : w;
 }
 
-void shade_lunar_row(uint16_t *row, const LunarShade &sh, int my, int w_line) {
+LATTER_HOT_PIXEL void shade_lunar_row(uint16_t *row, const LunarShade &sh, int my, int w_line) {
   const int moon_r = sh.r;
   const int my_sq_i = my * my;
   const int r_sq_i = moon_r * moon_r;
@@ -564,8 +577,14 @@ void shade_lunar_row(uint16_t *row, const LunarShade &sh, int my, int w_line) {
   const int ty0 = std::min<int>(255, static_cast<int>(ty_fp >> 16));
   const int ty1 = std::min<int>(255, ty0 + 1);
   const uint32_t fy = (ty_fp >> 12) & 0x0FU;
-  const uint8_t *const tex_row0 = kLunarAlbedo256[ty0];
-  const uint8_t *const tex_row1 = kLunarAlbedo256[ty1];
+  uint8_t tex_buf0[256];
+  uint8_t tex_buf1[256];
+  kLunarAlbedo256.unpack_row(static_cast<size_t>(ty0), tex_buf0);
+  if (ty1 != ty0) {
+    kLunarAlbedo256.unpack_row(static_cast<size_t>(ty1), tex_buf1);
+  }
+  const uint8_t *const tex_row0 = tex_buf0;
+  const uint8_t *const tex_row1 = (ty1 != ty0) ? tex_buf1 : tex_buf0;
   const float r_outer = sh.r_f + 0.45f;
   const float r_outer_sq = r_outer * r_outer;
   const float sun_x_inv = sh.sun_x * sh.inv_r;
@@ -779,7 +798,7 @@ void lunar_disc_cache_drop() noexcept {
 }
 
 template <int Mode>
-inline void blit_lunar_halo_span_swar(uint16_t *dst_row, int sx0, int sx1,
+LATTER_ALWAYS_INLINE void blit_lunar_halo_span_swar(uint16_t *dst_row, int sx0, int sx1,
                                       const uint16_t *src_pack,
                                       const LunarHaloUnitLut *lut,
                                       const uint8_t *b_row) noexcept {
@@ -801,7 +820,7 @@ inline void blit_lunar_halo_span_swar(uint16_t *dst_row, int sx0, int sx1,
   }
 }
 
-LATTER_WX_NOINLINE void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloCache &hc) noexcept {
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloCache &hc) noexcept {
   static constexpr uint8_t kBayer4x4_q8[16] = {
         0U, 128U,  32U, 160U,
       192U,  64U, 224U,  96U,
@@ -828,15 +847,12 @@ LATTER_WX_NOINLINE void blit_lunar_halo_cached_fb(uint16_t *fb, const LunarHaloC
       }
     }
   };
-  if (endian_mode == 1 || endian_mode < 0) run.template operator()<1>();
-  else if (endian_mode == 2) run.template operator()<2>();
-  else if (endian_mode == 4) run.template operator()<4>();
-  else run.template operator()<3>();
+  dispatch_frame_endian(endian_mode, run);
 }
 
 }  // namespace
 
-LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy,
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int moon_cy,
                                           int moon_r, bool is_fog_mist, double moon_cycle) {
   if (moon_r <= 0) return;
   uint16_t *fb = active_frame_buf16();
@@ -1113,10 +1129,7 @@ LATTER_WX_NOINLINE void render_lunar_halo(Rgb565Surface &it, int moon_cx, int mo
             dst_row[px] = encode_hw_rgb565_mode<Mode>(raw);
           }
         };
-        if (endian_mode == 1 || endian_mode < 0) run_span.template operator()<1>();
-        else if (endian_mode == 2) run_span.template operator()<2>();
-        else if (endian_mode == 4) run_span.template operator()<4>();
-        else run_span.template operator()<3>();
+        dispatch_frame_endian(endian_mode, run_span);
       } else {
         for (int px = sx0; px <= sx1; ++px) {
           const int dx = px - moon_cx;
@@ -1865,7 +1878,7 @@ inline float load_cloud_density_q15(const CloudTexel &t) noexcept {
 // writes full-resolution Q15 density directly into dst; Pass 2 scans bottom-to-top so every upward
 // ray-march step (kStepPy <= -2.0 px) bilinear-samples strictly untouched rows <= y - 3 for both
 // upper-left (light_l) and upper-right (light_r) light directions with zero extra RAM allocation.
-LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, int seed) noexcept {
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, int seed) noexcept {
   static_assert(kCumulusW >= 16 && kCumulusH >= 16);
   static constexpr float kInvWm1 = 2.0f / static_cast<float>(kCumulusW - 1);
   static constexpr float kInvHm1 = 2.0f / static_cast<float>(kCumulusH - 1);
@@ -2044,7 +2057,7 @@ LATTER_WX_NOINLINE void bake_cumulus_sprite(CloudTexel *dst, int archetype_idx, 
   }
 }
 
-LATTER_WX_NOINLINE void bake_cirrus_sprite(CloudTexel *dst, int seed, float tilt) noexcept {
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void bake_cirrus_sprite(CloudTexel *dst, int seed, float tilt) noexcept {
   static constexpr float kInvWm1 = 2.0f / static_cast<float>(kCirrusW - 1);
   static constexpr float kInvHm1 = 2.0f / static_cast<float>(kCirrusH - 1);
 
@@ -2153,7 +2166,7 @@ struct CloudTintSpec {
 };
 
 template <int Mode>
-LATTER_WX_NOINLINE void blit_cloud_row_fb_swar(
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void blit_cloud_row_fb_swar(
     uint16_t *dst_row, int x0, int x1, int32_t sx_fp, int32_t sx_step,
     const uint16_t *v_alpha, const uint16_t *v_light,
     const CloudTintLut &lut, int b0, int b1) noexcept {
@@ -2265,7 +2278,7 @@ void build_cloud_cel_cols(uint8_t *w_right_u8, uint8_t *cel_x_u8, int src_w,
 // Sub-pixel Q4 bilinear-filtered SWAR sprite blitter with per-row span clipping, exact flip_x
 // dual-ray lighting symmetry, and celestial-orb highlight rolling + backlit fringe scatter (D-135).
 // Uses L1-hot CloudBlitScratch at the tail of the cloud slab (< 400 B stack frame, zero float in pixel loop).
-LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
     Rgb565Surface &it, uint16_t *fb,
     const CloudTexel *src, int src_w, int src_h,
     const CloudRowSpan *spans,
@@ -2575,15 +2588,9 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
       uint16_t *dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
       const int b0 = kBayer2x2[by_idx];
       const int b1 = kBayer2x2[by_idx | 1];
-      if (endian_mode == 1 || endian_mode < 0) {
-        blit_cloud_row_fb_swar<1>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
-      } else if (endian_mode == 2) {
-        blit_cloud_row_fb_swar<2>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
-      } else if (endian_mode == 4) {
-        blit_cloud_row_fb_swar<4>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
-      } else {
-        blit_cloud_row_fb_swar<3>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
-      }
+      dispatch_frame_endian(endian_mode, [&]<int Mode>() {
+        blit_cloud_row_fb_swar<Mode>(dst_row, x0, x1, sx_fp, sx_step, v_alpha, v_light, lut, b0, b1);
+      });
     } else {
       for (int px = x0; px <= x1; ++px) {
         const int32_t c_sx = std::clamp<int32_t>(sx_fp, 0, max_sx_fp);
@@ -2612,7 +2619,7 @@ LATTER_WX_NOINLINE void blit_volumetric_cloud_sprite(
 }
 
 template <int Mode>
-inline void render_crepuscular_ray_span_fb(uint16_t *dst_row, int rx0, int rx1,
+LATTER_ALWAYS_INLINE void render_crepuscular_ray_span_fb(uint16_t *dst_row, int rx0, int rx1,
                                            float along, float perp_s, float ca, float sa,
                                            float inner_r, float ray_len, float tan_spread,
                                            float inv_span, float peak_q8,
@@ -2639,7 +2646,7 @@ inline void render_crepuscular_ray_span_fb(uint16_t *dst_row, int rx0, int rx1,
 // Subtle Breathing crepuscular Sun rays (D-107 approved default).
 // Renders 9 gently rotating translucent light wedges behind clouds using exact per-ray
 // triangle scanline spans and hoisted SWAR RGB565 blending clipped to clip_y0..clip_y1 / band.
-LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t *fb,
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t *fb,
                                                     int cel_cx, int cel_cy,
                                                     float phase_s, bool calm_cap,
                                                     int band_y0, int band_y1) {
@@ -2741,23 +2748,11 @@ LATTER_WX_NOINLINE void render_sun_crepuscular_rays(Rgb565Surface &it, uint16_t 
 
       if (fb != nullptr) {
         uint16_t *const dst_row = fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
-        if (endian_mode == 1 || endian_mode < 0) {
-          render_crepuscular_ray_span_fb<1>(dst_row, rx0, rx1, along0, perp0, ca, sa,
-                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
-                                            in_rb, in_g_s5, out_rb, out_g_s5);
-        } else if (endian_mode == 2) {
-          render_crepuscular_ray_span_fb<2>(dst_row, rx0, rx1, along0, perp0, ca, sa,
-                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
-                                            in_rb, in_g_s5, out_rb, out_g_s5);
-        } else if (endian_mode == 4) {
-          render_crepuscular_ray_span_fb<4>(dst_row, rx0, rx1, along0, perp0, ca, sa,
-                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
-                                            in_rb, in_g_s5, out_rb, out_g_s5);
-        } else {
-          render_crepuscular_ray_span_fb<3>(dst_row, rx0, rx1, along0, perp0, ca, sa,
-                                            inner_r, ray_len, tan_spread, inv_span, peak_q8,
-                                            in_rb, in_g_s5, out_rb, out_g_s5);
-        }
+        dispatch_frame_endian(endian_mode, [&]<int Mode>() {
+          render_crepuscular_ray_span_fb<Mode>(dst_row, rx0, rx1, along0, perp0, ca, sa,
+                                               inner_r, ray_len, tan_spread, inv_span, peak_q8,
+                                               in_rb, in_g_s5, out_rb, out_g_s5);
+        });
       } else {
         float along = along0;
         float perp_s = perp0;
@@ -3186,7 +3181,7 @@ LATTER_WX_NOINLINE void render_volumetric_clouds_plan(Rgb565Surface &it, uint16_
 }
 
 // 5-layer opposed-parallax translucent Gaussian mist strata (D-107) with 1D coarse horizontal LUT.
-LATTER_WX_NOINLINE void render_fog_strata_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void render_fog_strata_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
                                              float phase_s, float par_x, float par_y) {
   const UiColor fog_c = is_night ? UiColor(126, 150, 180) : UiColor(220, 232, 242);
   const UiColor mfog = map_panel_color(fog_c);
@@ -4349,7 +4344,7 @@ void init_rain_streaks(WeatherParticleEngine &eng, RainTier tier) {
   }
 }
 
-void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainTier tier,
+LATTER_HOT_PIXEL void render_rain_layers_fx(Rgb565Surface &it, uint16_t *fb, bool is_night, RainTier tier,
                            float dt_s, float precip_alpha, float par_x, float par_y,
                            WeatherParticleEngine &eng) {
   const auto &ts = kRainTiers[static_cast<uint8_t>(tier)];
@@ -4577,7 +4572,7 @@ LATTER_WX_NOINLINE void render_wind_gusts_and_leaves(Rgb565Surface &it, uint16_t
   }
 }
 
-void render_snowfall_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
+LATTER_HOT_PIXEL void render_snowfall_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
                         float dt_s, float precip_alpha, float par_x, float par_y,
                         WeatherParticleEngine &eng) {
   const UiColor c_core(255, 255, 255);
@@ -4637,7 +4632,7 @@ void render_snowfall_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
 
 // Dedicated Hail & Sleet renderer (D-107): steeply-angled sleet mix streaks +
 // crisp specular white-ice hail pellets with faceted highlight glint.
-LATTER_WX_NOINLINE void render_hail_sleet_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
+LATTER_HOT_PIXEL LATTER_WX_NOINLINE void render_hail_sleet_fx(Rgb565Surface &it, uint16_t *fb, bool is_night,
                                              float phase_s, float precip_alpha,
                                              float par_x, float par_y) {
   const float dp_s = static_cast<float>(SCREEN_MIN_DIM) * (1.0f / 480.0f);

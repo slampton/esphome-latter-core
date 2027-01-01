@@ -775,8 +775,19 @@ Cadence250msActions FrameCadenceController::step_250ms(
   if (out.bump_user_touch_ms) {
     last_user_touch_ms() = now_ms;
   }
-  if (out.fw_version_changed && rs.nav.update_check_state == static_cast<int>(UpdateCheckState::Checking)) {
-    rs.nav.update_check_state = static_cast<int>(UpdateCheckState::Checked);
+  if (rs.nav.update_check_state == static_cast<int>(UpdateCheckState::Checking)) {
+    if (out.fw_version_changed || (now_ms - rs.nav.update_check_timer >= 4000U)) {
+      rs.nav.update_check_state = static_cast<int>(UpdateCheckState::Checked);
+      rs.nav.update_check_timer = now_ms;
+      mark_dirty_full();
+      out.schedule_disp_now = true;
+    }
+  } else if (rs.nav.update_check_state == static_cast<int>(UpdateCheckState::Checked)) {
+    if (out.fw_version_changed || (now_ms - rs.nav.update_check_timer >= 3500U)) {
+      rs.nav.update_check_state = static_cast<int>(UpdateCheckState::Idle);
+      mark_dirty_full();
+      out.schedule_disp_now = true;
+    }
   }
   return out;
 }

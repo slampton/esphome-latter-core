@@ -30,15 +30,15 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
 }
 
 UiFrameContext &acquire_frame_context() {
-  static UiFrameContext *s_ctx = new UiFrameContext{};
-  *s_ctx = UiFrameContext{};
-  return *s_ctx;
+  static UiFrameContext s_ctx{};
+  s_ctx = UiFrameContext{};
+  return s_ctx;
 }
 
 const SystemTakeoverState &acquire_takeover_state(const UiFrameContext &ctx) {
-  static SystemTakeoverState *s_st = new SystemTakeoverState{};
-  *s_st = SystemTakeoverState::from_context(ctx);
-  return *s_st;
+  static SystemTakeoverState s_st{};
+  s_st = SystemTakeoverState::from_context(ctx);
+  return s_st;
 }
 
 void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,

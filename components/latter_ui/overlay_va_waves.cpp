@@ -367,7 +367,7 @@ WavePhases &wave_phases() noexcept {
 // ==============================================================================
 // Profile 5: "Filament" (5 Pinned Optical Strings + Saturating Additive Caustics)
 // ==============================================================================
-void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &bufs = va_wave_buffers();
   if (!ensure_va_wave_buffers(bufs)) return;
   auto &wp = wave_phases();
@@ -524,7 +524,7 @@ void render_va_filament(Rgb565Surface &it, const VaRenderCtx &vc) {
 // ==============================================================================
 // Profile 6: "Mirage" (Sculpted Symmetric Liquid-Light Horizon Ribbon + Soliton)
 // ==============================================================================
-void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &bufs = va_wave_buffers();
   if (!ensure_va_wave_buffers(bufs)) return;
   auto &wp = wave_phases();
@@ -720,7 +720,7 @@ void render_va_mirage(Rgb565Surface &it, const VaRenderCtx &vc) {
 // ==============================================================================
 // Profile 7: "Ridge" (3-Layer Architectural Facets · Trace Scan Thinking · Theme)
 // ==============================================================================
-void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &bufs = va_wave_buffers();
   if (!ensure_va_wave_buffers(bufs)) return;
   auto &wp = wave_phases();
@@ -974,7 +974,7 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc) {
 // ==============================================================================
 // Profile 8: "Rim Aura" (Universal HAL Perimeter SDF · Dual-Tone Liquid Glass)
 // ==============================================================================
-void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
+LATTER_HOT_PIXEL void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc) {
   auto &bufs = va_wave_buffers();
   if (!ensure_rim_aura_buffers(bufs)) return;
 

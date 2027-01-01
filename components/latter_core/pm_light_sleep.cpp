@@ -211,8 +211,8 @@ static bool IRAM_ATTR pm_s3_disarm_and_synth_wake_pins_iram(PmState &st, uint32_
   bool attributed = false;
   uint32_t changed_lo = 0U;
   uint32_t changed_hi = 0U;
-  uint32_t isr_lo = 0U;
-  uint32_t isr_hi = 0U;
+  uint32_t touch_isr_lo = 0U;
+  uint32_t touch_isr_hi = 0U;
   for (uint32_t i = 0; i < PM_WAKE_SLOTS; i++) {
     if ((entered & (1UL << i)) == 0) continue;
     const uint32_t gpio_num = static_cast<uint32_t>(st.pins[i].gpio);
@@ -233,17 +233,20 @@ static bool IRAM_ATTR pm_s3_disarm_and_synth_wake_pins_iram(PmState &st, uint32_
     }
     if (saved == static_cast<uint32_t>(GPIO_INTR_DISABLE) || st.pins[i].saved_ena == 0) continue;
     if (gpio_num < 32U) {
-      isr_lo |= bit;
+      if (i == PM_WAKE_TOUCH) touch_isr_lo |= bit;
       if (changed) changed_lo |= bit;
     } else {
-      isr_hi |= bit;
+      if (i == PM_WAKE_TOUCH) touch_isr_hi |= bit;
       if (changed) changed_hi |= bit;
     }
   }
   if (gpio_woke && !attributed) st.gpio_unattributed = st.gpio_unattributed + 1U;
   if ((changed_lo | changed_hi) == 0U && gpio_woke) {
-    changed_lo = isr_lo;
-    changed_hi = isr_hi;
+    // Short (<300 us) wake pulse returned to idle before exit_cb sampled GPIO levels.
+    // Never synthesize fake GPIO_STATUS_W1TS_REG interrupts across armed button/PWR_KEY/IMU pins;
+    // restrict pulse fallback strictly to TOUCH_INT so TouchStoreLatch schedules a one-shot touch poll.
+    changed_lo = touch_isr_lo;
+    changed_hi = touch_isr_hi;
   }
   if ((changed_lo | changed_hi) != 0U) {
     st.synth = st.synth + 1U;
@@ -640,17 +643,25 @@ const char *pm_crash_where() {
   return c.phase == 1U ? "ls-in" : "ls-out";
 }
 
+#if LATTER_PM_AUTO_SLEEP
+// Monotonic 64-bit accumulator widened on loopTask from the 32-bit IRAM exit_cb counter
+// (sampled at least every 60 s << 71.58-min 32-bit microsecond wrap).
+static uint64_t pm_accumulated_slept_us(const PmState &st) noexcept {
+  static uint64_t s_total_us = 0ULL;
+  static uint32_t s_last_us = 0U;
+  const uint32_t cur_us = st.slept_us;
+  s_total_us += static_cast<uint64_t>(cur_us - s_last_us);
+  s_last_us = cur_us;
+  return s_total_us;
+}
+#endif
+
 bool pm_sleep_stats(PmSleepStats &out, uint32_t now_ms) {
 #if LATTER_PM_AUTO_SLEEP
   const PmState &st = g_pm_state;
   if (st.lock == nullptr) return false;
-  static uint64_t total_us = 0;
-  static uint32_t last_us = 0;
-  const uint32_t cur_us = st.slept_us;
-  total_us += cur_us - last_us;
-  last_us = cur_us;
   out.sleeps = st.sleeps;
-  out.slept_us = total_us;
+  out.slept_us = pm_accumulated_slept_us(st);
   out.awake_ms = st.awake_ms_total + (st.awake ? monotonic_elapsed_ms(now_ms, st.awake_since_ms) : 0U);
   out.timer_wakes = st.timer_wakes;
   out.gpio_wakes = st.gpio_wakes;
@@ -680,7 +691,7 @@ bool pm_take_profile_snapshot(PmProfileSnapshot &out, bool clear_dump_pending) n
   if (clear_dump_pending) {
     st.dump_pending = false;
   }
-  out.slept_us = st.slept_us;
+  out.slept_us = pm_accumulated_slept_us(st);
   out.sleeps = st.sleeps;
   out.gpio_wakes = st.gpio_wakes;
   out.synth = st.synth;

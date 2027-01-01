@@ -16,6 +16,30 @@
 # 1 kB ring buffer (fixed buffer, no heap) for replay when a log viewer connects.
 # Steady state at the default INFO level is quiet: internal HAL/policy details log at DEBUG,
 # and [PROF:*] diagnostics emit only while the Telemetry Profiler is on ([PROF GATE], auto-off 24 h).
+external_components:
+  - source:
+      type: git
+      url: https://github.com/slampton/esphome-latter-core
+      ref: ${latter_ref}
+    components: [latter_core, latter_ui, latter_beacon]
+    refresh: 0s
+
+update:
+  - platform: http_request
+    id: latter_firmware_update
+    name: "Project Firmware"
+    icon: "mdi:cellphone-arrow-down"
+    source: "https://slampton.github.io/esphome-latter-core/manifests/${manifest_slug}.json"
+    update_interval: never
+
+wifi:
+  id: wifi_ctrl
+  fast_connect: true
+  lease_cache: true
+
+# Wi-Fi provisioning over USB right after Web Installer flashing (zero BLE host stack bloat).
+improv_serial:
+
 logger:
   level: INFO
   boot_log_buffer_size: 1kB

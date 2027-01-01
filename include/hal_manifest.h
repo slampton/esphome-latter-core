@@ -54,6 +54,42 @@ inline const char *manifest_beacon_uuid_cstr() {
   return manifest_beacon_uuid_storage();
 }
 
+inline uint16_t &manifest_beacon_major_storage() noexcept {
+  static uint16_t s_major = 1U;
+  return s_major;
+}
+
+inline void set_manifest_beacon_major(uint16_t major) noexcept {
+  manifest_beacon_major_storage() = major;
+}
+
+inline uint16_t manifest_beacon_major() noexcept {
+  return manifest_beacon_major_storage();
+}
+
+inline uint16_t &manifest_beacon_minor_storage() noexcept {
+  static uint16_t s_minor = static_cast<uint16_t>(LATTER_BLE_MINOR);
+  return s_minor;
+}
+
+inline void set_manifest_beacon_minor(uint16_t minor) noexcept {
+  manifest_beacon_minor_storage() = minor;
+}
+
+inline uint16_t manifest_beacon_minor() noexcept {
+  return manifest_beacon_minor_storage();
+}
+
+inline constexpr uint32_t effective_firmware_proto_caps() noexcept {
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+  // Strip kProtoCapMultiTouch until multi-touch UI gesture tracking lands in Wave 3.
+  return (kFirmwareProtoCapsMask & ~kProtoCapMultiTouch) |
+         (LATTER_HAS_GAMES ? kProtoCapGames : 0U);
+#else
+  return kFirmwareProtoCapsMask | (LATTER_HAS_GAMES ? kProtoCapGames : 0U);
+#endif
+}
+
 inline constexpr const char *detect_chip_name() noexcept {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   return "ESP32-P4";
@@ -137,8 +173,10 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
   char beacon_buf[144];
 #if defined(USE_LATTER_BEACON)
   std::snprintf(beacon_buf, sizeof(beacon_buf),
-                "{\"uuid\":\"%s\",\"major\":1,\"minor\":%d,\"measured_power\":%d}",
-                manifest_beacon_uuid_cstr(), static_cast<int>(LATTER_BLE_MINOR),
+                "{\"uuid\":\"%s\",\"major\":%u,\"minor\":%u,\"measured_power\":%d}",
+                manifest_beacon_uuid_cstr(),
+                static_cast<unsigned>(manifest_beacon_major()),
+                static_cast<unsigned>(manifest_beacon_minor()),
                 static_cast<int>(LATTER_BLE_MEASURED_POWER));
 #else
   std::snprintf(beacon_buf, sizeof(beacon_buf), "null");
@@ -169,8 +207,7 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
       grid_cols, grid_rows,
       beacon_buf,
       kProtocolRev,
-      static_cast<unsigned long>(kFirmwareProtoCapsMask |
-                                 (LATTER_HAS_GAMES ? kProtoCapGames : 0U)),
+      static_cast<unsigned long>(effective_firmware_proto_caps()),
       static_cast<long>(LATTER_CORE_REV), last_reset_reason(),
       static_cast<int>(crash_record_present()), static_cast<int>(firmware_rolled_back()));
   if (len < 0 || static_cast<size_t>(len) >= sizeof(buf)) {

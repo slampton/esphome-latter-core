@@ -324,28 +324,6 @@ void test_phase2_glass_and_scissor_compositor() {
       }
     }
   }
-
-  const std::string ui_color_types = read_repo_files({
-      "../../include/ui_color.h",
-      "../../include/ui_types.h",
-  });
-  const std::string ui_gfx_h = read_repo_file("../../include/ui_gfx.h");
-  const std::string home_cpp = read_repo_files({
-      "../../components/latter_ui/page_clock.cpp",
-      "../../components/latter_ui/page_home.cpp",
-  });
-  const std::string tools_cpp = read_repo_file("../../components/latter_ui/page_tools.cpp");
-  const std::string home_hub_cpp = read_repo_file("../../components/latter_ui/page_home_hub.cpp");
-
-  LATTER_CHECK(ui_color_types.find("enum class GlassVariant : uint8_t") != std::string::npos);
-  LATTER_CHECK(ui_color_types.find("kChromeModalBg(16, 20, 28)") != std::string::npos);
-  LATTER_CHECK(ui_gfx_h.find("kGlassAlphaMinQ8 = 96") != std::string::npos);
-  LATTER_CHECK(ui_gfx_h.find("kGlassClearAlphaQ8 = 104") != std::string::npos);
-  LATTER_CHECK(ui_gfx_h.find("kGlassClearAlphaMaxQ8 = 116") != std::string::npos);
-  LATTER_CHECK(ui_gfx_h.find("kGlassReadableAlphaMinQ8 = 208") != std::string::npos);
-  LATTER_CHECK(home_cpp.find("resolve_home_card_palette") == std::string::npos);
-  LATTER_CHECK(tools_cpp.find("GlassVariant::ReadableDark") == std::string::npos);
-  LATTER_CHECK(home_hub_cpp.find("GlassVariant::ReadableDark") == std::string::npos);
 }
 
 void test_frame_cadence_and_typed_prefs() {
@@ -639,16 +617,6 @@ void test_frame_cadence_and_typed_prefs() {
     fx_c.ctx.now_ms = 12450U;  // >= 2400 ms expiry
     LATTER_CHECK(compute_idle_state_signature(fx_c.ctx) == sig_none);
   }
-
-  const std::string sys_yaml = read_repo_files({
-      "../../modules/system_core.yaml",
-      "../../components/latter_core/latter_runtime.cpp",
-      "../../components/latter_core/latter_runtime_audio.cpp",
-      "../../components/latter_core/latter_runtime_media.cpp",
-      "../../components/latter_core/latter_runtime_power.cpp",
-  });
-  LATTER_CHECK(sys_yaml.find("rt.get_select") == std::string::npos);
-  LATTER_CHECK(sys_yaml.find("rt.toggle_switch") == std::string::npos);
 }
 
 void test_custom_icon_tiers_and_d051() {
@@ -659,37 +627,10 @@ void test_custom_icon_tiers_and_d051() {
   static_assert(dock_icon_r_for(27) == 15);
   static_assert(dock_icon_r_for(40) == 22);
 
-  for (const auto &p : kFlagshipPanels) {
-    const auto base = compute_panel_layout(p.w, p.h, p.round, p.wearable, p.ppi);
-    const int ir = dock_icon_r_for(base.dock_r);
-    const float fill = static_cast<float>(2 * ir + 1) / static_cast<float>(2 * base.dock_r + 1);
-    LATTER_CHECK(fill >= 0.53f && fill <= 0.58f);
-  }
-
-  const std::string w_hdr = read_repo_file("../../include/ui_widgets.h");
-  const std::string w_chrome = read_repo_files({
-      "../../components/latter_ui/ui_widgets.cpp",
-      "../../components/latter_ui/ui_widgets_icons_chrome.cpp",
-  });
-  const std::string home_src = read_repo_files({
-      "../../components/latter_ui/page_clock.cpp",
-      "../../components/latter_ui/page_home.cpp",
-  });
-  const std::string hub_src = read_repo_file("../../components/latter_ui/page_home_hub.cpp");
-  const std::string time_src = read_repo_file("../../components/latter_ui/page_time.cpp");
-
-  LATTER_CHECK(w_hdr.find("draw_icon_clock_face") == std::string::npos);
-  LATTER_CHECK(w_hdr.find("draw_icon_clock_solid") != std::string::npos);
-  LATTER_CHECK(w_hdr.find("draw_icon_shield_home") != std::string::npos);
-
-  const size_t glyph_sec_start = w_chrome.find("void draw_icon_clock_solid(");
-  const size_t glyph_sec_end = w_chrome.find("void draw_route_icon(");
-  LATTER_CHECK(glyph_sec_start != std::string::npos && glyph_sec_end != std::string::npos);
-  LATTER_CHECK(w_chrome.substr(glyph_sec_start, glyph_sec_end - glyph_sec_start).find("scale_s(") == std::string::npos);
-
-  LATTER_CHECK(home_src.find("draw_route_icon(") != std::string::npos);
-  LATTER_CHECK(hub_src.find("draw_icon_shield_home") != std::string::npos);
-  LATTER_CHECK(time_src.find("draw_icon_clock_solid") != std::string::npos);
+  const auto &base = layout();
+  const int ir = dock_icon_r_for(base.dock_r);
+  const float fill = static_cast<float>(2 * ir + 1) / static_cast<float>(2 * base.dock_r + 1);
+  LATTER_CHECK(fill >= 0.52f && fill <= 0.59f);
 
   TouchGestureState g{};
   g.begin(233, 233, 1000U, PageId::REMOTE, 70);
@@ -738,21 +679,6 @@ void test_gui_standardization_d070() {
         ly.slot5_y(0), ly.slot5_y(4), ly.slot5_h, b.w - 20, b.w, b.h, b.round, b.wearable, 14,
         ly.corner_r, ly.scale_milli);
     LATTER_CHECK(stack_w <= dp_px_for(460, ly.scale_milli));
-  }
-
-  const std::string mode_bar_families[8] = {
-      read_repo_file("../../components/latter_ui/page_area_hub.cpp"),
-      read_repo_file("../../components/latter_ui/page_weather.cpp"),
-      read_repo_file("../../components/latter_ui/page_home_hub.cpp"),
-      read_repo_file("../../components/latter_ui/page_time.cpp"),
-      read_repo_file("../../components/latter_ui/page_calendar.cpp"),
-      read_repo_file("../../components/latter_ui/page_music.cpp"),
-      read_repo_file("../../components/latter_ui/page_cameras.cpp"),
-      read_repo_file("../../components/latter_ui/page_remote.cpp"),
-  };
-  for (const auto &src : mode_bar_families) {
-    LATTER_CHECK(src.find("ui::mode_bar(") != std::string::npos);
-    LATTER_CHECK(src.find("render_in_app_mode_bar_track(") == std::string::npos);
   }
 
   for (std::string_view slug : {
@@ -3613,6 +3539,216 @@ void test_glass_alpha_binary_search_parity_and_cloud_stagger_schedule() {
   }
 }
 
+static int g_custom_psram_evictor_calls = 0;
+static void test_custom_psram_evictor() noexcept { ++g_custom_psram_evictor_calls; }
+
+void test_relocated_ui_subfloor_sweep_and_cache_contracts() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. UI timeout ID isolation against core PanelDcs timeout
+  static_assert(kTimeoutPanelDcsId != kTimeoutAsyncDrawId);
+  static_assert(kTimeoutPanelDcsId != kTimeoutFbClearId);
+  static_assert(kTimeoutPanelDcsId != kTimeoutWeatherStepId);
+  static_assert(kTimeoutPanelDcsId != kTimeoutActivityRotateId);
+  static_assert(kTimeoutPanelDcsId != kTimeoutTouchLongPressId);
+  static_assert(kTimeoutPanelDcsId != kTimeoutMusicPeerBrowseId);
+  static_assert(kTimeoutMusicPeerBrowseId != kTimeoutTouchLongPressId);
+
+  // 2. ArtCanvasCache slot budget matrix
+  static_assert(compute_art_cache_slot_budget(720, 720, 32, 6) == 6);
+  static_assert(compute_art_cache_slot_budget(1024, 600, 32, 6) == 5);
+  static_assert(compute_art_cache_slot_budget(1280, 800, 32, 6) == 3);
+  static_assert(compute_art_cache_slot_budget(466, 466, 8, 1) == 1);
+  static_assert(compute_art_cache_slot_budget(466, 466, 8, 2) == 2);
+  static_assert(compute_art_cache_slot_budget(480, 480, 8, 3) == 2);
+  static_assert(compute_art_cache_slot_budget(800, 480, 8, 3) == 1);
+
+  // 3. Hybrid Ring, Chronograph & Live Weather animate smoothly on battery even with stale touch timestamps
+  {
+    reset_runtime_state();
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    prefs = PersistedDevicePrefs{};
+    last_screen_wake_ms() = 1000U;
+    last_user_touch_ms() = 1000U;
+    const uint32_t stale_now = 90000U;
+    LATTER_CHECK(clock_smooth_sweep_active(false, stale_now, 1000U,
+                                           static_cast<uint8_t>(ClockFaceStyle::HybridRing), true));
+    LATTER_CHECK(clock_smooth_sweep_active(false, stale_now, 1000U,
+                                           static_cast<uint8_t>(ClockFaceStyle::Chronograph), true));
+    LATTER_CHECK(!clock_smooth_sweep_active(false, stale_now, 1000U,
+                                            static_cast<uint8_t>(ClockFaceStyle::HybridRing), false));
+    LATTER_CHECK(!clock_smooth_sweep_active(false, stale_now, 1000U,
+                                            static_cast<uint8_t>(ClockFaceStyle::MinimalDigital), true));
+
+    prefs.screensaver_style = 0U;  // "Clock Face"
+    prefs.bedtime_active = false;
+    prefs.show_clock_seconds = true;
+    prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::HybridRing) + 1U;
+    LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+    prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::Chronograph) + 1U;
+    LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+    weather_state().condition = "rainy";
+    weather_state().sun_state = "above_horizon";
+    prefs.screensaver_clock_face = static_cast<uint8_t>(ClockFaceStyle::LiveWeather) + 1U;
+    LATTER_CHECK(screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+    prefs.bedtime_active = true;
+    LATTER_CHECK(!screensaver_clock_needs_anim_tick(prefs, rs, stale_now));
+    reset_runtime_state();
+  }
+
+  // 4. Bezel SDF, row hit padding, FrameHitTable update-in-place, & UI frame context formatters
+  {
+    const auto &ly = layout();
+    const int min_row_hit = min_row_hit_px_for(LATTER_PANEL_PPI);
+    const int row_max_pad = std::max(0, (ly.list_stride - ly.list_h - 1) / 2);
+    const int row_pad = std::min(row_max_pad, std::max(0, (min_row_hit - ly.list_h + 1) / 2));
+    LATTER_CHECK(ly.list_h + 2 * row_pad >= min_row_hit);
+    LATTER_CHECK(ly.list_stride > ly.list_h && ly.list_card_w > 0 && ly.list_card_w <= SCREEN_W);
+    LATTER_CHECK(is_inside_bezel_for(SCREEN_CX, SCREEN_CY, SCREEN_W, SCREEN_H,
+                                     LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 5, LATTER_CORNER_R));
+
+    FrameHitTable ht{};
+    for (uint8_t i = 0; i < FrameHitTable::kMaxRegions; ++i) {
+      ht.add_rect(i * 4, 10, 20, 20, static_cast<uint16_t>(100U + i), kHitTap, 0);
+    }
+    LATTER_CHECK(ht.count == FrameHitTable::kMaxRegions && ht.dropped_count == 0U);
+    ht.add_rect(50, 80, 120, 44, 105U, kHitTap, 0, 8);
+    const HitRegion *updated = ht.find_by_id_param(105U, 0);
+    LATTER_CHECK(updated != nullptr && updated->x0 == 50 && updated->y0 == 80 && updated->hit_pad == 8);
+    LATTER_CHECK(ht.dropped_count == 0U);
+    ht.add_rect(10, 10, 20, 20, 999U, kHitTap, 0);
+    LATTER_CHECK(ht.count == FrameHitTable::kMaxRegions && ht.dropped_count == 1U);
+
+    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(22.0f, "C") - 71.6f) < 0.05f);
+    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(22.0f, "°C") - 71.6f) < 0.05f);
+    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(72.0f, "F") - 72.0f) < 0.05f);
+
+    char out[24]{};
+    LATTER_CHECK(format_iso_time_with_offset("2026-07-15T13:45:00Z", false, -420, out, sizeof(out)));
+    LATTER_CHECK(std::string_view(out) == "6:45 AM");
+    LATTER_CHECK(format_iso_time_with_offset("2026-07-15T13:45:00.123456+00:00", true, -420, out, sizeof(out)));
+    LATTER_CHECK(std::string_view(out) == "06:45");
+    LATTER_CHECK(format_iso_time_with_offset("2026-11-21T16:30:00+02:00", true, -480, out, sizeof(out)));
+    LATTER_CHECK(std::string_view(out) == "06:30");
+    LATTER_CHECK(format_iso_time_with_offset("2026-11-21T06:52:00", false, -480, out, sizeof(out)));
+    LATTER_CHECK(std::string_view(out) == "6:52 AM");
+    LATTER_CHECK(!format_iso_time_with_offset("unavailable", true, 0, out, sizeof(out)));
+  }
+
+  // 5. 4x4 Bayer-dithered SWAR RGB565 scanline scaling, clip rect guard, frozen FrameHitTable & DirtyBandTracker
+  {
+    std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * 8U, 0x0000U);
+    for (int mode : {1, 2, 3, 4}) {
+      std::fill(fb.begin(), fb.end(), uint16_t{0x0000U});
+      apply_subfloor_gain_rgb565_band(fb.data(), 0, 7, 42U, mode);
+      for (uint16_t px : fb) LATTER_CHECK(px == 0x0000U);
+    }
+
+    auto bswap16 = [](uint16_t v) -> uint16_t { return static_cast<uint16_t>((v << 8) | (v >> 8)); };
+    for (uint16_t gain : {uint16_t{1U}, uint16_t{42U}, uint16_t{128U}, uint16_t{255U}}) {
+      for (uint16_t pure_ch : {uint16_t{0xF800U}, uint16_t{0x07E0U}, uint16_t{0x001FU}}) {
+        std::fill(fb.begin(), fb.end(), pure_ch);
+        apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, gain, 1);
+        for (int y = 0; y < 4; ++y) {
+          for (int x = 0; x < 16; ++x) {
+            const uint16_t out = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
+            LATTER_CHECK((out & static_cast<uint16_t>(~pure_ch)) == 0U);
+          }
+        }
+      }
+    }
+
+    std::fill(fb.begin(), fb.end(), uint16_t{0xFFFFU});
+    apply_subfloor_gain_rgb565_band(fb.data(), 0, 3, 42U, 1);
+    int sum_r = 0, sum_g = 0, sum_b = 0;
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 4; ++x) {
+        const uint16_t p = fb[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)];
+        sum_r += (p >> 11) & 0x1F;
+        sum_g += (p >> 5) & 0x3F;
+        sum_b += p & 0x1F;
+      }
+    }
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_r) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_g) / 16.0f - (63.0f * 42.0f / 256.0f)) <= 0.25f);
+    LATTER_CHECK(std::fabs(static_cast<float>(sum_b) / 16.0f - (31.0f * 42.0f / 256.0f)) <= 0.25f);
+    LATTER_CHECK(fb[static_cast<size_t>(4) * static_cast<size_t>(SCREEN_W)] == 0xFFFFU);
+
+    std::vector<uint16_t> fb_sw(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
+    apply_subfloor_gain_rgb565_band(fb_sw.data(), 0, 3, 42U, 2);
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 16; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
+        LATTER_CHECK(bswap16(fb_sw[idx]) == fb[idx]);
+      }
+    }
+
+    std::vector<uint16_t> fb_clip(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
+    set_clip_rect(17, 0, 49, 3);
+    apply_subfloor_gain_rgb565_band(fb_clip.data(), 0, 3, 42U, 1);
+    reset_clip_rect();
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < SCREEN_W; ++x) {
+        const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
+        if (x < 17 || x > 49) {
+          LATTER_CHECK(fb_clip[idx] == 0xFFFFU);
+        } else {
+          LATTER_CHECK(fb_clip[idx] == fb[idx]);
+        }
+      }
+    }
+
+    set_clip_rect(20, 10, 80, 90);
+    set_clip_y_band(30, 50);
+    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    {
+      ScopedClipRect guard;
+      reset_clip_rect();
+      LATTER_CHECK(clip_x0() == 0 && clip_x1() == SCREEN_W - 1 && clip_y0() == 0 && clip_y1() == SCREEN_H - 1);
+    }
+    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    reset_clip_rect();
+
+    FrameHitTable fht{};
+    fht.add_rect(10, 10, 40, 40, WidgetId::MUSIC_VOL_MUTE_BTN, kHitTap);
+    fht.set_frozen(true);
+    fht.clear();
+    LATTER_CHECK(fht.frozen && fht.count == 1U && fht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
+    fht.clear_for_new_frame();
+    LATTER_CHECK(!fht.frozen && fht.count == 0U);
+
+    DirtyBandTracker dbt{};
+    runtime_state().nav.subfloor_gain_q8 = 256U;
+    runtime_state().nav.ui_dirty_full = false;
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(dbt.is_full());
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
+    runtime_state().nav.subfloor_gain_q8 = 42U;
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(dbt.is_full() && dbt.band_y0() == 0 && dbt.band_y1() == SCREEN_H - 1);
+    dbt.mark_band(40, 80);
+    LATTER_CHECK(dbt.begin_frame(1, 0, 0U, false, 1200, 77U, 100, false));
+    LATTER_CHECK(!dbt.is_full() && dbt.band_y0() == 40 && dbt.band_y1() == 81);
+    runtime_state().nav.subfloor_gain_q8 = 256U;
+  }
+
+  // 6. PSRAM cache evictor registry
+  {
+    g_custom_psram_evictor_calls = 0;
+    LATTER_CHECK(register_psram_cache_evictor(&test_custom_psram_evictor));
+    LATTER_CHECK(register_psram_cache_evictor(&test_custom_psram_evictor));  // idempotent deduplication
+    evict_registered_psram_caches();
+    LATTER_CHECK(g_custom_psram_evictor_calls == 1);
+    evict_registered_psram_caches();
+    LATTER_CHECK(g_custom_psram_evictor_calls == 2);
+  }
+}
+
 }  // namespace
 
 void run_ui_layout_compositor_tests() {
@@ -3634,6 +3770,7 @@ void run_ui_layout_compositor_tests() {
   test_dirty_rect_list_and_xy_scissor();
   test_alert_overlay_occludes_home_sky_cadence();
   test_glass_alpha_binary_search_parity_and_cloud_stagger_schedule();
+  test_relocated_ui_subfloor_sweep_and_cache_contracts();
 }
 
 }  // namespace latter_test

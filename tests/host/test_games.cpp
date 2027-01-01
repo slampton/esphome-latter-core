@@ -755,10 +755,32 @@ void test_drop_four_logic_and_e2e() {
 }
 #endif  // !LATTER_HAS_IMU
 
+void test_game_high_scores_nvs_persistence() {
+  using namespace latter_ui;
+  using namespace latter_core;
+  // Private latter_games CRC-32 TLV NVS high scores (decoupled from PersistedDevicePrefs)
+  reset_game_high_scores_for_test();
+  nvs_clear_private_blobs_for_test();
+  set_game_high_score(GameId::BLOCKS, 12400);
+  set_game_high_score(GameId::BRICKS, 320);
+  set_game_high_score(GameId::DROP_FOUR, 740);
+  LATTER_CHECK(get_game_high_score(GameId::BLOCKS) == 12400);
+  LATTER_CHECK(get_game_high_score(GameId::BRICKS) == 320);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 740);
+  set_game_high_score(GameId::DROP_FOUR, 890);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 890);
+  LATTER_CHECK(flush_game_high_scores_if_dirty());
+  reset_game_high_scores_for_test();
+  LATTER_CHECK(get_game_high_score(GameId::BLOCKS) == 12400);
+  LATTER_CHECK(get_game_high_score(GameId::BRICKS) == 320);
+  LATTER_CHECK(get_game_high_score(GameId::DROP_FOUR) == 890);
+}
+
 }  // namespace
 
 void run_games_tests() {
   test_game_input_queue();
+  test_game_high_scores_nvs_persistence();
   test_launcher_and_marbles_and_fallback();
 #if LATTER_HAS_IMU
   test_archery_sight_and_inter_round_retare();

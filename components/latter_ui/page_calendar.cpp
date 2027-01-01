@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace latter_ui {
 using namespace latter_core;
@@ -456,7 +455,6 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
   const int cx = ctx.cx;
 
   const char *hdr = "SELECT";
-  std::string options[16]{};
   int opt_cnt = 0;
   int active_idx = -1;
 
@@ -464,34 +462,19 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
     hdr = "EVENT TITLE";
     opt_cnt = 10;
     for (int i = 0; i < 10; ++i) {
-      options[i] = kCalTitlePresets[i];
       if (rs.cal.draft_title == kCalTitlePresets[i]) active_idx = i;
     }
   } else if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
     hdr = "LOCATION";
-    options[opt_cnt++] = "None (No Location)";
-    if (rs.cal.draft_location.empty()) active_idx = 0;
-    std::string locs[kMaxCalendarLocations]{};
-    const int n_locs = parse_calendar_locations_catalog(calendar_state().locations_catalog, locs);
-    for (int i = 0; i < n_locs && opt_cnt < 16; ++i) {
-      options[opt_cnt] = std::move(locs[i]);
-      if (rs.cal.draft_location == options[opt_cnt]) active_idx = opt_cnt;
-      opt_cnt++;
-    }
+    opt_cnt = 1 + touch_detail::count_calendar_locations_catalog(calendar_state().locations_catalog, 15);
   } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
     hdr = "CALENDAR";
-    opt_cnt = std::min(writable_cnt, 16);
-    active_idx = std::clamp<int>(rs.cal.draft_cal_idx, 0, std::max(0, opt_cnt - 1));
-    for (int i = 0; i < opt_cnt; ++i) {
-      options[i] = writable_sources[i].label;
-    }
+    opt_cnt = std::min<int>(writable_cnt, 16);
+    active_idx = std::clamp<int>(rs.cal.draft_cal_idx, 0, std::max<int>(0, opt_cnt - 1));
   } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {
     hdr = "REPEAT";
     opt_cnt = 7;
     active_idx = std::clamp<int>(rs.cal.draft_rrule_idx, 0, 6);
-    for (int i = 0; i < 7; ++i) {
-      options[i] = kCalRepeatLabels[i];
-    }
   }
 
   render_page_header(it, cx, hdr, ctx.font_small);
@@ -506,6 +489,28 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
   rs.cal.picker_page = std::clamp(rs.cal.picker_page, 0, total_pages - 1);
   const int base_i = rs.cal.picker_page * 5;
   const int vis_cnt = std::min(5, opt_cnt - base_i);
+  const char *vis_labels[5]{};
+  char vis_loc_bufs[5][96]{};
+  if (rs.cal.drilldown == CalDrilldown::PICK_TITLE) {
+    for (int r = 0; r < vis_cnt; ++r) vis_labels[r] = kCalTitlePresets[base_i + r];
+  } else if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
+    const int first_loc_ord = std::max<int>(0, base_i - 1);
+    int active_loc_ord = -1;
+    touch_detail::scan_calendar_locations_window(
+        calendar_state().locations_catalog, rs.cal.draft_location,
+        first_loc_ord, vis_loc_bufs, 5, active_loc_ord, 15);
+    active_idx = rs.cal.draft_location.empty()
+                     ? 0
+                     : ((active_loc_ord >= 0) ? (1 + active_loc_ord) : -1);
+    for (int r = 0; r < vis_cnt; ++r) {
+      const int idx = base_i + r;
+      vis_labels[r] = (idx == 0) ? "None (No Location)" : vis_loc_bufs[idx - 1 - first_loc_ord];
+    }
+  } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
+    for (int r = 0; r < vis_cnt; ++r) vis_labels[r] = writable_sources[base_i + r].label;
+  } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {
+    for (int r = 0; r < vis_cnt; ++r) vis_labels[r] = kCalRepeatLabels[base_i + r];
+  }
   const int row_h = ly.slot5_h;
   const int bounce_y = edge_bounce().offset_px(
       PageId::CALENDAR, GestureAxisLock::Vertical, ctx.now_ms, LATTER_PANEL_PPI);
@@ -517,7 +522,8 @@ LATTER_NOINLINE void render_calendar_picker_drilldown(Rgb565Surface &it, const U
     const int idx = base_i + r;
     const int ym = ly.slot5_y(r) + bounce_y;
     const bool sel = (idx == active_idx);
-    ui::list_row(it, cx, ym, card_w, row_h, options[idx].c_str(), nullptr,
+    ui::list_row(it, cx, ym, card_w, row_h,
+                 (vis_labels[r] != nullptr) ? vis_labels[r] : "", nullptr,
                  kChromeGlassTint, sel ? ctx.theme_primary : kChromeCardBrdOn,
                  sel ? ctx.theme_primary : ctx.col_white, ctx.col_slate,
                  ctx.font_small,
@@ -1354,8 +1360,7 @@ class CalendarAppModule final : public IApp {
         ev.v_dir != 0 && ev.start_y < ly.chin_guard_y()) {
       int opt_cnt = 10;
       if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
-        std::string locs[kMaxCalendarLocations]{};
-        opt_cnt = 1 + parse_calendar_locations_catalog(calendar_state().locations_catalog, locs);
+        opt_cnt = 1 + touch_detail::count_calendar_locations_catalog(calendar_state().locations_catalog, 15);
       } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
         opt_cnt = std::max(1, collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr));
       } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {

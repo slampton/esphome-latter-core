@@ -9,6 +9,7 @@
 substitutions:
   name: "latter-device"
   friendly_name: "Latter Device"
+  manifest_slug: "${name}"
   version: "0.9.0"  # Single YAML source of truth (inherited by devices/*.yaml & examples/*.yaml)
   latter_ref: "main"
   # api_reboot_timeout ("15min" stationary, "0s" battery), api_outgoing_delay ("10s" stationary,

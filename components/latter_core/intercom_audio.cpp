@@ -352,13 +352,36 @@ std::string ws_build_upgrade_request(const ParsedWsUrl &url, std::string_view cl
   return req;
 }
 
+int ws_extract_http_status_code(std::string_view response_headers) noexcept {
+  if (response_headers.size() < 12U) return 0;
+  const size_t first_eol = response_headers.find("\r\n");
+  const std::string_view status_line =
+      (first_eol == std::string_view::npos) ? response_headers : response_headers.substr(0U, first_eol);
+  if (!ascii_istarts_with(status_line, "HTTP/")) return 0;
+  const size_t sp = status_line.find(' ');
+  if (sp == std::string_view::npos) return 0;
+  size_t pos = sp;
+  while (pos < status_line.size() && status_line[pos] == ' ') ++pos;
+  if (pos + 3U > status_line.size()) return 0;
+  int code = 0;
+  for (size_t i = 0U; i < 3U; ++i) {
+    const char ch = status_line[pos + i];
+    if (ch < '0' || ch > '9') return 0;
+    code = code * 10 + (ch - '0');
+  }
+  if (pos + 3U < status_line.size()) {
+    const char next = status_line[pos + 3U];
+    if (next >= '0' && next <= '9') return 0;
+  }
+  return code;
+}
+
 bool ws_validate_upgrade_response(std::string_view response_headers,
                                   std::string_view expected_accept) noexcept {
   if (response_headers.empty() || expected_accept.empty()) return false;
+  if (ws_extract_http_status_code(response_headers) != 101) return false;
   const size_t first_eol = response_headers.find("\r\n");
   if (first_eol == std::string_view::npos) return false;
-  const std::string_view status_line = response_headers.substr(0U, first_eol);
-  if (status_line.find(" 101") == std::string_view::npos) return false;
 
   size_t pos = first_eol + 2U;
   while (pos < response_headers.size()) {
@@ -891,10 +914,11 @@ IntercomAecProcessor::~IntercomAecProcessor() {
 
 bool IntercomAecProcessor::runtime_available() noexcept {
 #if LATTER_INTERCOM_ESP_SR_AEC
-  // Strict memory floor gate (protects S3 SRAM >= 40 KB and PSRAM >= 400 KB post-alloc).
+  // Strict memory & largest-contiguous-block gate (protects S3 SRAM >= 40 KB and prevents fragmented alloc failure).
   const size_t int_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const size_t int_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  return int_free >= (64U * 1024U) && psram_free >= (550U * 1024U);
+  return int_free >= (64U * 1024U) && int_largest >= (32U * 1024U) && psram_free >= (550U * 1024U);
 #else
   return false;
 #endif
@@ -906,27 +930,32 @@ bool IntercomAecProcessor::init() noexcept {
   if (!runtime_available()) {
     return false;
   }
-  // Prefer high-performance full-duplex AEC with 8-block (128 ms) adaptive tail and
-  // very-aggressive NLP on P4 PSRAM; gracefully fall back to low-cost 4-block if tighter.
+  // Honor D-146: P4 uses 8-block (128 ms) high-perf FD AEC with low-cost fallback;
+  // S3 uses 4-block (64 ms) low-cost FD AEC directly to protect Core 1 CPU & internal SRAM.
   aec_config_t cfg{};
   cfg.mic_num = 1;
   cfg.ref_num = 1;
   cfg.out_num = 1;
-  cfg.filter_length = 8;
   cfg.sample_rate = static_cast<int>(kIntercomSampleRate);
   cfg.caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
-  cfg.mode = AEC_MODE_FD_HIGH_PERF;
   cfg.nlp_level = AEC_NLP_LEVEL_VERYAGGR;
   cfg.dr_filter_length = 0;
   cfg.dr_delay = 0;
   cfg.dr_mode = AEC_DR_MODE_AEC_ONLY;
-
+#if LATTER_CHIP_P4
+  cfg.filter_length = 8;
+  cfg.mode = AEC_MODE_FD_HIGH_PERF;
   aec_handle_t *aec = aec_create_from_config(&cfg);
   if (aec == nullptr) {
     cfg.filter_length = 4;
     cfg.mode = AEC_MODE_FD_LOW_COST;
     aec = aec_create_from_config(&cfg);
   }
+#else
+  cfg.filter_length = 4;
+  cfg.mode = AEC_MODE_FD_LOW_COST;
+  aec_handle_t *aec = aec_create_from_config(&cfg);
+#endif
   if (aec == nullptr) {
     return false;
   }
@@ -950,7 +979,11 @@ bool IntercomAecProcessor::init() noexcept {
   }
   aec_handle_ = aec;
 #if LATTER_INTERCOM_ESP_SR_NS
-  ns_handle_ = ns_create(10);  // 10 ms = 160 samples @ 16 kHz
+  if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >= (24U * 1024U)) {
+    ns_handle_ = ns_create(10);  // 10 ms = 160 samples @ 16 kHz; optional if nullptr
+  } else {
+    ns_handle_ = nullptr;
+  }
 #endif
   accum_in_ = 0U;
   accum_out_read_ = 0U;

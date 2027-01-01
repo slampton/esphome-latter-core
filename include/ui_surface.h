@@ -17,6 +17,20 @@
 #include <ctime>
 #include <string>
 #include <type_traits>
+#include <utility>
+
+#ifndef LATTER_HOT_PIXEL
+#if defined(__GNUC__) && !defined(__clang__)
+#define LATTER_HOT_PIXEL [[gnu::optimize("O2")]]
+#define LATTER_ALWAYS_INLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define LATTER_HOT_PIXEL
+#define LATTER_ALWAYS_INLINE __forceinline
+#else
+#define LATTER_HOT_PIXEL
+#define LATTER_ALWAYS_INLINE __attribute__((always_inline)) inline
+#endif
+#endif
 
 namespace latter_ui {
 
@@ -67,71 +81,72 @@ struct UiGlyphData {
 // Built-in compact 5x7 ASCII glyph rows for pure-C++20 host RGB565 rendering & measurement.
 namespace detail {
 
+inline constexpr uint8_t kGlyph5x7Space[7] = {0, 0, 0, 0, 0, 0, 0};
+inline constexpr uint8_t kGlyph5x7Box[7] = {0xF8, 0x88, 0xA8, 0x88, 0xA8, 0x88, 0xF8};
+inline constexpr uint8_t kGlyph5x7Digits[10][7] = {
+    {0x70, 0x88, 0x98, 0xA8, 0xC8, 0x88, 0x70},  // 0
+    {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},  // 1
+    {0x70, 0x88, 0x08, 0x30, 0x40, 0x80, 0xF8},  // 2
+    {0x70, 0x88, 0x08, 0x30, 0x08, 0x88, 0x70},  // 3
+    {0x10, 0x30, 0x50, 0x90, 0xF8, 0x10, 0x10},  // 4
+    {0xF8, 0x80, 0xF0, 0x08, 0x08, 0x88, 0x70},  // 5
+    {0x30, 0x40, 0x80, 0xF0, 0x88, 0x88, 0x70},  // 6
+    {0xF8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40},  // 7
+    {0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70},  // 8
+    {0x70, 0x88, 0x88, 0x78, 0x08, 0x10, 0x60},  // 9
+};
+inline constexpr uint8_t kGlyph5x7Colon[7] = {0x00, 0x20, 0x20, 0x00, 0x20, 0x20, 0x00};
+inline constexpr uint8_t kGlyph5x7Dot[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x20};
+inline constexpr uint8_t kGlyph5x7Dash[7] = {0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00};
+inline constexpr uint8_t kGlyph5x7Plus[7] = {0x00, 0x20, 0x20, 0xF8, 0x20, 0x20, 0x00};
+inline constexpr uint8_t kGlyph5x7Slash[7] = {0x08, 0x10, 0x20, 0x20, 0x40, 0x80, 0x00};
+inline constexpr uint8_t kGlyph5x7Pct[7] = {0xC8, 0xC8, 0x10, 0x20, 0x40, 0x98, 0x98};
+inline constexpr uint8_t kGlyph5x7Lt[7] = {0x10, 0x20, 0x40, 0x80, 0x40, 0x20, 0x10};
+inline constexpr uint8_t kGlyph5x7Gt[7] = {0x40, 0x20, 0x10, 0x08, 0x10, 0x20, 0x40};
+inline constexpr uint8_t kGlyph5x7Upper[26][7] = {
+    {0x70, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x88},  // A
+    {0xF0, 0x88, 0x88, 0xF0, 0x88, 0x88, 0xF0},  // B
+    {0x70, 0x88, 0x80, 0x80, 0x80, 0x88, 0x70},  // C
+    {0xF0, 0x88, 0x88, 0x88, 0x88, 0x88, 0xF0},  // D
+    {0xF8, 0x80, 0x80, 0xF0, 0x80, 0x80, 0xF8},  // E
+    {0xF8, 0x80, 0x80, 0xF0, 0x80, 0x80, 0x80},  // F
+    {0x70, 0x88, 0x80, 0xB8, 0x88, 0x88, 0x78},  // G
+    {0x88, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x88},  // H
+    {0x70, 0x20, 0x20, 0x20, 0x20, 0x20, 0x70},  // I
+    {0x38, 0x10, 0x10, 0x10, 0x90, 0x90, 0x60},  // J
+    {0x88, 0x90, 0xA0, 0xC0, 0xA0, 0x90, 0x88},  // K
+    {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xF8},  // L
+    {0x88, 0xD8, 0xA8, 0xA8, 0x88, 0x88, 0x88},  // M
+    {0x88, 0xC8, 0xA8, 0x98, 0x88, 0x88, 0x88},  // N
+    {0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70},  // O
+    {0xF0, 0x88, 0x88, 0xF0, 0x80, 0x80, 0x80},  // P
+    {0x70, 0x88, 0x88, 0x88, 0xA8, 0x90, 0x68},  // Q
+    {0xF0, 0x88, 0x88, 0xF0, 0xA0, 0x90, 0x88},  // R
+    {0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xF0},  // S
+    {0xF8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20},  // T
+    {0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70},  // U
+    {0x88, 0x88, 0x88, 0x88, 0x50, 0x50, 0x20},  // V
+    {0x88, 0x88, 0x88, 0xA8, 0xA8, 0xD8, 0x88},  // W
+    {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88},  // X
+    {0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20},  // Y
+    {0xF8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xF8},  // Z
+};
+
 inline const uint8_t *host_glyph_rows_5x7(uint32_t cp) noexcept {
   // Each glyph is 7 rows of 5 MSBs (bits 7..3). Printable ASCII 0x20..0x7E supported.
-  static constexpr uint8_t kSpace[7] = {0, 0, 0, 0, 0, 0, 0};
-  static constexpr uint8_t kBox[7] = {0xF8, 0x88, 0xA8, 0x88, 0xA8, 0x88, 0xF8};
-  static constexpr uint8_t kDigits[10][7] = {
-      {0x70, 0x88, 0x98, 0xA8, 0xC8, 0x88, 0x70},  // 0
-      {0x20, 0x60, 0x20, 0x20, 0x20, 0x20, 0x70},  // 1
-      {0x70, 0x88, 0x08, 0x30, 0x40, 0x80, 0xF8},  // 2
-      {0x70, 0x88, 0x08, 0x30, 0x08, 0x88, 0x70},  // 3
-      {0x10, 0x30, 0x50, 0x90, 0xF8, 0x10, 0x10},  // 4
-      {0xF8, 0x80, 0xF0, 0x08, 0x08, 0x88, 0x70},  // 5
-      {0x30, 0x40, 0x80, 0xF0, 0x88, 0x88, 0x70},  // 6
-      {0xF8, 0x08, 0x10, 0x20, 0x40, 0x40, 0x40},  // 7
-      {0x70, 0x88, 0x88, 0x70, 0x88, 0x88, 0x70},  // 8
-      {0x70, 0x88, 0x88, 0x78, 0x08, 0x10, 0x60},  // 9
-  };
-  static constexpr uint8_t kColon[7] = {0x00, 0x20, 0x20, 0x00, 0x20, 0x20, 0x00};
-  static constexpr uint8_t kDot[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x20};
-  static constexpr uint8_t kDash[7] = {0x00, 0x00, 0x00, 0x70, 0x00, 0x00, 0x00};
-  static constexpr uint8_t kPlus[7] = {0x00, 0x20, 0x20, 0xF8, 0x20, 0x20, 0x00};
-  static constexpr uint8_t kSlash[7] = {0x08, 0x10, 0x20, 0x20, 0x40, 0x80, 0x00};
-  static constexpr uint8_t kPct[7] = {0xC8, 0xC8, 0x10, 0x20, 0x40, 0x98, 0x98};
-  static constexpr uint8_t kLt[7] = {0x10, 0x20, 0x40, 0x80, 0x40, 0x20, 0x10};
-  static constexpr uint8_t kGt[7] = {0x40, 0x20, 0x10, 0x08, 0x10, 0x20, 0x40};
-  static constexpr uint8_t kUpper[26][7] = {
-      {0x70, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x88},  // A
-      {0xF0, 0x88, 0x88, 0xF0, 0x88, 0x88, 0xF0},  // B
-      {0x70, 0x88, 0x80, 0x80, 0x80, 0x88, 0x70},  // C
-      {0xF0, 0x88, 0x88, 0x88, 0x88, 0x88, 0xF0},  // D
-      {0xF8, 0x80, 0x80, 0xF0, 0x80, 0x80, 0xF8},  // E
-      {0xF8, 0x80, 0x80, 0xF0, 0x80, 0x80, 0x80},  // F
-      {0x70, 0x88, 0x80, 0xB8, 0x88, 0x88, 0x78},  // G
-      {0x88, 0x88, 0x88, 0xF8, 0x88, 0x88, 0x88},  // H
-      {0x70, 0x20, 0x20, 0x20, 0x20, 0x20, 0x70},  // I
-      {0x38, 0x10, 0x10, 0x10, 0x90, 0x90, 0x60},  // J
-      {0x88, 0x90, 0xA0, 0xC0, 0xA0, 0x90, 0x88},  // K
-      {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0xF8},  // L
-      {0x88, 0xD8, 0xA8, 0xA8, 0x88, 0x88, 0x88},  // M
-      {0x88, 0xC8, 0xA8, 0x98, 0x88, 0x88, 0x88},  // N
-      {0x70, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70},  // O
-      {0xF0, 0x88, 0x88, 0xF0, 0x80, 0x80, 0x80},  // P
-      {0x70, 0x88, 0x88, 0x88, 0xA8, 0x90, 0x68},  // Q
-      {0xF0, 0x88, 0x88, 0xF0, 0xA0, 0x90, 0x88},  // R
-      {0x78, 0x80, 0x80, 0x70, 0x08, 0x08, 0xF0},  // S
-      {0xF8, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20},  // T
-      {0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x70},  // U
-      {0x88, 0x88, 0x88, 0x88, 0x50, 0x50, 0x20},  // V
-      {0x88, 0x88, 0x88, 0xA8, 0xA8, 0xD8, 0x88},  // W
-      {0x88, 0x88, 0x50, 0x20, 0x50, 0x88, 0x88},  // X
-      {0x88, 0x88, 0x50, 0x20, 0x20, 0x20, 0x20},  // Y
-      {0xF8, 0x08, 0x10, 0x20, 0x40, 0x80, 0xF8},  // Z
-  };
-  if (cp == ' ') return kSpace;
-  if (cp >= '0' && cp <= '9') return kDigits[cp - '0'];
-  if (cp >= 'A' && cp <= 'Z') return kUpper[cp - 'A'];
-  if (cp >= 'a' && cp <= 'z') return kUpper[cp - 'a'];
-  if (cp == ':') return kColon;
-  if (cp == '.' || cp == ',') return kDot;
-  if (cp == '-' || cp == 0x2013 || cp == 0x2014) return kDash;
-  if (cp == '+') return kPlus;
-  if (cp == '/') return kSlash;
-  if (cp == '%') return kPct;
-  if (cp == '<') return kLt;
-  if (cp == '>') return kGt;
-  return kBox;
+  if (cp == ' ') return kGlyph5x7Space;
+  if (cp >= '0' && cp <= '9') return kGlyph5x7Digits[cp - '0'];
+  if (cp >= 'A' && cp <= 'Z') return kGlyph5x7Upper[cp - 'A'];
+  if (cp >= 'a' && cp <= 'z') return kGlyph5x7Upper[cp - 'a'];
+  if (cp == ':') return kGlyph5x7Colon;
+  if (cp == '.' || cp == ',') return kGlyph5x7Dot;
+  if (cp == '-' || cp == 0x2013 || cp == 0x2014) return kGlyph5x7Dash;
+  if (cp == '+') return kGlyph5x7Plus;
+  if (cp == '/') return kGlyph5x7Slash;
+  if (cp == '%') return kGlyph5x7Pct;
+  if (cp == '<') return kGlyph5x7Lt;
+  if (cp == '>') return kGlyph5x7Gt;
+  return kGlyph5x7Box;
 }
 
 }  // namespace detail
@@ -598,12 +613,29 @@ inline void render_fallback_glyphs(NativeDispT &disp, int x, int y, const UiFont
   }
 }
 
-inline constexpr uint16_t bswap16_u16(uint16_t v) noexcept {
+LATTER_ALWAYS_INLINE constexpr uint16_t bswap16_u16(uint16_t v) noexcept {
   return static_cast<uint16_t>((v >> 8) | (v << 8));
 }
 
+// Compile-time framebuffer endianness specialization on ESP32 hardware builds:
+//   Mode 1 = little-endian native RGB565 (0xF800 red; P4 MIPI-DSI)
+//   Mode 2 = big-endian byte-swapped RGB565 (0x00F8 red; S3/P4 MIPI-SPI/QSPI)
+//   Mode 0 = full runtime 4-mode dispatch (host unit tests & unknown display drivers)
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+#ifndef LATTER_FIXED_FRAME_ENDIAN_MODE
+#if LATTER_DSI_IRAM_SAFE
+#define LATTER_FIXED_FRAME_ENDIAN_MODE 1
+#else
+#define LATTER_FIXED_FRAME_ENDIAN_MODE 2
+#endif
+#endif
+inline constexpr int kFixedFrameEndianMode = LATTER_FIXED_FRAME_ENDIAN_MODE;
+#else
+inline constexpr int kFixedFrameEndianMode = 0;
+#endif
+
 template <int Mode>
-inline constexpr uint16_t encode_hw_rgb565_mode(uint16_t p) noexcept {
+LATTER_ALWAYS_INLINE constexpr uint16_t encode_hw_rgb565_mode(uint16_t p) noexcept {
   if constexpr (Mode == 1) {
     return p;
   } else if constexpr (Mode == 2) {
@@ -619,7 +651,7 @@ inline constexpr uint16_t encode_hw_rgb565_mode(uint16_t p) noexcept {
 }
 
 template <int Mode>
-inline constexpr uint16_t decode_hw_rgb565_mode(uint16_t hw) noexcept {
+LATTER_ALWAYS_INLINE constexpr uint16_t decode_hw_rgb565_mode(uint16_t hw) noexcept {
   if constexpr (Mode == 1) {
     return hw;
   } else if constexpr (Mode == 2) {
@@ -640,33 +672,61 @@ inline uint16_t *&active_frame_buf16() noexcept {
 
 // 0 = fallback, 1 = LE RGB565 (0xF800), 2 = BE RGB565 (0x00F8), 3 = LE BGR565 (0x001F), 4 = BE BGR565 (0x1F00)
 inline int &active_frame_endian_mode() noexcept {
-  static int mode = -1;
+  static int mode = (kFixedFrameEndianMode > 0) ? kFixedFrameEndianMode : -1;
   return mode;
 }
 
-inline uint16_t encode_hw_rgb565_raw(uint16_t p) noexcept {
-  const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) return encode_hw_rgb565_mode<1>(p);
-  if (mode == 2) return encode_hw_rgb565_mode<2>(p);
-  return (mode == 4) ? encode_hw_rgb565_mode<4>(p) : encode_hw_rgb565_mode<3>(p);
+template <typename Fn>
+LATTER_ALWAYS_INLINE constexpr decltype(auto) dispatch_frame_endian(int mode, Fn &&fn) {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    (void)mode;
+    return std::forward<Fn>(fn).template operator()<1>();
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    (void)mode;
+    return std::forward<Fn>(fn).template operator()<2>();
+  } else {
+    if (mode == 1 || mode < 0) return std::forward<Fn>(fn).template operator()<1>();
+    if (mode == 2) return std::forward<Fn>(fn).template operator()<2>();
+    if (mode == 4) return std::forward<Fn>(fn).template operator()<4>();
+    return std::forward<Fn>(fn).template operator()<3>();
+  }
 }
 
-inline uint16_t encode_hw_rgb565_unmapped(UiColor c) noexcept {
+LATTER_ALWAYS_INLINE uint16_t encode_hw_rgb565_raw(uint16_t p) noexcept {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    return encode_hw_rgb565_mode<1>(p);
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    return encode_hw_rgb565_mode<2>(p);
+  } else {
+    const int mode = active_frame_endian_mode();
+    if (mode == 1 || mode < 0) return encode_hw_rgb565_mode<1>(p);
+    if (mode == 2) return encode_hw_rgb565_mode<2>(p);
+    return (mode == 4) ? encode_hw_rgb565_mode<4>(p) : encode_hw_rgb565_mode<3>(p);
+  }
+}
+
+LATTER_ALWAYS_INLINE uint16_t encode_hw_rgb565_unmapped(UiColor c) noexcept {
   const uint16_t p = static_cast<uint16_t>(((static_cast<uint16_t>(c.r) & 0xF8U) << 8) |
                                            ((static_cast<uint16_t>(c.g) & 0xFCU) << 3) |
                                            (static_cast<uint16_t>(c.b) >> 3));
   return encode_hw_rgb565_raw(p);
 }
 
-inline uint16_t encode_hw_rgb565(UiColor c) noexcept {
+LATTER_ALWAYS_INLINE uint16_t encode_hw_rgb565(UiColor c) noexcept {
   return encode_hw_rgb565_unmapped(map_panel_color(c));
 }
 
-inline uint16_t decode_hw_rgb565_raw(uint16_t hw) noexcept {
-  const int mode = active_frame_endian_mode();
-  if (mode == 1 || mode < 0) return decode_hw_rgb565_mode<1>(hw);
-  if (mode == 2) return decode_hw_rgb565_mode<2>(hw);
-  return (mode == 4) ? decode_hw_rgb565_mode<4>(hw) : decode_hw_rgb565_mode<3>(hw);
+LATTER_ALWAYS_INLINE uint16_t decode_hw_rgb565_raw(uint16_t hw) noexcept {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    return decode_hw_rgb565_mode<1>(hw);
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    return decode_hw_rgb565_mode<2>(hw);
+  } else {
+    const int mode = active_frame_endian_mode();
+    if (mode == 1 || mode < 0) return decode_hw_rgb565_mode<1>(hw);
+    if (mode == 2) return decode_hw_rgb565_mode<2>(hw);
+    return (mode == 4) ? decode_hw_rgb565_mode<4>(hw) : decode_hw_rgb565_mode<3>(hw);
+  }
 }
 
 // Headless & on-device RGB565 drawing surface.

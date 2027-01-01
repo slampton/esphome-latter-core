@@ -7,9 +7,7 @@ polarity, rail and the confidence of the source. This tool cross-checks the
 facts against the board HAL YAML (boards/<board_id>.yaml) and the device YAML
 that includes it, and renders the generated pin-map section of docs/hardware.md.
 
-Standard library only (CI parity with tools/gen_protocol.py). YAML is scanned
-with comment-aware tokenization and regular expressions, so !include / !extend /
-!lambda never need third-party YAML parsers.
+Standard library only (CI parity with tools/gen_protocol.py).
 
 Usage:
   python tools/check_boards.py                                       # check every flagship board
@@ -25,6 +23,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,12 +31,23 @@ _TOOLS_DIR = str(Path(__file__).resolve().parent)
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
-from verify_core.common import parse_latter_core_block  # noqa: E402
+from board_facts import (  # noqa: E402
+    BOARDS_DIR,
+    collect_yaml_include_chain,
+    detect_drivers,
+    device_for_board,
+    expected_driver_macros,
+    extract_substitutions,
+    extract_substitutions_from_text,
+    load_all_board_facts,
+    parse_latter_core_block,
+    resolve_substitutions,
+    strip_yaml_comments,
+)
+from board_facts import REPO_ROOT as REPO  # noqa: E402
+from board_facts import STRAPPING_PINS as STRAPPING  # noqa: E402
+from board_facts import WAKE_CAPABLE_PINS as WAKE_CAPABLE  # noqa: E402
 
-REPO = Path(__file__).resolve().parent.parent
-BOARDS_DIR = REPO / "boards"
-FACTS_DIR = BOARDS_DIR / "facts"
-DEVICES_DIR = REPO / "devices"
 HARDWARE_MD = REPO / "docs" / "hardware.md"
 
 DOC_BEGIN = (
@@ -46,15 +56,6 @@ DOC_BEGIN = (
 )
 DOC_END = "<!-- END GENERATED: tools/check_boards.py -->"
 
-# Deep-sleep wake capability per SoC: S3 RTC GPIO0-21, P4 LP GPIO0-15.
-WAKE_CAPABLE = {
-    "ESP32-S3": set(range(22)),
-    "ESP32-P4": set(range(16)),
-}
-STRAPPING = {
-    "ESP32-S3": {0, 3, 45, 46},
-    "ESP32-P4": {34, 35, 36, 37, 38},
-}
 CONFIDENCE = {"H", "M", "L"}
 ROLE_UNUSABLE = {"reserved", "unrouted"}
 # Light-sleep traits -> the facts roles they may name (include/hal_sleep_pm.h).
@@ -85,7 +86,6 @@ REQUIRED_TOP = (
 PIN_RE = re.compile(r"\bGPIO(?:_NUM_)?(\d+)\b")
 ADDR_RE = re.compile(r"^\s*address:\s*(0x[0-9A-Fa-f]+)", re.MULTILINE)
 MINOR_RE = re.compile(r"^\s*minor:\s*(\d+)", re.MULTILINE)
-BOARD_INCLUDE_RE = re.compile(r"!include\s+\.\./boards/([a-z0-9_]+)\.yaml")
 
 
 def _safe_int(val: Any) -> int | None:
@@ -107,14 +107,6 @@ def _axp2101_icc_floor(ma: int) -> int:
     return 1000 if ma >= 1000 else 200 + (ma - 200) // 100 * 100
 
 
-def _axp2101_icc_ceil(ma: int) -> int:
-    if ma <= 25:
-        return 25
-    if ma <= 200:
-        return (ma + 24) // 25 * 25
-    return 1000 if ma >= 1000 else 200 + (ma - 200 + 99) // 100 * 100
-
-
 def battery_charge_ma(mah: int) -> int:
     """Constant-charge current include/hal_battery.h derives (kBattChargeMa):
     <=0.5C floored to the AXP2101 step, never above 0.8C or 500 mA.
@@ -123,113 +115,41 @@ def battery_charge_ma(mah: int) -> int:
     return min(_axp2101_icc_floor(mah // 2), cap)
 
 
-def _expand_board_hal_includes(text: str) -> str:
-    def _sub(match: re.Match[str]) -> str:
-        rel = match.group(1)
-        inc_path = REPO / "modules" / "hal" / rel
-        if inc_path.exists():
-            return inc_path.read_text(encoding="utf-8")
-        return match.group(0)
-
-    return re.sub(r"!include\s+\.\./modules/hal/([a-zA-Z0-9_]+\.yaml)", _sub, text)
-
-
-def _strip_line_comment(line: str) -> str:
-    """Strip unquoted YAML (#) and C++ (//) comments while preserving URLs."""
-    in_single = False
-    in_double = False
-    escaped = False
-    n = len(line)
-    for idx, ch in enumerate(line):
-        if in_single:
-            if ch == "'":
-                in_single = False
-            continue
-        if in_double:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_double = False
-            continue
-        if ch == "'":
-            in_single = True
-            continue
-        if ch == '"':
-            in_double = True
-            continue
-        if ch == "#" and (idx == 0 or line[idx - 1] in (" ", "\t")):
-            return line[:idx].rstrip()
-        if (
-            ch == "/"
-            and idx + 1 < n
-            and line[idx + 1] == "/"
-            and (idx == 0 or line[idx - 1] != ":")
-        ):
-            return line[:idx].rstrip()
-    return line
-
-
 def strip_comments(text: str) -> str:
     """Drop YAML (#) and C++ (//) comments so header prose never counts as pins."""
-    out: list[str] = []
-    for raw_line in text.splitlines():
-        stripped = raw_line.lstrip()
-        if stripped.startswith(("#", "//")):
-            continue
-        out.append(_strip_line_comment(raw_line))
-    return "\n".join(out)
+    return strip_yaml_comments(text, strip_cpp_slashes=True)
 
 
 def scan_board_yaml(board_id: str, board_path: Path | None = None) -> dict[str, Any]:
-    path = board_path if board_path is not None else (BOARDS_DIR / f"{board_id}.yaml")
+    path = (board_path if board_path is not None else (BOARDS_DIR / f"{board_id}.yaml")).resolve()
     text = path.read_text(encoding="utf-8")
-    expanded = _expand_board_hal_includes(text)
+    hal_files = [
+        p
+        for p in collect_yaml_include_chain(path)
+        if p.resolve() == path or p.parent.name == "hal"
+    ]
+    expanded = "\n".join(p.read_text(encoding="utf-8") for p in hal_files) if hal_files else text
     code = strip_comments(expanded)
     core_flags, core_pins = parse_latter_core_block(code)
     pins = {int(m) for m in PIN_RE.findall(code)} | core_pins
-    flags: dict[str, str] = dict(core_flags)
     addrs = {a.lower() for a in ADDR_RE.findall(code)}
     return {
         "path": path,
         "text": text,
         "code": code,
         "pins": pins,
-        "flags": flags,
+        "flags": dict(core_flags),
         "addresses": addrs,
     }
 
 
-def _parse_top_level_substitutions(text: str) -> dict[str, str]:
-    subs: dict[str, str] = {}
-    in_subs = False
-    for raw in strip_comments(text).splitlines():
-        if not raw.strip():
-            continue
-        indent = len(raw) - len(raw.lstrip(" "))
-        if indent == 0:
-            in_subs = raw.strip() == "substitutions:"
-            continue
-        if in_subs and ":" in raw:
-            key, val = raw.strip().split(":", 1)
-            subs[key.strip()] = val.strip().strip('"').strip("'")
-    return subs
-
-
-def _resolve_api_scalar(
-    key: str, base_text: str, board_text: str, dev_text: str
-) -> str | None:
-    # Match ESPHome's real package merge order: hal (boards/*.yaml) -> latter_firmware (modules/system_core.yaml) -> devices/*.yaml.
-    subs: dict[str, str] = {}
-    for src in (board_text, base_text, dev_text):
-        subs.update(_parse_top_level_substitutions(src))
-
+def _resolve_api_scalar(key: str, chain: Sequence[Path]) -> str | None:
+    subs = extract_substitutions(chain)
     prefix = f"{key}:"
     raw_val: str | None = None
-    for src in (board_text, base_text, dev_text):
+    for yf in chain:
         in_api = False
-        for ln in strip_comments(src).splitlines():
+        for ln in strip_comments(yf.read_text(encoding="utf-8")).splitlines():
             if not ln.strip():
                 continue
             indent = len(ln) - len(ln.lstrip(" "))
@@ -240,37 +160,17 @@ def _resolve_api_scalar(
                 raw_val = ln.split(":", 1)[1].strip().strip('"').strip("'")
     if raw_val is None:
         return None
-    m_sub = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_val)
-    if m_sub:
-        return subs.get(m_sub.group(1))
-    return raw_val
+    resolved = resolve_substitutions(raw_val, subs)
+    return None if resolved.startswith("${") else resolved
 
 
-def _resolve_api_reboot_timeout(
-    base_text: str, board_text: str, dev_text: str
-) -> str | None:
-    return _resolve_api_scalar("reboot_timeout", base_text, board_text, dev_text)
-
-
-def _resolve_api_keepalive(
-    base_text: str, board_text: str, dev_text: str
-) -> str | None:
-    return _resolve_api_scalar("keepalive", base_text, board_text, dev_text)
-
-
-def _resolve_api_outgoing_delay(
-    base_text: str, board_text: str, dev_text: str
-) -> str | None:
-    # Match ESPHome's real package merge order: hal (boards/*.yaml) -> latter_firmware (modules/system_core.yaml) -> devices/*.yaml.
-    subs: dict[str, str] = {}
-    for src in (board_text, base_text, dev_text):
-        subs.update(_parse_top_level_substitutions(src))
-
+def _resolve_api_outgoing_delay(chain: Sequence[Path]) -> str | None:
+    subs = extract_substitutions(chain)
     raw_val: str | None = None
-    for src in (board_text, base_text, dev_text):
+    for yf in chain:
         in_api = False
         in_outgoing = False
-        for ln in strip_comments(src).splitlines():
+        for ln in strip_comments(yf.read_text(encoding="utf-8")).splitlines():
             if not ln.strip():
                 continue
             indent = len(ln) - len(ln.lstrip(" "))
@@ -285,52 +185,15 @@ def _resolve_api_outgoing_delay(
                 raw_val = ln.split(":", 1)[1].strip().strip('"').strip("'")
     if raw_val is None:
         return None
-    m_sub = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", raw_val)
-    if m_sub:
-        return subs.get(m_sub.group(1))
-    return raw_val
-
-
-def device_for_board(board_id: str) -> Path | None:
-    for dev in sorted(DEVICES_DIR.glob("*.yaml")):
-        m = BOARD_INCLUDE_RE.search(dev.read_text(encoding="utf-8"))
-        if m and m.group(1) == board_id:
-            return dev
-    return None
-
-
-def load_facts() -> dict[str, dict[str, Any]]:
-    facts: dict[str, dict[str, Any]] = {}
-    for f in sorted(FACTS_DIR.glob("*.json")):
-        if f.name == "schema.json":
-            continue
-        facts[f.stem] = json.loads(f.read_text(encoding="utf-8"))
-    return facts
+    resolved = resolve_substitutions(raw_val, subs)
+    return None if resolved.startswith("${") else resolved
 
 
 def _check_driver_identity_parity(
     facts: dict[str, Any], scan: dict[str, Any], err: Any
 ) -> None:
     """Ensure explicit LATTER_DRV_* macros and facts.drivers match the board's real hardware facts."""
-    i2c_devs = facts.get("i2c_devices", [])
-    parts = [str(d.get("part", "")).lower() for d in i2c_devs]
-    has_axp = facts.get("power", {}).get("pmu") == "AXP2101"
-    has_rtc = any(
-        str(d.get("address", "")).lower() == "0x51"
-        and "pcf85063" in str(d.get("part", "")).lower()
-        for d in i2c_devs
-    )
-    has_imu = any("qmi8658" in p for p in parts)
-    has_es8311 = any("es8311" in p for p in parts)
-    has_es7210 = any("es7210" in p for p in parts)
-    expected = {
-        "LATTER_DRV_PMU_AXP2101": has_axp,
-        "LATTER_DRV_RTC_PCF85063": has_rtc,
-        "LATTER_DRV_IMU_QMI8658": has_imu,
-        "LATTER_DRV_CODEC_ES8311": has_es8311,
-        "LATTER_DRV_CODEC_ES7210": has_es7210,
-    }
-    for macro, want in expected.items():
+    for macro, want in expected_driver_macros(facts).items():
         actual = scan["flags"].get(macro, "0")
         want_s = "1" if want else "0"
         if str(actual) != want_s:
@@ -340,16 +203,7 @@ def _check_driver_identity_parity(
             )
     fact_drvs = facts.get("drivers")
     if isinstance(fact_drvs, dict):
-        want_drvs = {
-            "pmu": "axp2101" if has_axp else "none",
-            "rtc": "pcf85063" if has_rtc else "none",
-            "imu": "qmi8658" if has_imu else "none",
-            "audio_codec": (
-                "es8311_es7210"
-                if (has_es8311 and has_es7210)
-                else ("es8311" if has_es8311 else "none")
-            ),
-        }
+        want_drvs = detect_drivers(facts, ignore_explicit=True)
         for k, want_val in want_drvs.items():
             if fact_drvs.get(k) != want_val:
                 err(
@@ -366,11 +220,14 @@ def _check_flagship_wiring(
     if dev is None:
         err("no devices/*.yaml includes this board")
     else:
-        dev_text = dev.read_text(encoding="utf-8")
-        m = MINOR_RE.search(dev_text)
+        dev_chain = collect_yaml_include_chain(dev)
+        merged_clean = "\n".join(strip_comments(p.read_text(encoding="utf-8")) for p in dev_chain)
+        dev_subs = extract_substitutions(dev_chain)
+        m = re.search(r"^\s*minor:\s*(\S+)", merged_clean, re.MULTILINE)
         fact_minor = _safe_int(facts.get("ble_minor"))
         if facts.get("ble_minor") is not None:
-            dev_minor = _safe_int(m.group(1)) if m else None
+            raw_minor = resolve_substitutions(m.group(1), dev_subs) if m else None
+            dev_minor = _safe_int(raw_minor)
             if fact_minor is None or dev_minor != fact_minor:
                 err(
                     f"{dev.name} beacon minor does not equal "
@@ -384,8 +241,7 @@ def _check_flagship_wiring(
                     f"LATTER_BLE_MINOR={scan['flags'].get('LATTER_BLE_MINOR')} "
                     "does not equal facts ble_minor"
                 )
-        sys_core_mod = (REPO / "modules" / "system_core.yaml").read_text(encoding="utf-8")
-        eff_reboot = _resolve_api_reboot_timeout(sys_core_mod, scan["text"], dev_text)
+        eff_reboot = _resolve_api_scalar("reboot_timeout", dev_chain)
         stationary_flag = str(facts.get("latter_flags", {}).get("LATTER_IS_STATIONARY"))
         if stationary_flag == "0" and eff_reboot != "0s":
             err(
@@ -397,7 +253,7 @@ def _check_flagship_wiring(
                 "stationary board api.reboot_timeout must be enabled (e.g. '15min'), "
                 f"got {eff_reboot!r}"
             )
-        eff_outgoing = _resolve_api_outgoing_delay(sys_core_mod, scan["text"], dev_text)
+        eff_outgoing = _resolve_api_outgoing_delay(dev_chain)
         if stationary_flag == "0" and eff_outgoing != "1s":
             err(
                 "mobile board api.outgoing_connection.delay must resolve to '1s', "
@@ -408,7 +264,7 @@ def _check_flagship_wiring(
                 "stationary board api.outgoing_connection.delay must resolve to a non-empty delay (e.g. '10s'), "
                 f"got {eff_outgoing!r}"
             )
-        eff_keepalive = _resolve_api_keepalive(sys_core_mod, scan["text"], dev_text)
+        eff_keepalive = _resolve_api_scalar("keepalive", dev_chain)
         if stationary_flag == "0" and eff_keepalive != "180s":
             err(
                 "mobile board api.keepalive must resolve to '180s', "
@@ -681,7 +537,7 @@ def check_board(
     _check_driver_identity_parity(facts, scan, err)
 
     # 6d. Audio substitution vs latter_core.audio parity + Sendspin hardware device_model parity.
-    board_subs = _parse_top_level_substitutions(scan["text"])
+    board_subs = extract_substitutions_from_text(scan["text"])
     want_model = str(facts.get("latter_device") or "").strip()
     actual_model = board_subs.get("device_model")
     if not actual_model:
@@ -863,7 +719,7 @@ def main() -> int:
         )
         return 0
 
-    all_facts = load_facts()
+    all_facts = load_all_board_facts()
     errors: list[str] = []
     blockers: list[str] = []
 

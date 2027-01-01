@@ -413,10 +413,10 @@ struct CalendarWindowEvent {
   int16_t end_min = -1;     // 0..1440 local minutes from midnight (-1 when all_day)
   uint8_t all_day = 0;
   uint8_t cal_idx = 0;
-  char uid[128]{};
+  char uid[static_cast<size_t>(kLimitCalendarWindowUidMaxBytes) + 1U]{};
   char recurrence_id[static_cast<size_t>(kLimitCalendarWindowUidMaxBytes) + 1U]{};
   char title[static_cast<size_t>(kLimitCalendarWindowTitleMaxBytes) + 1U]{};
-  char location[68]{};
+  char location[static_cast<size_t>(kLimitCalendarWindowLocationMaxBytes) + 1U]{};
   char description[static_cast<size_t>(kLimitCalendarWindowDescMaxBytes) + 1U]{};
 
   void reset_in_place() noexcept {
@@ -511,7 +511,7 @@ static_assert(!std::is_default_constructible_v<CalendarWindowStore> &&
                   !std::is_copy_assignable_v<CalendarWindowStore> &&
                   !std::is_move_constructible_v<CalendarWindowStore> &&
                   !std::is_move_assignable_v<CalendarWindowStore>,
-              "CalendarWindowStore (~102 KB) must never be constructed on the stack or copied by value.");
+              "CalendarWindowStore (~125 KB) must never be constructed on the stack or copied by value.");
 
 inline CalendarWindowStore &calendar_window_store() noexcept {
 #if LATTER_HAS_SPIRAM_ALLOC

@@ -20,7 +20,6 @@ Never overwrites an existing file without --force (the --bringup and --sync-boar
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -30,11 +29,15 @@ _TOOLS_DIR = str(Path(__file__).resolve().parent)
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
-from verify_core.common import CORE_SECTION_FLAG_MAP  # noqa: E402
+from board_facts import (  # noqa: E402
+    BOARDS_DIR,
+    CORE_SECTION_FLAG_MAP,
+    detect_drivers,
+    load_all_board_facts,
+    load_board_facts,
+)
+from board_facts import REPO_ROOT as REPO  # noqa: E402
 
-REPO = Path(__file__).resolve().parent.parent
-BOARDS_DIR = REPO / "boards"
-FACTS_DIR = REPO / "boards" / "facts"
 BRINGUP_DIR = REPO / "examples" / "bringup"
 BANNER = "# " + "=" * 78
 DEFAULT_LATTER_REPO = "slampton/esphome-latter-core"
@@ -53,12 +56,10 @@ _SOC_CHIP_MAP = {
 
 
 def load_facts(board_id: str, facts_path: Path | None = None) -> dict[str, Any]:
-    path = facts_path if facts_path is not None else (FACTS_DIR / f"{board_id}.json")
-    if not path.exists():
-        sys.exit(
-            f"error: {path} not found (write the facts file first: onboarding gate G1)"
-        )
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return load_board_facts(board_id, facts_path)
+    except FileNotFoundError as exc:
+        sys.exit(f"error: {exc}")
 
 
 def is_p4(facts: dict[str, Any]) -> bool:
@@ -73,38 +74,6 @@ def _flag_bool(flags: dict[str, Any], key: str, default: bool = False) -> bool:
 
 def _yaml_bool(val: bool) -> str:
     return "true" if val else "false"
-
-
-def detect_drivers(facts: dict[str, Any]) -> dict[str, str]:
-    """Derive typed HAL driver identifiers (`pmu`, `rtc`, `imu`, `audio_codec`) from hardware facts."""
-    explicit = facts.get("drivers")
-    if isinstance(explicit, dict):
-        return {
-            "pmu": str(explicit.get("pmu", "none")),
-            "rtc": str(explicit.get("rtc", "none")),
-            "imu": str(explicit.get("imu", "none")),
-            "audio_codec": str(explicit.get("audio_codec", "none")),
-        }
-    i2c_devs = facts.get("i2c_devices", [])
-    parts = [str(d.get("part", "")).lower() for d in i2c_devs]
-    has_pcf85063 = any(
-        str(d.get("address", "")).lower() == "0x51"
-        and "pcf85063" in str(d.get("part", "")).lower()
-        for d in i2c_devs
-    )
-    has_es8311 = any("es8311" in p for p in parts)
-    has_es7210 = any("es7210" in p for p in parts)
-    codec = (
-        "es8311_es7210"
-        if (has_es8311 and has_es7210)
-        else ("es8311" if has_es8311 else "none")
-    )
-    return {
-        "pmu": "axp2101" if facts.get("power", {}).get("pmu") == "AXP2101" else "none",
-        "rtc": "pcf85063" if has_pcf85063 else "none",
-        "imu": "qmi8658" if any("qmi8658" in p for p in parts) else "none",
-        "audio_codec": codec,
-    }
 
 
 def beacon_lines(facts: dict[str, Any], minor: int | str) -> list[str]:
@@ -612,7 +581,6 @@ def render_board(facts: dict[str, Any]) -> str:
         f'  api_outgoing_delay: "{"10s" if stationary else "1s"}"',
         f'  api_keepalive: "{"60s" if stationary else "180s"}"',
         f'  sendspin_buffer_size: "{"1048576" if is_p4(facts) else "262144"}"',
-        # Safe PSRAM default; opt into "true" only after bench-verifying headroom.
         '  mww_internal_ram: "false"',
         f'  mww_task_stack_in_psram: "{"false" if is_p4(facts) else "true"}"',
         '  announcement_buffer_size: "131072"',
@@ -636,7 +604,6 @@ def render_board(facts: dict[str, Any]) -> str:
         body.append(f"  imu_int1_pin: GPIO{imu_pin}")
     flash_mb = int(facts["silicon"].get("flash_mb", 16))
     esp32_override = [
-        # chip_esp32*.yaml owns esp32.variant/board, framework, and psram; only override flash_size here.
         "esp32:",
         f"  flash_size: {flash_mb}MB",
     ]
@@ -818,10 +785,7 @@ def main() -> int:
 
     if args.sync_boards or args.check_boards:
         stale_boards: list[str] = []
-        for f in sorted(FACTS_DIR.glob("*.json")):
-            if f.name == "schema.json":
-                continue
-            facts = json.loads(f.read_text(encoding="utf-8"))
+        for facts in load_all_board_facts().values():
             target = BOARDS_DIR / f"{facts['board_id']}.yaml"
             if not target.exists():
                 stale_boards.append(f"{target.relative_to(REPO)} (missing)")
@@ -846,10 +810,7 @@ def main() -> int:
 
     if args.bringup:
         stale = []
-        for f in sorted(FACTS_DIR.glob("*.json")):
-            if f.name == "schema.json":
-                continue
-            facts = json.loads(f.read_text(encoding="utf-8"))
+        for facts in load_all_board_facts().values():
             target = BRINGUP_DIR / f"{facts['board_id']}.yaml"
             text = render_bringup(facts)
             current = target.read_text(encoding="utf-8") if target.exists() else None

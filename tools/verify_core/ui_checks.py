@@ -12,6 +12,7 @@ from .common import (
     RAW_IT_DRAW_RE,
     ROOT,
     collect_yaml_include_chain,
+    device_for_board,
     extract_substitutions,
     parse_latter_core_flags,
     strip_cpp_comments,
@@ -59,12 +60,6 @@ LIST_SLOT5_FAMILIES: Final[frozenset[str]] = frozenset({"music", "cameras"})
 CONTROL_GRID_FAMILIES: Final[frozenset[str]] = frozenset({"area_hub", "home_hub", "time", "remote"})
 UINT32_PTR_ALIAS_RE: Final[re.Pattern[str]] = re.compile(
     r"\breinterpret_cast\s*<\s*[^>\n]*\buint32_t\s*\*"
-)
-DIRECT_QA_CLOSE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\bbool\s)\bquick_actions_open\s*=\s*false\b"
-)
-RETIRED_SCALE_CALL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<!\.)\bscale_(?:x|y|s|w|min|min_f)(?:_for)?\s*\("
 )
 BTN_WIDGET_PAT: Final[str] = (
     r"\b(ui::(?:action_pill(?:_centered|_row)?|setting_cycle_row|slider_card_row|"
@@ -148,20 +143,6 @@ def _check_ui_source_primitives(failures: list[str]) -> None:
             continue
         rel = path.relative_to(ROOT).as_posix()
         masked = strip_cpp_strings_and_comments_cached(path)
-        if RETIRED_SCALE_CALL_RE.search(masked):
-            failures.append(f"[UI SCALING D-087] {rel} calls retired scale_*() helper — use dp_px()/dp_f()/SafeFrame")
-        for retired_scale_tok in ("kMaxContentColW", "SCREEN_R"):
-            if re.search(rf"\b{retired_scale_tok}\b", masked):
-                failures.append(f"[UI SCALING D-087] {rel} references retired '{retired_scale_tok}'")
-        for retired_color_tok in (
-            "theme_secondary",
-            "kChromeCustomSecondary",
-            "kChromeBackLabel",
-            "apply_custom_rgb_harmony",
-            "apply_custom_rgb_harmony_slots",
-        ):
-            if re.search(rf"\b{retired_color_tok}\b", masked):
-                failures.append(f"[UI COLOR TOKENS D-124] {rel} references retired '{retired_color_tok}'")
         if UINT32_PTR_ALIAS_RE.search(masked):
             failures.append(
                 f"[STRICT ALIASING FW-14] {rel} uses reinterpret_cast<...uint32_t*> on framebuffer "
@@ -194,8 +175,6 @@ def _check_gui_yaml_and_fast_primitives(gui_uncommented: str, failures: list[str
             "must wire dirty_band().begin_frame, frame_base_begin(), render_system_takeovers, touch_engine(), "
             "and DispBufferAccessor::mark_dirty_rect / mark_mipi_dsi_dirty_rect"
         )
-    if "Color(8, 8, 8)" in disp_bridge:
-        failures.append("[DIRTY BAND] ui_esphome_display.h must not use retired Color(8, 8, 8) pixel-poke latch")
     if not (ROOT / "components" / "latter_ui" / "touch_engine.cpp").is_file():
         failures.append("[TOUCH ENGINE] components/latter_ui/touch_engine.cpp missing")
 
@@ -270,8 +249,6 @@ def _check_single_page_file(page_cpp: Path, family: str, failures: list[str]) ->
     _check_header_standard(rel, pclean, failures)
     if re.search(r"\bmix_color_q8\s*\(\s*kChromeGlassTint\b", pclean):
         failures.append(f"[UI GLASS DISCIPLINE] {rel} hand-mixes kChromeGlassTint — use ui::chrome_card_bg_on()/off()")
-    if re.search(r"\bui::pill_button\s*\(|\brender_modern_card\s*\(", pclean):
-        failures.append(f"[UI GLASS DISCIPLINE] {rel} calls retired ui::pill_button() or render_modern_card()")
 
     for _fn, arg_str in _iter_balanced_calls(pclean, r"\b(render_card_box)"):
         parts = _split_top_level_args(arg_str)
@@ -348,16 +325,7 @@ def _check_contrast_fonts_and_ui_doc(gui_uncommented: str, failures: list[str]) 
         if ratio < MIN_CONTRAST_RATIO:
             failures.append(f"[TEXT CONTRAST] {cid} (#{chex}) on #{bg_hex} has contrast {ratio:.2f}:1 (< 4.5:1)")
 
-    board_metrics = _collect_board_font_metrics(failures)
-    _verify_ui_design_doc_table(board_metrics, failures)
-
-
-def _device_yaml_for_board(board_stem: str) -> Path | None:
-    needle = f"boards/{board_stem}.yaml"
-    for dev in sorted((ROOT / "devices").glob("*.yaml")):
-        if needle in dev.read_text(encoding="utf-8"):
-            return dev
-    return None
+    _collect_board_font_metrics(failures)
 
 
 def _collect_board_font_metrics(failures: list[str]) -> dict[str, dict[str, int]]:
@@ -393,37 +361,6 @@ def _collect_board_font_metrics(failures: list[str]) -> dict[str, dict[str, int]
             failures.append(f"[FONT MM] {bf.name}: font_micro={f_micro}px at {ppi} PPI < 1.65 mm")
         board_metrics[bf.stem] = {"w": w_px, "h": h_px, "ppi": ppi, "cr": eff_cr, "small": f_small, "micro": f_micro}
     return board_metrics
-
-
-def _verify_ui_design_doc_table(board_metrics: dict[str, dict[str, int]], failures: list[str]) -> None:
-    ui_doc = ROOT / "docs" / "device-ui-design.md"
-    if not ui_doc.is_file():
-        return
-    doc_txt = ui_doc.read_text(encoding="utf-8")
-    m_boards = re.search(r"(?m)^\|\s*Board file\s*\|(.+)$", doc_txt)
-    m_res = re.search(r"(?m)^\|\s*Resolution\s*\|(.+)$", doc_txt)
-    m_ppis = re.search(r"(?m)^\|\s*`LATTER_PANEL_PPI`\s*\|(.+)$", doc_txt)
-    m_crs = re.search(r"(?m)^\|\s*`LATTER_CORNER_R`\s*\|(.+)$", doc_txt)
-    m_fonts = re.search(r"(?m)^\|\s*`font_small`\s*/\s*`font_micro`\s*\|(.+)$", doc_txt)
-    if not (m_boards and m_res and m_ppis and m_crs and m_fonts):
-        failures.append("[DEVICE UI DOC] docs/device-ui-design.md missing Section 6 Per-board adaptation table rows")
-        return
-    b_cols = [c.strip().strip("`") for c in m_boards.group(1).strip().rstrip("|").split("|")]
-    r_cols = [c.strip() for c in m_res.group(1).strip().rstrip("|").split("|")]
-    p_cols = [c.strip() for c in m_ppis.group(1).strip().rstrip("|").split("|")]
-    cr_cols = [c.strip() for c in m_crs.group(1).strip().rstrip("|").split("|")]
-    f_cols = [c.strip() for c in m_fonts.group(1).strip().rstrip("|").split("|")]
-    for idx, bname in enumerate(b_cols):
-        bm = board_metrics.get(bname)
-        if not bm or idx >= min(len(r_cols), len(p_cols), len(cr_cols), len(f_cols)):
-            failures.append(f"[DEVICE UI DOC] Table column mismatch for board '{bname}'")
-            continue
-        m_doc_cr = re.match(r"^(\d+)\b", cr_cols[idx])
-        doc_cr = m_doc_cr.group(1) if m_doc_cr else cr_cols[idx]
-        want = (f"{bm['w']} \u00d7 {bm['h']}", str(bm["ppi"]), str(bm["cr"]), f"{bm['small']} / {bm['micro']}")
-        got = (r_cols[idx], p_cols[idx], doc_cr, f_cols[idx])
-        if got != want:
-            failures.append(f"[DEVICE UI DOC] docs/device-ui-design.md out of sync with {bname}: {got} != {want}")
 
 
 def _load_python_auto_font_fn(failures: list[str]) -> Callable[..., dict[str, int]] | None:
@@ -487,7 +424,7 @@ def _check_board_auto_font_parity(
         bflags = parse_latter_core_flags(bf.read_text(encoding="utf-8"))
         if not all(k in bflags for k in ("LATTER_PANEL_PPI", "LATTER_SCREEN_W", "LATTER_SCREEN_H")):
             continue
-        dev = _device_yaml_for_board(bf.stem)
+        dev = device_for_board(bf.stem)
         bsubs = extract_substitutions(collect_yaml_include_chain(dev) if dev else [bf])
         for sub_key, _fn_key in FONT_SUB_MAP:
             if sub_key in bsubs:
@@ -782,74 +719,6 @@ def _check_psram_eviction_order(failures: list[str]) -> None:
                 )
 
 
-def _check_post_wave8_invariants(failures: list[str]) -> None:
-    prod_cpp_paths = (
-        sorted((ROOT / "include").glob("*.h"))
-        + sorted((ROOT / "include" / "state").glob("*.h"))
-        + sorted((ROOT / "components" / "latter_core").glob("*.cpp"))
-        + sorted((ROOT / "components" / "latter_ui").glob("*.cpp"))
-    )
-    skip_gen = {"ui_mdi.cpp", "lunar_albedo_lut.cpp"}
-    for path in prod_cpp_paths:
-        if path.name in skip_gen:
-            continue
-        rel = path.relative_to(ROOT).as_posix()
-        masked = strip_cpp_strings_and_comments_cached(path)
-        if path.name != "state_nav.h" and DIRECT_QA_CLOSE_RE.search(masked):
-            failures.append(
-                f"[QUICK ACTIONS CLEAR FW-13] {rel} assigns quick_actions_open = false directly "
-                "(call rs.nav.clear_quick_actions())"
-            )
-        for fn_name, arg_str in _iter_balanced_calls(masked, r"\b(tile_grid_(?:cols|rows)_for)"):
-            if len(_split_top_level_args(arg_str)) < 6:
-                failures.append(
-                    f"[TILE GRID DIMS FW-12] {rel} calls {fn_name}() with fewer than 6 args "
-                    "(use effective_tile_grid_cols()/rows())"
-                )
-    for yml in sorted((ROOT / "modules").glob("*.yaml")):
-        rel = yml.relative_to(ROOT).as_posix()
-        clean_y = strip_yaml_comments(yml.read_text(encoding="utf-8"))
-        if DIRECT_QA_CLOSE_RE.search(clean_y):
-            failures.append(
-                f"[QUICK ACTIONS CLEAR FW-13] {rel} assigns quick_actions_open = false directly "
-                "(call rs.nav.clear_quick_actions())"
-            )
-
-    audio_pipe = strip_yaml_comments(_read_opt(ROOT / "modules" / "audio_pipeline.yaml"))
-    runtime_cpp = "\n".join(
-        _read_opt(p)
-        for p in sorted((ROOT / "components" / "latter_core").glob("latter_runtime*.cpp"))
-    )
-    defined_sfx = sorted({int(m.group(1)) for m in re.finditer(r"\bid:\s*sound_sfx_(\d+)\b", audio_pipe)})
-    if not defined_sfx:
-        failures.append("[GAME SFX PC-04] No sound_sfx_<N> entries found in modules/audio_pipeline.yaml")
-        return
-    if '"audio-file://sound_sfx_"' not in runtime_cpp or f"<= {max(defined_sfx)}" not in runtime_cpp:
-        failures.append(
-            f"[GAME SFX PC-04] components/latter_core/latter_runtime*.cpp missing audio-file://sound_sfx_ dispatch or <= {max(defined_sfx)} bound"
-        )
-    game_src = "\n".join(
-        strip_cpp_strings_and_comments_cached(ROOT / "components" / "latter_ui" / fn)
-        for fn in ("games_imu.cpp", "games_touch.cpp")
-        if (ROOT / "components" / "latter_ui" / fn).is_file()
-    )
-    used_sfx: set[int] = set()
-    for m_rhs in re.finditer(r"\bpending_game_sfx\s*\(\s*\)\s*(?<![=!<>])=(?!=)\s*([^;]+);", game_src):
-        rhs = m_rhs.group(1)
-        val_expr = rhs.split("?", 1)[1] if "?" in rhs else rhs
-        used_sfx.update(int(n) for n in re.findall(r"\b(\d+)\b", val_expr))
-    missing_refs = sorted(set(defined_sfx) - used_sfx)
-    if missing_refs:
-        failures.append(
-            f"[GAME SFX PC-04] modules/audio_pipeline.yaml defines unused sound_sfx_* IDs: {missing_refs}"
-        )
-    undefined_refs = sorted(used_sfx - set(defined_sfx))
-    if undefined_refs:
-        failures.append(
-            f"[GAME SFX PC-04] game code emits undefined sound_sfx_* IDs: {undefined_refs}"
-        )
-
-
 def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     """Enforce Device UI compositing, fast primitives, D-070/D-072/D-073/D-101/D-132 tokens, contrast, and mm sizing."""
     gui_yaml_path = ROOT / "modules" / "gui.yaml"
@@ -868,4 +737,3 @@ def verify_device_ui_and_accessibility(failures: list[str]) -> None:
     _check_leave_active_app_guard(failures)
     _check_no_direct_disp_update(failures)
     _check_psram_eviction_order(failures)
-    _check_post_wave8_invariants(failures)

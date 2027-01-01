@@ -28,14 +28,18 @@ class LatterBeacon : public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
-  void set_major(uint16_t major) { this->major_ = major; }
-  void set_minor(uint16_t minor) { this->minor_ = minor; }
-  void set_measured_power(int8_t power) { this->measured_power_ = power; }
+  void set_major(uint16_t major);
+  void set_minor(uint16_t minor);
+  void set_measured_power(int8_t power);
   void set_min_interval(uint32_t ms) { this->min_interval_ms_ = ms; }
   void set_max_interval(uint32_t ms) { this->max_interval_ms_ = ms; }
+  uint16_t major() const noexcept { return this->major_; }
+  uint16_t minor() const noexcept { return this->minor_; }
+  int8_t measured_power() const noexcept { return this->measured_power_; }
 #ifndef USE_LATTER_BEACON_HOSTED
-  void set_tx_power(esp_power_level_t level) { this->tx_power_ = level; }
+  void set_tx_power(esp_power_level_t level);
 #endif
+  bool set_tx_power_dbm(int8_t dbm);
 
   /// Start the controller (if down) and enable advertising; resumes in <1 ms via LE_Set_Adv_Enable(1) when paused.
   void enable();
@@ -74,6 +78,7 @@ class LatterBeacon : public Component {
   bool harvest_cmd_complete_();
   void fail_(const char *what, int err);
   void stop_(const char *log_what);
+  void refresh_adv_payload_();
   void log_internal_heap_(const char *phase);
 
   std::array<uint8_t, 16> uuid_;

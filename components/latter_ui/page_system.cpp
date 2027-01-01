@@ -546,16 +546,6 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     ui::shadow_print(it, cx, y_inst, font_small, col_slate, TextAlign::CENTER, buf);
 
     const bool has_update = is_newer_semver(ctx.fw_latest_ver.sv(), version_str);
-    if (rs.nav.update_check_state == 1) {
-      if (now_ms - rs.nav.update_check_timer > 1500U) {
-        rs.nav.update_check_state = has_update ? 0 : 2;
-        rs.nav.update_check_timer = now_ms;
-      }
-    } else if (rs.nav.update_check_state == 2) {
-      if (now_ms - rs.nav.update_check_timer > 3500U) {
-        rs.nav.update_check_state = 0;
-      }
-    }
 
     const int max_cta_w = std::min({ly.max_content_w(), row_w, ly.band_safe_span(y_cta, cta_h, dp_px(18))});
     if (has_update) {

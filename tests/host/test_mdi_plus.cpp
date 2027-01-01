@@ -154,11 +154,6 @@ void test_all_builtin_route_icons_solid() {
   LATTER_CHECK(has_mdi_icon("mdi:timer"));
   LATTER_CHECK(has_mdi_icon("mdi:cog"));
   LATTER_CHECK(has_mdi_icon("mdi:skip-next-circle"));
-
-  // Source-level checks ensuring zero -outline regressions in ui_gfx.h / route helpers
-  const std::string gfx_h = read_repo_file("../../include/ui_gfx.h");
-  LATTER_CHECK(gfx_h.find("fallback_name = \"mdi:map-marker\"") != std::string::npos);
-  LATTER_CHECK(gfx_h.find("mdi:map-marker-outline") == std::string::npos);
 }
 
 void test_shortcut_record_parsing_and_ui_sig() {

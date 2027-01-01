@@ -108,8 +108,7 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
   const Color &col_red = ctx.col_red;
   const auto &slots = remote_slots();
 
-  std::vector<int> other_slots;
-  const int other_count = collect_other_remote_slots(slot, other_slots);
+  const int other_count = touch_detail::count_other_remote_slots(slot);
   const int max_rows = remote_devices_grid_rows();
   const int per_pg = remote_devices_grid_per_page();
   const int total_pages = std::max(1, (other_count + per_pg - 1) / per_pg);
@@ -156,20 +155,26 @@ LATTER_NOINLINE void render_remote_devices_subpage(Rgb565Surface &it, const UiFr
 
   if (other_count > 0) {
     const int start_idx = cur_page * per_pg;
-    const int vis_count = std::min(per_pg, std::max(0, other_count - start_idx));
+    int vis_slots[9]{};
+    const int vis_count = touch_detail::collect_other_remote_slots_window(
+        slot, start_idx, vis_slots, std::min<int>(per_pg, 9));
     ui::ControlTileItem *tiles = ui::control_tile_scratch();
-    std::string dev_names[9]{};
+    char fallback_names[9][48]{};
     for (int row = 0; row < vis_count && row < 9; ++row) {
-      const int s_idx = other_slots[static_cast<size_t>(start_idx + row)];
+      const int s_idx = vis_slots[row];
       const auto &slot_item = slots[static_cast<size_t>(s_idx)];
       const bool is_dev_on = slot_item.is_on;
 
-      dev_names[row] = slot_item.name;
-      if (dev_names[row].empty()) dev_names[row] = format_remote_entity_fallback(slot_item.entity_id);
+      const char *dev_title = slot_item.name.c_str();
+      if (slot_item.name.empty()) {
+        touch_detail::format_remote_entity_fallback_cstr(
+            slot_item.entity_id, fallback_names[row], sizeof(fallback_names[row]));
+        dev_title = fallback_names[row];
+      }
 
       tiles[row] = ui::ControlTileItem{};
       ui::ControlTileItem &t = tiles[row];
-      t.title = dev_names[row].c_str();
+      t.title = dev_title;
       t.subtitle = is_dev_on ? "On" : "Standby";
       t.active = false;
       t.is_two_zone = true;
@@ -511,9 +516,8 @@ class RemoteAppModule final : public IApp {
     }
     if (rs.nav.remote_subpage == RemoteSubpage::DEVICES &&
         ev.h_dir != 0 && ev.start_y < ly.back_y - dp_px(20)) {
-      std::vector<int> other_slots;
       const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
-      const int other_count = collect_other_remote_slots(act_slot, other_slots);
+      const int other_count = touch_detail::count_other_remote_slots(act_slot);
       const int per_pg = remote_devices_grid_per_page();
       bool changed = false;
       remote_control_page() = touch_detail::step_h_pager_swipe(

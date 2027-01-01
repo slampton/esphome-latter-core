@@ -110,9 +110,8 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
     render_sub_header(it, ctx.cx, rs.intercom.cam_intercom_status, ctx.font_small, ctx.col_silver);
   }
 
-  static std::vector<std::string> replies;
-  replies.clear();
-  const int reply_cnt = resolved_doorbell_reply_phrases(cameras_state(), replies);
+  const auto &cs = cameras_state();
+  const int reply_cnt = touch_detail::doorbell_reply_phrase_count(cs);
   const bool can_unlock = (cam != nullptr) && cam->has_unlock();
   const int total_rows = reply_cnt + (can_unlock ? 1 : 0);
   const int per_pg = camera_quick_reply_per_page();
@@ -132,7 +131,8 @@ void render_camera_quick_reply_sheet(Rgb565Surface &it, const UiFrameContext &ct
       const uint16_t reply_wid = (slot < kMaxCamReplyHitSlots)
                                      ? static_cast<uint16_t>(WidgetId::CAM_REPLY_BASE + slot)
                                      : WidgetId::NONE;
-      ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h, replies[static_cast<size_t>(idx)].c_str(), nullptr,
+      ui::list_row(it, ctx.cx, y, ly.list_card_w, row_h,
+                   touch_detail::doorbell_reply_phrase_cstr(cs, idx), nullptr,
                    ui::chrome_card_bg_off(), ui::chrome_card_brd_on(),
                    ctx.col_white, ctx.col_slate, ctx.font_small,
                    reply_wid, kHitTap, static_cast<int16_t>(idx));
@@ -482,12 +482,14 @@ void render_cameras_carousel_tab(Rgb565Surface &it, const UiFrameContext &ctx,
   const auto &ly = layout();
   const auto &cs = cameras_state();
 
-  std::vector<int> car_indices;
-  const int car_cnt = collect_carousel_camera_indices(cams, cam_count, car_indices);
+  const int car_cnt = touch_detail::count_carousel_cameras(cams, cam_count);
   const CameraRecord *cam = nullptr;
   if (car_cnt > 0) {
     rs.cameras.carousel_idx = std::clamp(rs.cameras.carousel_idx, 0, car_cnt - 1);
-    cam = &cams[car_indices[static_cast<size_t>(rs.cameras.carousel_idx)]];
+    const int cam_i = touch_detail::nth_carousel_camera_index(cams, cam_count, rs.cameras.carousel_idx);
+    if (cam_i >= 0) {
+      cam = &cams[cam_i];
+    }
   }
 
   const bool want_fill = rs.cameras.effective_fill(prefs);
@@ -896,8 +898,7 @@ class CamerasAppModule final : public IApp {
     const int pinned_idx = find_pinned_camera_index(cams.data(), c_total);
     if (rs.cameras.quick_reply_open) {
       if (ev.v_dir != 0 && ev.start_y < ly.chin_guard_y()) {
-        std::vector<std::string> replies;
-        const int reply_cnt = resolved_doorbell_reply_phrases(cs, replies);
+        const int reply_cnt = touch_detail::doorbell_reply_phrase_count(cs);
         const int active_cam_idx =
             (rs.cameras.tab == CamerasTab::PINNED && pinned_idx >= 0)
                 ? pinned_idx
@@ -963,8 +964,7 @@ class CamerasAppModule final : public IApp {
         return true;
       }
       if (rs.cameras.tab == CamerasTab::CAROUSEL) {
-        std::vector<int> car;
-        const int car_cnt = collect_carousel_camera_indices(cams.data(), c_total, car);
+        const int car_cnt = touch_detail::count_carousel_cameras(cams.data(), c_total);
         if (car_cnt > 1) {
           touch_detail::commit_swipe_gesture(ev.now_ms);
           if (intercom_call_busy()) {

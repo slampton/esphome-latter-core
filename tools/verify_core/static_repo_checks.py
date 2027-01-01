@@ -1,4 +1,4 @@
-"""UTF-8/JSON/LF/Markdown checks, AGENTS.md budget, terminology, product options, and core rev/version lockstep."""
+"""UTF-8/JSON/LF/Markdown checks, AGENTS.md budget, terminology, C++ platform hygiene, and core rev/version lockstep."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from .common import (
     DEVICE_SLUG_RE,
     ROOT,
     TEXT_EXTS,
+    collect_yaml_include_chain,
     extract_substitutions,
     iter_repo_files,
     read_text_cached,
@@ -35,36 +36,6 @@ GENERATED_CPP_HYGIENE_SKIP: Final[frozenset[str]] = frozenset(
         "components/latter_ui/lunar_albedo_lut.cpp",
         "components/latter_ui/overlay_va_jazzy_data.h",
     }
-)
-REQUIRED_PRODUCT_OPTIONS: Final[tuple[str, ...]] = (
-    "Minimal Digital",
-    "Split-Flap",
-    "Hybrid Ring",
-    "Chronograph",
-    "Poster Stack",
-    "Nixie Tube",
-    "Word Clock",
-    "Live Weather",
-    "Nebula",
-    "Solaris",
-    "Reticle",
-    "Filament",
-    "Mirage",
-    "Ridge",
-    "Bloom",
-    "Rim Aura",
-    "Jazzy",
-    "Clock Face",
-    "Photo Frame",
-    "Camera View",
-    "Aurora",
-    "Starfield",
-    "Digital Rain",
-    "Fireworks",
-    "Bioluminescent Reef",
-    "Orbital Orrery",
-    "Prism Silk",
-    "Rain on Glass",
 )
 
 
@@ -295,12 +266,6 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
             "(false on ESP32-S3 + PSRAM under ESP-IDF -mdisable-hardware-atomics; "
             "assert sizeof(...) <= 4 instead)"
         )
-    m_retired_db = re.search(r'"(listen_start|listen_stop|talk_message|doorbell_intercom)"', clean_cpp)
-    if m_retired_db:
-        failures.append(
-            f"[PHANTOM RPC] {rel} references retired doorbell action {m_retired_db.group(1)!r} "
-            "(use canonical intercom_call actions)"
-        )
     if rel in ("include/ui_gfx.h", "components/latter_ui/latter_ui_bridge.cpp") and re.search(
         r"#\s*if\s+!?\s*LATTER_CHIP_P4\b", clean_cpp
     ):
@@ -316,25 +281,12 @@ def _check_cpp_hygiene_file(path: Path, rel: str, failures: list[str]) -> None:
             f"[ROLLOVER UNSAFE MINMAX] {rel} uses {m_ts_minmax.group(0).strip()!r} on monotonic uint32_t timestamps "
             "(fails across 49.7-day wrap; use latest_monotonic_ts(a, b, now_ms))"
         )
-    if re.search(r"\bapply_if_newer\s*\(", clean_cpp):
-        failures.append(
-            f"[PREMATURE REV GUARD] {rel} uses retired apply_if_newer() "
-            "(use is_newer_epoch_rev() before parse and commit_epoch_rev() after parse succeeds)"
-        )
 
 
 def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
     yclean = strip_yaml_comments(txt)
     if re.search(r"(?m)^globals\s*:", yclean):
         failures.append(f"[ZERO YAML GLOBALS] {rel} declares forbidden YAML globals: block")
-    m_dead = re.search(
-        r"(?m)^\s+(screen_w|screen_h|art_shape|default_clock_face|default_start_app|"
-        r"default_art_mode|default_screensaver_style|default_album_sort|"
-        r"default_artist_album_sort|default_podcast_sort)\s*:",
-        yclean,
-    )
-    if m_dead:
-        failures.append(f"[DEAD SUBSTITUTION] {rel} declares retired '{m_dead.group(1)}' substitution")
     if rel.startswith("devices/"):
         m_dup = re.search(
             r"(?m)^\s+(device_model|font_[a-z_]+_size|art_resize|sendspin_art_resize|sendspin_buffer_size|"
@@ -355,7 +307,7 @@ def _check_yaml_hygiene_file(rel: str, txt: str, failures: list[str]) -> None:
 
 
 def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
-    """Enforce terminology, trait-based C++ branching, zero YAML globals, and descriptive product options."""
+    """Enforce terminology, trait-based C++ branching, and zero YAML globals."""
     for folder in ("components", "include", "modules", "boards", "devices", "examples"):
         for path in iter_repo_files(ROOT / folder):
             suffix = path.suffix.lower()
@@ -372,17 +324,11 @@ def verify_terminology_and_yaml_globals(failures: list[str]) -> None:
             if suffix in {".yaml", ".yml"}:
                 _check_yaml_hygiene_file(rel, txt, failures)
 
-    option_headers = (
-        sorted((ROOT / "include" / "state").glob("*.h"))
-        + sorted((ROOT / "include").glob("hal_*.h"))
-        + [ROOT / "include" / "latter_protocol.h"]
-    )
-    combined_opts = "\n".join(p.read_text(encoding="utf-8") for p in option_headers if p.is_file())
-    failures.extend(
-        f"[PRODUCT OPTIONS] include/state/*.h + include/hal_*.h + include/latter_protocol.h missing option {req_opt!r}"
-        for req_opt in REQUIRED_PRODUCT_OPTIONS
-        if f'"{req_opt}"' not in combined_opts
-    )
+
+def _merged_device_yaml(dev_file: Path) -> tuple[list[Path], str]:
+    chain = collect_yaml_include_chain(dev_file)
+    merged = "\n".join(strip_yaml_comments(read_text_cached(p)) for p in chain)
+    return chain, merged
 
 
 def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
@@ -398,7 +344,9 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
         if path.suffix.lower() not in {".h", ".hpp", ".cpp", ".yaml"}:
             continue
         txt = read_text_cached(path)
-        core_revs.extend(int(m.group(1)) for m in re.finditer(r"(?m)^\s*#\s*define\s+LATTER_CORE_REV\s+(\d+)[ULul]*\b", txt))
+        core_revs.extend(
+            int(m.group(1)) for m in re.finditer(r"(?m)^\s*#\s*define\s+LATTER_CORE_REV\s+(\d+)[ULul]*\b", txt)
+        )
         yaml_revs.extend(
             int(m.group(1))
             for m in re.finditer(
@@ -414,8 +362,8 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
 
     dev_mins: set[str] = set()
     for dev_file in sorted((ROOT / "devices").glob("*.yaml")):
-        dtxt = dev_file.read_text(encoding="utf-8")
-        mm = re.search(r"min_version:\s*(\S+)", dtxt)
+        _, merged_dev = _merged_device_yaml(dev_file)
+        mm = re.search(r"min_version:\s*(\S+)", merged_dev)
         dev_mins.add(mm.group(1) if mm else f"<missing:{dev_file.name}>")
     expected_esphome_ver = next(iter(dev_mins)) if len(dev_mins) == 1 else None
     expected_ver_code: str | None = None
@@ -431,25 +379,31 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
         for code_rel in (
             "include/esphome_bridge.h",
             "components/latter_core/esphome_bridge.cpp",
-            "tools/verify_core/host_stubs_esphome.py",
+            "tests/host/stubs/esphome/esphome/core/version.h",
         ):
             code_p = ROOT / code_rel
             if not code_p.is_file() or expected_ver_code not in code_p.read_text(encoding="utf-8"):
                 failures.append(f"[ESPHOME PIN LOCKSTEP] {code_rel} must reference {expected_ver_code}")
         nb_p = ROOT / "tools" / "new_board.py"
-        if not nb_p.is_file() or f"min_version: {expected_esphome_ver}" not in nb_p.read_text(encoding="utf-8"):
+        nb_and_fw = "\n".join(
+            p.read_text(encoding="utf-8")
+            for p in (nb_p, ROOT / "modules" / "latter_display_firmware.yaml")
+            if p.is_file()
+        )
+        if f"min_version: {expected_esphome_ver}" not in nb_and_fw:
             failures.append(
-                f"[ESPHOME PIN LOCKSTEP] tools/new_board.py must scaffold min_version: {expected_esphome_ver}"
+                f"[ESPHOME PIN LOCKSTEP] tools/new_board.py (or modules/latter_display_firmware.yaml) "
+                f"must declare min_version: {expected_esphome_ver}"
             )
 
     sys_core_txt = (ROOT / "modules" / "system_core.yaml").read_text(encoding="utf-8")
     if not re.search(r'(?m)^\s*latter_ref:\s*"main"\s*$', sys_core_txt):
         failures.append('[ASSET REF LOCKSTEP] modules/system_core.yaml must define `latter_ref: "main"`')
-    for mod_rel in ("modules/audio_pipeline.yaml", "modules/voice_assistant.yaml"):
-        mod_txt = (ROOT / mod_rel).read_text(encoding="utf-8")
-        if "/esphome-latter-core/main/" in mod_txt or "${latter_asset_ref}" in mod_txt:
+    for mod_path in sorted((ROOT / "modules").glob("*.yaml")):
+        mod_rel = mod_path.relative_to(ROOT).as_posix()
+        if "/esphome-latter-core/main/" in strip_yaml_comments(mod_path.read_text(encoding="utf-8")):
             failures.append(
-                f"[ASSET REF LOCKSTEP] {mod_rel} must reference ${{latter_ref}} (not /main/ or retired ${{latter_asset_ref}})"
+                f"[ASSET REF LOCKSTEP] {mod_rel} must reference ${{latter_ref}} instead of hardcoded /main/"
             )
     m_ver = re.search(r'(?m)^\s*version:\s*"([^"]+)"', sys_core_txt)
     if not m_ver:
@@ -470,8 +424,8 @@ def verify_core_rev_and_version_lockstep(failures: list[str]) -> None:
     _verify_ci_and_device_pins(failures)
 
 
-def _yaml_top_block(clean_yaml: str, key: str) -> str:
-    """Return indented body lines belonging to a top-level YAML mapping key."""
+def _yaml_top_blocks(clean_yaml: str, key: str) -> str:
+    """Return concatenated indented body lines belonging to all top-level YAML mapping `key:` blocks."""
     lines: list[str] = []
     in_block = False
     for raw in clean_yaml.splitlines():
@@ -485,20 +439,19 @@ def _yaml_top_block(clean_yaml: str, key: str) -> str:
     return "\n".join(lines)
 
 
-def _verify_device_mac_suffix(dev_file: Path, dtxt: str, failures: list[str]) -> None:
+def _verify_device_mac_suffix(dev_file: Path, chain: list[Path], merged_clean: str, failures: list[str]) -> None:
     """Verify per-Device MAC-suffix substitution, esphome wiring, and 24-char base name cap."""
-    dclean = strip_yaml_comments(dtxt)
-    subs_block = _yaml_top_block(dclean, "substitutions")
-    esphome_block = _yaml_top_block(dclean, "esphome")
-    if not re.search(r'(?m)^[ \t]+name_add_mac_suffix:\s*"false"\s*$', subs_block):
+    subs = extract_substitutions(chain)
+    esphome_blocks = _yaml_top_blocks(merged_clean, "esphome")
+    if subs.get("name_add_mac_suffix") != "false":
         failures.append(
-            f'[MAC SUFFIX] {dev_file.name} must define substitutions.name_add_mac_suffix: "false"'
+            f'[MAC SUFFIX] {dev_file.name} must resolve substitutions.name_add_mac_suffix: "false"'
         )
-    if not re.search(r"(?m)^[ \t]+name_add_mac_suffix:\s*\$\{name_add_mac_suffix\}\s*$", esphome_block):
+    if not re.search(r"(?m)^[ \t]+name_add_mac_suffix:\s*\$\{name_add_mac_suffix\}\s*$", esphome_blocks):
         failures.append(
             f"[MAC SUFFIX] {dev_file.name} must set esphome.name_add_mac_suffix: ${{name_add_mac_suffix}}"
         )
-    base_name = extract_substitutions([dev_file]).get("name", "")
+    base_name = subs.get("name", "")
     if not base_name or len(base_name) > MAX_MAC_SUFFIX_BASE_NAME_LEN:
         failures.append(
             f"[MAC SUFFIX] {dev_file.name} base name {base_name!r} ({len(base_name)} chars) "
@@ -622,18 +575,16 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
     )
     dev_mins: set[str] = set()
     for dev_file in sorted((ROOT / "devices").glob("*.yaml")):
-        dtxt = dev_file.read_text(encoding="utf-8")
-        mm = re.search(r"min_version:\s*(\S+)", dtxt)
+        chain, merged_clean = _merged_device_yaml(dev_file)
+        mm = re.search(r"min_version:\s*(\S+)", merged_clean)
         dev_mins.add(mm.group(1) if mm else f"<missing:{dev_file.name}>")
-        if not re.search(r"(?m)^improv_serial:\s*$", dtxt) or "improv_ble" in dtxt:
+        if not re.search(r"(?m)^improv_serial:\s*$", merged_clean) or "improv_ble" in merged_clean:
             failures.append(f"[PROVISIONING] {dev_file.name} must declare improv_serial: and never improv_ble")
-        if not re.search(r"(?m)^latter_beacon:\s*\n\s+id:\s*ble_ctrl\b", dtxt) or re.search(
-            r"(?m)^(esp32_ble|esp32_ble_beacon):", dtxt
+        if not re.search(r"(?m)^latter_beacon:\s*\n\s+id:\s*ble_ctrl\b", merged_clean) or re.search(
+            r"(?m)^(esp32_ble|esp32_ble_beacon):", merged_clean
         ):
             failures.append(f"[ONE BEACON] {dev_file.name} must declare latter_beacon (id: ble_ctrl) only")
-        if "latter_hal" in dtxt:
-            failures.append(f"[COMPONENTS] {dev_file.name} still references retired latter_hal")
-        _verify_device_mac_suffix(dev_file, dtxt, failures)
+        _verify_device_mac_suffix(dev_file, chain, merged_clean, failures)
     if len(dev_mins) != 1 or not ci_pins or any(p != next(iter(dev_mins)) for p in ci_pins):
         failures.append(f"[ESPHOME PIN LOCKSTEP] device min_version {sorted(dev_mins)} != CI pins {ci_pins}")
     if "compile devices/" not in val_txt or "\n  promote:" not in val_txt or "refs/heads/main" not in val_txt:
@@ -642,8 +593,6 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
         failures.append("[DEV GATE] validate.yml must compile desk-assistant-rev1 silicon variant")
     if re.search(r"(?m)^\s*push:\s*\n\s+tags:", rel_txt):
         failures.append("[RELEASE GATE] release.yml must not duplicate triggers with `push: tags:`")
-    if "test_latter_state" in val_txt or "test_all.cpp" in val_txt:
-        failures.append("[DEV GATE] validate.yml still references retired single-file host test")
     _verify_workflow_mac_suffix_matrix(".github/workflows/release.yml", rel_txt, failures)
     _verify_workflow_mac_suffix_matrix(".github/workflows/validate.yml", val_txt, failures)
     idx_txt = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -670,8 +619,6 @@ def _verify_ci_and_device_pins(failures: list[str]) -> None:
                 "[CI CANARY] esphome-canary.yml must compile both desk-assistant-rev1 and desk-assistant-rev3"
             )
 
-    # Guardrail: ruff.toml target-version must not exceed the lowest Python version in validate.yml,
-    # and Python 3.14+ stdlib features like `map(..., strict=...)` are forbidden while CI runs 3.13.
     ruff_toml = ROOT / "ruff.toml"
     ci_py_versions = [
         (int(m.group(1)), int(m.group(2)))

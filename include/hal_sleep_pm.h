@@ -251,7 +251,7 @@ struct PmProfileSnapshot {
   bool valid{false};
   bool awake{true};
   bool dump_pending{false};
-  uint32_t slept_us{0};
+  uint64_t slept_us{0};
   uint32_t sleeps{0};
   uint32_t gpio_wakes{0};
   uint32_t synth{0};

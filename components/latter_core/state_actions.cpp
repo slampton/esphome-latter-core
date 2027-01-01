@@ -1080,60 +1080,77 @@ std::string build_carousel_camera_url(const std::string &base_cam_url,
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
   if (domain == "area_telemetry") {
+    if (payload.size() > kDomainMaxPayloadBytesAreaTelemetry) return false;
     return parse_proto_area_telemetry_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
   }
   if (domain == "device_media_urls") {
+    if (payload.size() > kDomainMaxPayloadBytesDeviceMediaUrls) return false;
     return parse_proto_device_media_urls_payload(payload, area_ctx_state());
   }
   if (domain == "device_runtime_config") {
+    if (payload.size() > kDomainMaxPayloadBytesDeviceRuntimeConfig) return false;
     return parse_proto_device_runtime_config_payload(payload, area_ctx_state(), home_hub_state());
   }
   if (domain == "home_hub_catalog") {
+    if (payload.size() > kDomainMaxPayloadBytesHomeHubCatalog) return false;
     return parse_proto_home_hub_catalog_payload(payload, home_hub_state(), area_ctx_state());
   }
   if (domain == "home_hub_live") {
+    if (payload.size() > kDomainMaxPayloadBytesHomeHubLive) return false;
     return parse_proto_home_hub_live_payload(payload, home_hub_state(), now_ms);
   }
   if (domain == "cameras_catalog") {
+    if (payload.size() > kDomainMaxPayloadBytesCamerasCatalog) return false;
     return parse_proto_cameras_catalog_payload(payload, cameras_state());
   }
   if (domain == "intercom_call") {
+    if (payload.size() > kDomainMaxPayloadBytesIntercomCall) return false;
     return parse_proto_intercom_call_payload(payload, now_ms, intercom_call_state());
   }
   if (domain == "intercom_peers") {
+    if (payload.size() > kDomainMaxPayloadBytesIntercomPeers) return false;
     return parse_proto_intercom_peers_payload(payload, intercom_peers_state());
   }
   if (domain == "active_media") {
+    if (payload.size() > kDomainMaxPayloadBytesActiveMedia) return false;
     return parse_proto_media_payload(payload, media_state(), now_ms);
   }
   if (domain == "remote_catalog") {
+    if (payload.size() > kDomainMaxPayloadBytesRemoteCatalog) return false;
     return parse_proto_remote_catalog_payload(payload, remote_state());
   }
   if (domain == "remote_live") {
+    if (payload.size() > kDomainMaxPayloadBytesRemoteLive) return false;
     return parse_proto_remote_live_payload(payload, remote_state());
   }
   if (domain == "weather_forecast") {
+    if (payload.size() > kDomainMaxPayloadBytesWeatherForecast) return false;
     return parse_proto_weather_payload(payload, weather_state());
   }
   if (domain == "calendar_agenda") {
+    if (payload.size() > kDomainMaxPayloadBytesCalendarAgenda) return false;
     return parse_proto_calendar_payload(payload, calendar_state());
   }
   if (domain == "device_prefs") {
+    if (payload.size() > kDomainMaxPayloadBytesDevicePrefs) return false;
     uint32_t eff_mask = 0U;
     const bool parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
     device_prefs_state().last_effects = eff_mask;
     return parsed;
   }
   if (domain == "device_prefs_patch") {
+    if (payload.size() > kDomainMaxPayloadBytesDevicePrefsPatch) return false;
     uint32_t eff_mask = 0U;
     const bool parsed = parse_proto_device_prefs_patch_payload(payload, eff_mask, now_ms);
     device_prefs_state().last_effects = eff_mask;
     return parsed;
   }
   if (domain == "shortcuts") {
+    if (payload.size() > kDomainMaxPayloadBytesShortcuts) return false;
     return parse_proto_shortcuts_payload(payload, shortcuts_state());
   }
   if (domain == "icon_pack") {
+    if (payload.size() > kDomainMaxPayloadBytesIconPack) return false;
     return parse_proto_icon_pack_payload(payload);
   }
   return false;

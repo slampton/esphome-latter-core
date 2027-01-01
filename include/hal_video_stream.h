@@ -44,9 +44,11 @@ namespace latter_core {
 
 inline constexpr size_t kMaxJpegBytes =
     LATTER_HAS_HW_JPEG ? ((LATTER_VIDEO_MAX_VIEWPORT_DIM > 768) ? (256U * 1024U) : (192U * 1024U)) : (96U * 1024U);
-// kVideoMaxViewportDim (768U default with HW JPEG, 512U otherwise; board-overridable via capabilities.video_max_dim)
+// kVideoMaxViewportDim (1280U default with HW JPEG, 512U otherwise; board-overridable via capabilities.video_max_dim)
 // is canonically exported by hal_manifest.h.
 inline constexpr uint32_t kVideoHttpConnectTimeoutMs = 8000U;
+inline constexpr uint32_t kVideoHttpConnectSliceMs = 240U;
+inline constexpr uint32_t kVideoHttpHeaderSliceMs = 200U;
 inline constexpr uint32_t kVideoStopWaitTimeoutMs = 2500U;
 inline constexpr uint32_t kVideoHttpReadPollMs = 150U;
 inline constexpr uint32_t kVideoStreamStallTimeoutMs = 4000U;
@@ -89,6 +91,95 @@ inline std::string_view video_trim_sv(std::string_view sv) noexcept {
 }
 
 std::string extract_multipart_boundary(std::string_view input);
+
+// Per-frame viewport & normalized ROI metadata tagged onto each decoded double-buffer slot.
+struct VideoFrameViewport {
+  uint16_t w{0U};
+  uint16_t h{0U};
+  float zx{0.0f};
+  float zy{0.0f};
+  float zw{1.0f};
+  float zh{1.0f};
+};
+
+namespace detail {
+inline std::string_view find_video_query_param(std::string_view query, std::string_view key) noexcept {
+  size_t pos = 0U;
+  while (pos < query.size()) {
+    const size_t amp = query.find('&', pos);
+    const std::string_view pair =
+        (amp == std::string_view::npos) ? query.substr(pos) : query.substr(pos, amp - pos);
+    if (pair.size() > key.size() && pair.substr(0U, key.size()) == key && pair[key.size()] == '=') {
+      return pair.substr(key.size() + 1U);
+    }
+    if (amp == std::string_view::npos) break;
+    pos = amp + 1U;
+  }
+  return {};
+}
+
+inline bool parse_video_unit_float(std::string_view sv, float &out) noexcept {
+  if (sv.empty()) return false;
+  float val = 0.0f;
+  float frac_scale = 0.1f;
+  bool in_frac = false;
+  bool any_digit = false;
+  for (char ch : sv) {
+    if (ch >= '0' && ch <= '9') {
+      any_digit = true;
+      const float d = static_cast<float>(ch - '0');
+      if (!in_frac) {
+        val = val * 10.0f + d;
+      } else {
+        val += d * frac_scale;
+        frac_scale *= 0.1f;
+      }
+    } else if (ch == '.' && !in_frac) {
+      in_frac = true;
+    } else {
+      return false;
+    }
+  }
+  if (!any_digit) return false;
+  out = (val < 0.0f) ? 0.0f : ((val > 1.0f) ? 1.0f : val);
+  return true;
+}
+}  // namespace detail
+
+// Extract canonical camera identity from an MJPEG stream URL (`entity_id=` query parameter if present,
+// otherwise the base URL before `?`/`#`), enabling seamless front-frame hold across ROI/zoom URL swaps.
+inline std::string_view extract_video_url_camera_key(std::string_view url) noexcept {
+  if (url.empty()) return {};
+  const size_t hash = url.find('#');
+  const std::string_view clean = (hash == std::string_view::npos) ? url : url.substr(0U, hash);
+  const size_t qpos = clean.find('?');
+  if (qpos != std::string_view::npos) {
+    const std::string_view ent = detail::find_video_query_param(clean.substr(qpos + 1U), "entity_id");
+    if (!ent.empty()) return ent;
+    return clean.substr(0U, qpos);
+  }
+  return clean;
+}
+
+// Extract `{w, h, zx, zy, zw, zh}` viewport metadata from an MJPEG stream URL and target bounds.
+inline VideoFrameViewport parse_video_url_viewport(std::string_view url,
+                                                   uint16_t max_w = 0U,
+                                                   uint16_t max_h = 0U) noexcept {
+  VideoFrameViewport vp{};
+  vp.w = max_w;
+  vp.h = max_h;
+  const size_t hash = url.find('#');
+  const std::string_view clean = (hash == std::string_view::npos) ? url : url.substr(0U, hash);
+  const size_t qpos = clean.find('?');
+  if (qpos == std::string_view::npos) return vp;
+  const std::string_view q = clean.substr(qpos + 1U);
+  float f = 0.0f;
+  if (detail::parse_video_unit_float(detail::find_video_query_param(q, "zx"), f)) vp.zx = f;
+  if (detail::parse_video_unit_float(detail::find_video_query_param(q, "zy"), f)) vp.zy = f;
+  if (detail::parse_video_unit_float(detail::find_video_query_param(q, "zw"), f) && f > 0.0f) vp.zw = f;
+  if (detail::parse_video_unit_float(detail::find_video_query_param(q, "zh"), f) && f > 0.0f) vp.zh = f;
+  return vp;
+}
 
 // ------------------------------------------------------------------------------
 // 2. Pure C++20 Incremental MJPEG Multipart Frame Parser (`MjpegFrameParser`)
@@ -219,6 +310,7 @@ class LatterVideoClient {
   bool has_frame() const noexcept;
 
   bool acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept;
+  bool acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h, VideoFrameViewport &out_vp) noexcept;
   void release_frame() noexcept;
   bool consume_frame_dirty() noexcept;
   void rearm_frame_dirty() noexcept;
@@ -256,6 +348,7 @@ class LatterVideoClient {
   const uint16_t *host_frame_data_{nullptr};
   int host_frame_w_{0};
   int host_frame_h_{0};
+  VideoFrameViewport host_frame_vp_{};
   VideoStreamStats host_stats_{};
 #endif
 };
@@ -266,7 +359,7 @@ LatterVideoClient &video_client() noexcept;
 class ScopedVideoFrame {
  public:
   explicit ScopedVideoFrame(LatterVideoClient &client = video_client()) noexcept : client_(&client) {
-    acquired_ = client_->acquire_frame(data_, w_, h_);
+    acquired_ = client_->acquire_frame(data_, w_, h_, vp_);
   }
   ~ScopedVideoFrame() noexcept { release(); }
 
@@ -274,11 +367,17 @@ class ScopedVideoFrame {
   ScopedVideoFrame &operator=(const ScopedVideoFrame &) = delete;
 
   ScopedVideoFrame(ScopedVideoFrame &&other) noexcept
-      : client_(other.client_), data_(other.data_), w_(other.w_), h_(other.h_), acquired_(other.acquired_) {
+      : client_(other.client_),
+        data_(other.data_),
+        w_(other.w_),
+        h_(other.h_),
+        vp_(other.vp_),
+        acquired_(other.acquired_) {
     other.client_ = nullptr;
     other.data_ = nullptr;
     other.w_ = 0;
     other.h_ = 0;
+    other.vp_ = {};
     other.acquired_ = false;
   }
 
@@ -289,11 +388,13 @@ class ScopedVideoFrame {
       data_ = other.data_;
       w_ = other.w_;
       h_ = other.h_;
+      vp_ = other.vp_;
       acquired_ = other.acquired_;
       other.client_ = nullptr;
       other.data_ = nullptr;
       other.w_ = 0;
       other.h_ = 0;
+      other.vp_ = {};
       other.acquired_ = false;
     }
     return *this;
@@ -304,6 +405,7 @@ class ScopedVideoFrame {
   const uint16_t *data() const noexcept { return data_; }
   int width() const noexcept { return w_; }
   int height() const noexcept { return h_; }
+  const VideoFrameViewport &viewport() const noexcept { return vp_; }
 
   void release() noexcept {
     if (acquired_ && client_ != nullptr) {
@@ -313,6 +415,7 @@ class ScopedVideoFrame {
     data_ = nullptr;
     w_ = 0;
     h_ = 0;
+    vp_ = {};
   }
 
  private:
@@ -320,6 +423,7 @@ class ScopedVideoFrame {
   const uint16_t *data_{nullptr};
   int w_{0};
   int h_{0};
+  VideoFrameViewport vp_{};
   bool acquired_{false};
 };
 

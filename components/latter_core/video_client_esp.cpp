@@ -130,12 +130,16 @@ struct LatterVideoClient::Impl {
   std::string req_url{};
   uint16_t req_max_w{0U};
   uint16_t req_max_h{0U};
+  VideoFrameViewport req_vp{};
 
   uint8_t *http_rx_buf{nullptr};
   uint8_t *jpeg_buf{nullptr};
   uint16_t *buf[2]{nullptr, nullptr};
   int buf_w[2]{0, 0};
   int buf_h[2]{0, 0};
+  VideoFrameViewport buf_vp[2]{};
+  uint16_t alloc_cap_w{0U};
+  uint16_t alloc_cap_h{0U};
 
   VideoStreamStats stats{};
 
@@ -147,6 +151,7 @@ struct LatterVideoClient::Impl {
   struct DecodePassCtx {
     Impl *self;
     uint32_t local_gen;
+    VideoFrameViewport session_vp;
   };
 
   bool init_sync_primitives() noexcept {
@@ -173,10 +178,15 @@ struct LatterVideoClient::Impl {
     return back_idx;
   }
 
-  void commit_back_buffer(int back_idx, int decoded_w, int decoded_h) noexcept {
+  void commit_back_buffer(int back_idx, int decoded_w, int decoded_h,
+                          const VideoFrameViewport &session_vp) noexcept {
+    VideoFrameViewport tagged = session_vp;
+    tagged.w = static_cast<uint16_t>(decoded_w);
+    tagged.h = static_cast<uint16_t>(decoded_h);
     portENTER_CRITICAL(&idx_mux);
     buf_w[back_idx] = decoded_w;
     buf_h[back_idx] = decoded_h;
+    buf_vp[back_idx] = tagged;
     front_idx = back_idx;
     portEXIT_CRITICAL(&idx_mux);
   }
@@ -253,6 +263,10 @@ struct LatterVideoClient::Impl {
     buf_w[1] = 0;
     buf_h[0] = 0;
     buf_h[1] = 0;
+    buf_vp[0] = {};
+    buf_vp[1] = {};
+    alloc_cap_w = 0U;
+    alloc_cap_h = 0U;
     portEXIT_CRITICAL(&idx_mux);
 
     if (http_rx_buf != nullptr) {
@@ -272,6 +286,21 @@ struct LatterVideoClient::Impl {
         return false;
       }
     }
+    const uint16_t clamped_w = std::clamp<uint16_t>(max_w, 16U, kVideoMaxViewportDim);
+    const uint16_t clamped_h = std::clamp<uint16_t>(max_h, 16U, kVideoMaxViewportDim);
+#if LATTER_HAS_HW_JPEG
+    const uint16_t want_w = static_cast<uint16_t>((clamped_w + 15U) & ~15U);
+    const uint16_t want_h = static_cast<uint16_t>((clamped_h + 15U) & ~15U);
+#else
+    const uint16_t want_w = clamped_w;
+    const uint16_t want_h = clamped_h;
+#endif
+    // Fast-path: reuse existing PSRAM double buffers without invalidating the held front frame
+    // when switching ROI/zoom URLs on the same camera within existing allocation bounds.
+    if (jpeg_buf != nullptr && buf[0] != nullptr && buf[1] != nullptr &&
+        want_w <= alloc_cap_w && want_h <= alloc_cap_h) {
+      return true;
+    }
     quiesce_and_invalidate_frames();
     uint8_t *new_jpeg_buf = nullptr;
     uint16_t *new_fb[2]{nullptr, nullptr};
@@ -288,6 +317,10 @@ struct LatterVideoClient::Impl {
     buf_w[1] = 0;
     buf_h[0] = 0;
     buf_h[1] = 0;
+    buf_vp[0] = {};
+    buf_vp[1] = {};
+    alloc_cap_w = want_w;
+    alloc_cap_h = want_h;
     portEXIT_CRITICAL(&idx_mux);
     return true;
   }
@@ -352,7 +385,8 @@ struct LatterVideoClient::Impl {
     }
   }
 
-  bool decode_and_publish_frame(const uint8_t *jpeg_data, size_t jpeg_len, uint32_t local_gen) noexcept {
+  bool decode_and_publish_frame(const uint8_t *jpeg_data, size_t jpeg_len, uint32_t local_gen,
+                                const VideoFrameViewport &session_vp) noexcept {
     if (jpeg_data == nullptr || jpeg_len < 4U) {
       record_dropped_frame();
       return false;
@@ -365,7 +399,7 @@ struct LatterVideoClient::Impl {
     const uint64_t t0_us = video_now_us();
     int decoded_w = 0;
     int decoded_h = 0;
-    DecodePassCtx pass{this, local_gen};
+    DecodePassCtx pass{this, local_gen, session_vp};
 
     const bool ok = video_detail::video_decoder_decode_frame(
         video_detail::video_decoder_instance(),
@@ -373,7 +407,8 @@ struct LatterVideoClient::Impl {
         jpeg_len,
         +[](void *ctx) noexcept -> int { return static_cast<DecodePassCtx *>(ctx)->self->acquire_back_buffer(); },
         +[](void *ctx, int back_idx, int w, int h) noexcept {
-          static_cast<DecodePassCtx *>(ctx)->self->commit_back_buffer(back_idx, w, h);
+          auto *p = static_cast<DecodePassCtx *>(ctx);
+          p->self->commit_back_buffer(back_idx, w, h, p->session_vp);
         },
         +[](void *ctx) noexcept -> bool {
           const auto *p = static_cast<const DecodePassCtx *>(ctx);
@@ -410,7 +445,8 @@ struct LatterVideoClient::Impl {
     return true;
   }
 
-  bool run_stream_session(const std::string &url, uint16_t max_w, uint16_t max_h, uint32_t local_gen,
+  bool run_stream_session(const std::string &url, uint16_t max_w, uint16_t max_h,
+                          const VideoFrameViewport &session_vp, uint32_t local_gen,
                           uint32_t &reconnect_attempt) {
     if (video_wifi_is_offline()) {
       return true;
@@ -420,7 +456,9 @@ struct LatterVideoClient::Impl {
     esp_http_client_config_t cfg{};
     cfg.url = url.c_str();
     cfg.method = HTTP_METHOD_GET;
-    cfg.timeout_ms = static_cast<int>(kVideoHttpConnectTimeoutMs);
+    // Slice connect & header waits into <=240ms chunks so stop_and_wait() (on_ota_begin / hibernate)
+    // never blocks loopTask for 2.5s waiting on an 8s socket connect/header timeout.
+    cfg.timeout_ms = static_cast<int>(kVideoHttpConnectSliceMs);
     cfg.disable_auto_redirect = true;
     cfg.keep_alive_enable = true;
     cfg.buffer_size = static_cast<int>(kVideoHttpRxBufBytes);
@@ -442,22 +480,51 @@ struct LatterVideoClient::Impl {
       esp_http_client_cleanup(client);
     };
 
-    if (owner->stop_requested_.load(std::memory_order_acquire) ||
-        owner->generation_.load(std::memory_order_acquire) != local_gen) {
-      cleanup_client();
-      return false;
+    const uint32_t connect_start_ms = video_now_ms();
+    esp_err_t open_err = ESP_FAIL;
+    int open_errno = 0;
+    for (;;) {
+      if (owner->stop_requested_.load(std::memory_order_acquire) ||
+          owner->generation_.load(std::memory_order_acquire) != local_gen) {
+        cleanup_client();
+        return false;
+      }
+      errno = 0;
+      open_err = esp_http_client_open(client, 0);
+      open_errno = errno;
+      if (open_err == ESP_OK) break;
+      esp_http_client_close(client);
+      const bool retryable_timeout =
+          !video_wifi_is_offline() &&
+          (open_errno == ETIMEDOUT || open_errno == EINPROGRESS ||
+           open_errno == EAGAIN || open_errno == EWOULDBLOCK);
+      if (!retryable_timeout ||
+          monotonic_elapsed_ms(video_now_ms(), connect_start_ms) >= kVideoHttpConnectTimeoutMs) {
+        ESP_LOGW(kVideoTag, "HTTP open failed (err=%d errno=%d)", static_cast<int>(open_err), open_errno);
+        esp_http_client_cleanup(client);
+        return video_wifi_is_offline() || open_errno == EHOSTUNREACH || open_errno == ENETUNREACH;
+      }
     }
 
-    errno = 0;
-    const esp_err_t open_err = esp_http_client_open(client, 0);
-    if (open_err != ESP_OK) {
-      const int open_errno = errno;
-      ESP_LOGW(kVideoTag, "HTTP open failed (err=%d errno=%d)", static_cast<int>(open_err), open_errno);
-      cleanup_client();
-      return video_wifi_is_offline() || open_errno == EHOSTUNREACH || open_errno == ENETUNREACH;
+    (void)esp_http_client_set_timeout_ms(client, static_cast<int>(kVideoHttpHeaderSliceMs));
+    int64_t hdr_rc = -1;
+    for (;;) {
+      if (owner->stop_requested_.load(std::memory_order_acquire) ||
+          owner->generation_.load(std::memory_order_acquire) != local_gen) {
+        cleanup_client();
+        return false;
+      }
+      errno = 0;
+      hdr_rc = esp_http_client_fetch_headers(client);
+      const bool hdr_again =
+          (hdr_rc == -ESP_ERR_HTTP_EAGAIN) || (hdr_rc == ESP_ERR_HTTP_EAGAIN) ||
+          (hdr_rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+      if (!hdr_again) break;
+      if (monotonic_elapsed_ms(video_now_ms(), connect_start_ms) >= kVideoHttpConnectTimeoutMs) {
+        hdr_rc = -1;
+        break;
+      }
     }
-
-    const int64_t hdr_rc = esp_http_client_fetch_headers(client);
     const int status_code = esp_http_client_get_status_code(client);
     if (hdr_rc < 0 || status_code != 200) {
       ESP_LOGW(kVideoTag, "HTTP stream rejected (status=%d hdr_rc=%lld)", status_code,
@@ -509,7 +576,7 @@ struct LatterVideoClient::Impl {
       if (n > 0) {
         last_data_ms = now_ms;
         parser.feed(http_rx_buf, static_cast<size_t>(n), [&](const uint8_t *frame_ptr, size_t frame_len) {
-          if (decode_and_publish_frame(frame_ptr, frame_len, local_gen)) {
+          if (decode_and_publish_frame(frame_ptr, frame_len, local_gen, session_vp)) {
             if (!got_frame_this_session) {
               got_frame_this_session = true;
               reconnect_attempt = 0U;
@@ -565,6 +632,7 @@ struct LatterVideoClient::Impl {
       std::string url;
       uint16_t max_w = 0U;
       uint16_t max_h = 0U;
+      VideoFrameViewport session_vp{};
       uint32_t gen = 0U;
       bool stop_req = true;
 
@@ -572,6 +640,7 @@ struct LatterVideoClient::Impl {
         url = req_url;
         max_w = req_max_w;
         max_h = req_max_h;
+        session_vp = req_vp;
         gen = owner->generation_.load(std::memory_order_acquire);
         stop_req = owner->stop_requested_.load(std::memory_order_acquire);
         xSemaphoreGive(ctrl_mtx);
@@ -604,7 +673,7 @@ struct LatterVideoClient::Impl {
         reset_stats_window(video_now_ms(), /*reset_totals=*/true);
       }
 
-      const bool offline_hint = run_stream_session(url, max_w, max_h, gen, reconnect_attempt);
+      const bool offline_hint = run_stream_session(url, max_w, max_h, session_vp, gen, reconnect_attempt);
 
       if (owner->stop_requested_.load(std::memory_order_acquire) ||
           owner->generation_.load(std::memory_order_acquire) != gen) {
@@ -677,15 +746,21 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
   }
 
   const bool config_changed = (active_url_ != url) || (target_w_ != max_w) || (target_h_ != max_h);
+  const std::string_view prev_cam = extract_video_url_camera_key(active_url_);
+  const std::string_view next_cam = extract_video_url_camera_key(url);
+  const bool keep_front_frame =
+      !prev_cam.empty() && (prev_cam == next_cam) && has_frame_.load(std::memory_order_acquire);
   active_url_.assign(url.data(), url.size());
   target_w_ = max_w;
   target_h_ = max_h;
+  const VideoFrameViewport next_vp = parse_video_url_viewport(active_url_, target_w_, target_h_);
 
   if (xSemaphoreTake(impl_->ctrl_mtx, portMAX_DELAY) == pdTRUE) {
     impl_->req_url = active_url_;
     impl_->req_max_w = target_w_;
     impl_->req_max_h = target_h_;
-    if (config_changed) {
+    impl_->req_vp = next_vp;
+    if (config_changed && !keep_front_frame) {
       has_frame_.store(false, std::memory_order_release);
       portENTER_CRITICAL(&impl_->idx_mux);
       impl_->front_idx = -1;
@@ -694,7 +769,9 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
     frame_dirty_.store(false, std::memory_order_release);
     stop_requested_.store(false, std::memory_order_release);
     generation_.fetch_add(1U, std::memory_order_acq_rel);
-    state_.store(static_cast<uint8_t>(VideoStreamState::CONNECTING), std::memory_order_release);
+    state_.store(
+        static_cast<uint8_t>(keep_front_frame ? VideoStreamState::STREAMING : VideoStreamState::CONNECTING),
+        std::memory_order_release);
     xSemaphoreGive(impl_->ctrl_mtx);
   }
 
@@ -719,6 +796,7 @@ void LatterVideoClient::stop() {
       impl_->req_url.clear();
       impl_->req_max_w = 0U;
       impl_->req_max_h = 0U;
+      impl_->req_vp = {};
       has_frame_.store(false, std::memory_order_release);
       frame_dirty_.store(false, std::memory_order_release);
       portENTER_CRITICAL(&impl_->idx_mux);
@@ -779,10 +857,12 @@ bool LatterVideoClient::has_frame() const noexcept {
   return has_frame_.load(std::memory_order_acquire);
 }
 
-bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept {
+bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h,
+                                      VideoFrameViewport &out_vp) noexcept {
   out_data = nullptr;
   out_w = 0;
   out_h = 0;
+  out_vp = {};
   if (impl_ == nullptr || !has_frame_.load(std::memory_order_acquire)) return false;
 
   portENTER_CRITICAL(&impl_->idx_mux);
@@ -793,11 +873,17 @@ bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int
     out_data = impl_->buf[idx];
     out_w = impl_->buf_w[idx];
     out_h = impl_->buf_h[idx];
+    out_vp = impl_->buf_vp[idx];
     portEXIT_CRITICAL(&impl_->idx_mux);
     return true;
   }
   portEXIT_CRITICAL(&impl_->idx_mux);
   return false;
+}
+
+bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept {
+  VideoFrameViewport unused_vp{};
+  return acquire_frame(out_data, out_w, out_h, unused_vp);
 }
 
 void LatterVideoClient::release_frame() noexcept {
@@ -851,12 +937,17 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
       active_url_ == url && target_w_ == max_w && target_h_ == max_h) {
     return;
   }
-  if (active_url_ != url || target_w_ != max_w || target_h_ != max_h) {
+  const std::string_view prev_cam = extract_video_url_camera_key(active_url_);
+  const std::string_view next_cam = extract_video_url_camera_key(url);
+  const bool keep_front_frame =
+      !prev_cam.empty() && (prev_cam == next_cam) && has_frame_.load(std::memory_order_acquire);
+  if ((active_url_ != url || target_w_ != max_w || target_h_ != max_h) && !keep_front_frame) {
     has_frame_.store(false, std::memory_order_release);
 #if !defined(USE_ESP32) || defined(LATTER_HOST_TEST)
     host_frame_data_ = nullptr;
     host_frame_w_ = 0;
     host_frame_h_ = 0;
+    host_frame_vp_ = {};
 #endif
   }
   active_url_.assign(url.data(), url.size());
@@ -866,7 +957,9 @@ void LatterVideoClient::start(std::string_view url, uint16_t max_w, uint16_t max
   frame_dirty_.store(false, std::memory_order_release);
   worker_quiesced_.store(false, std::memory_order_release);
   generation_.fetch_add(1U, std::memory_order_acq_rel);
-  state_.store(static_cast<uint8_t>(VideoStreamState::CONNECTING), std::memory_order_release);
+  state_.store(
+      static_cast<uint8_t>(keep_front_frame ? VideoStreamState::STREAMING : VideoStreamState::CONNECTING),
+      std::memory_order_release);
 }
 
 void LatterVideoClient::stop() {
@@ -883,6 +976,7 @@ void LatterVideoClient::stop() {
   host_frame_data_ = nullptr;
   host_frame_w_ = 0;
   host_frame_h_ = 0;
+  host_frame_vp_ = {};
 #endif
 }
 
@@ -913,10 +1007,12 @@ bool LatterVideoClient::has_frame() const noexcept {
   return has_frame_.load(std::memory_order_acquire);
 }
 
-bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept {
+bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h,
+                                      VideoFrameViewport &out_vp) noexcept {
   out_data = nullptr;
   out_w = 0;
   out_h = 0;
+  out_vp = {};
 #if !defined(USE_ESP32) || defined(LATTER_HOST_TEST)
   if (!has_frame_.load(std::memory_order_acquire) || host_frame_data_ == nullptr ||
       host_frame_w_ <= 0 || host_frame_h_ <= 0) {
@@ -925,10 +1021,16 @@ bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int
   out_data = host_frame_data_;
   out_w = host_frame_w_;
   out_h = host_frame_h_;
+  out_vp = host_frame_vp_;
   return true;
 #else
   return false;
 #endif
+}
+
+bool LatterVideoClient::acquire_frame(const uint16_t *&out_data, int &out_w, int &out_h) noexcept {
+  VideoFrameViewport unused_vp{};
+  return acquire_frame(out_data, out_w, out_h, unused_vp);
 }
 
 void LatterVideoClient::release_frame() noexcept {}
@@ -964,6 +1066,8 @@ void LatterVideoClient::inject_host_frame_for_test(const uint16_t *pixels, int w
   host_frame_data_ = pixels;
   host_frame_w_ = w;
   host_frame_h_ = h;
+  host_frame_vp_ = parse_video_url_viewport(
+      active_url_, static_cast<uint16_t>(w), static_cast<uint16_t>(h));
   ++host_stats_.frames_decoded;
   host_stats_.frame_w = static_cast<uint16_t>(w);
   host_stats_.frame_h = static_cast<uint16_t>(h);

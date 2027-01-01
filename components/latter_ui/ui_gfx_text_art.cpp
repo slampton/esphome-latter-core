@@ -88,7 +88,7 @@ void text_cache_drop() noexcept {
 
 struct MdiPsramEvictorRegistrar {
   MdiPsramEvictorRegistrar() noexcept {
-    register_psram_cache_evictor(&mdi_raster_cache_drop, false);
+    register_psram_cache_evictor(&mdi_raster_cache_drop, true);
   }
 };
 const MdiPsramEvictorRegistrar kMdiPsramEvictorRegistrar{};
@@ -256,7 +256,7 @@ inline void compute_pen_from_ink(int x, int y, UiTextAlign align,
 }
 
 template <int Mode>
-void blit_text_spans_mode(uint16_t *fb, const TextSpan *spans, int span_count,
+LATTER_HOT_PIXEL void blit_text_spans_mode(uint16_t *fb, const TextSpan *spans, int span_count,
                           int x_start, int y_start, int eff_cy0, int eff_cy1,
                           UiColor color, uint16_t full_hw, int alpha_q8,
                           bool solid_bg, int bpp_max, const uint16_t lut[16]) noexcept {
@@ -325,19 +325,10 @@ inline void dispatch_blit_text_spans(int mode, uint16_t *fb, const TextSpan *spa
                                      int x_start, int y_start, int eff_cy0, int eff_cy1,
                                      UiColor color, uint16_t full_hw, int alpha_q8,
                                      bool solid_bg, int bpp_max, const uint16_t lut[16]) noexcept {
-  if (mode == 1 || mode < 0) {
-    blit_text_spans_mode<1>(fb, spans, span_count, x_start, y_start, eff_cy0, eff_cy1,
-                            color, full_hw, alpha_q8, solid_bg, bpp_max, lut);
-  } else if (mode == 2) {
-    blit_text_spans_mode<2>(fb, spans, span_count, x_start, y_start, eff_cy0, eff_cy1,
-                            color, full_hw, alpha_q8, solid_bg, bpp_max, lut);
-  } else if (mode == 4) {
-    blit_text_spans_mode<4>(fb, spans, span_count, x_start, y_start, eff_cy0, eff_cy1,
-                            color, full_hw, alpha_q8, solid_bg, bpp_max, lut);
-  } else {
-    blit_text_spans_mode<3>(fb, spans, span_count, x_start, y_start, eff_cy0, eff_cy1,
-                            color, full_hw, alpha_q8, solid_bg, bpp_max, lut);
-  }
+  dispatch_frame_endian(mode, [&]<int Mode>() {
+    blit_text_spans_mode<Mode>(fb, spans, span_count, x_start, y_start, eff_cy0, eff_cy1,
+                               color, full_hw, alpha_q8, solid_bg, bpp_max, lut);
+  });
 }
 
 inline uint16_t *resolve_surface_fb(Rgb565Surface &it) noexcept {
@@ -347,7 +338,7 @@ inline uint16_t *resolve_surface_fb(Rgb565Surface &it) noexcept {
 }
 
 template <typename PutPixelFn>
-void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &font, const char *text,
+LATTER_HOT_PIXEL void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &font, const char *text,
                             int x_start, int y_start, int eff_cy0, int eff_cy1,
                             int bpp, PutPixelFn &&put_px) {
   int x_at = x_start;
@@ -750,10 +741,9 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
     const uint32_t inv = 256U - a_q8;
     const uint32_t base_rb = ((cr5 * a_q8 + 128U) << 16) | (cb5 * a_q8 + 128U);
     const uint32_t base_g_s5 = (cg6 * a_q8 + 128U) << 5;
-    if (mode == 1 || mode < 0) dst = blend_swar_q8_px<1>(dst, inv, base_rb, base_g_s5);
-    else if (mode == 2) dst = blend_swar_q8_px<2>(dst, inv, base_rb, base_g_s5);
-    else if (mode == 4) dst = blend_swar_q8_px<4>(dst, inv, base_rb, base_g_s5);
-    else dst = blend_swar_q8_px<3>(dst, inv, base_rb, base_g_s5);
+    dst = dispatch_frame_endian(mode, [&]<int Mode>() {
+      return blend_swar_q8_px<Mode>(dst, inv, base_rb, base_g_s5);
+    });
   };
 
   rasterize_glyph_pixels(fb, font, text, x_start, y_start, eff_cy0, eff_cy1, bpp,
@@ -926,10 +916,9 @@ void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
     const uint32_t inv = 256U - a_q8;
     const uint32_t base_rb = ((cr5 * a_q8 + 128U) << 16) | (cb5 * a_q8 + 128U);
     const uint32_t base_g_s5 = (cg6 * a_q8 + 128U) << 5;
-    if (mode == 1 || mode < 0) dst = blend_swar_q8_px<1>(dst, inv, base_rb, base_g_s5);
-    else if (mode == 2) dst = blend_swar_q8_px<2>(dst, inv, base_rb, base_g_s5);
-    else if (mode == 4) dst = blend_swar_q8_px<4>(dst, inv, base_rb, base_g_s5);
-    else dst = blend_swar_q8_px<3>(dst, inv, base_rb, base_g_s5);
+    dst = dispatch_frame_endian(mode, [&]<int Mode>() {
+      return blend_swar_q8_px<Mode>(dst, inv, base_rb, base_g_s5);
+    });
   };
 
   rasterize_glyph_pixels(fb, font, text, x_start, y_start, eff_cy0, eff_cy1, bpp,
@@ -1095,7 +1084,7 @@ inline void ensure_art_dim_lut_row(ArtScaleScratch &scratch, int mul_q8, int mod
   scratch.lut_row_mask |= bit;
 }
 
-void dim_rgb565_row_dither(uint16_t *row_buf, int span_w, int mul_q8, int x0, int y) {
+LATTER_HOT_PIXEL void dim_rgb565_row_dither(uint16_t *row_buf, int span_w, int mul_q8, int x0, int y) {
   if (mul_q8 >= 256 || span_w <= 0) return;
   if (mul_q8 < 0) mul_q8 = 0;
   const uint8_t *th = kBayer4[y & 3];
@@ -1110,7 +1099,7 @@ void dim_rgb565_row_dither(uint16_t *row_buf, int span_w, int mul_q8, int x0, in
   }
 }
 
-void blit_dimmed_rgb565_scanline(Rgb565Surface &it, int start_x, int y, int span_w,
+LATTER_HOT_PIXEL void blit_dimmed_rgb565_scanline(Rgb565Surface &it, int start_x, int y, int span_w,
                                  const uint16_t *src_row, int mul_q8, uint16_t *fallback_row_buf,
                                  ArtScaleScratch &scratch, uint16_t *mirror_fb = nullptr,
                                  int mirror_y_lo = 0, int mirror_y_hi = -1) {
@@ -1233,7 +1222,7 @@ int uniform_art_dim_q8(bool show_controls, bool show_metadata, int dim_level) no
 }
 #endif
 
-inline uint16_t dim_rgb565_swar_q8_le(uint32_t rb_m, uint32_t g_m, uint32_t t_rb, uint32_t t_g) noexcept {
+LATTER_ALWAYS_INLINE uint16_t dim_rgb565_swar_q8_le(uint32_t rb_m, uint32_t g_m, uint32_t t_rb, uint32_t t_g) noexcept {
   const uint32_t rb_sum = rb_m + t_rb;
   const uint32_t g_sum = g_m + t_g;
   return static_cast<uint16_t>(((rb_sum >> 13) & 0xF800U) |
@@ -1242,7 +1231,7 @@ inline uint16_t dim_rgb565_swar_q8_le(uint32_t rb_m, uint32_t g_m, uint32_t t_rb
 }
 
 template <int EffMode>
-void upscale_2x_single_row_swar(uint16_t *dst_row, const uint16_t *src_row,
+LATTER_HOT_PIXEL void upscale_2x_single_row_swar(uint16_t *dst_row, const uint16_t *src_row,
                                 int start_x, int end_x, int mul_q8, int y) noexcept {
   if (mul_q8 >= 256) {
     int x = start_x;
@@ -1312,7 +1301,7 @@ void upscale_2x_single_row_swar(uint16_t *dst_row, const uint16_t *src_row,
 }
 
 template <int EffMode>
-void draw_album_art_2x_upscale_mode(uint16_t *fb_tgt, const uint16_t *src_data, int src_w, int cx,
+LATTER_HOT_PIXEL void draw_album_art_2x_upscale_mode(uint16_t *fb_tgt, const uint16_t *src_data, int src_w, int cx,
                                     bool apply_scrim, bool show_metadata, int dim_level,
                                     ArtScaleScratch &scratch, uint16_t *mirror_fb,
                                     int mirror_y_lo, int mirror_y_hi) noexcept {
@@ -1422,7 +1411,15 @@ void draw_album_art_2x_upscale(uint16_t *fb_tgt, const uint16_t *src_data, int s
                                bool apply_scrim, bool show_metadata, int dim_level, int mode,
                                ArtScaleScratch &scratch, uint16_t *mirror_fb,
                                int mirror_y_lo, int mirror_y_hi) noexcept {
-  if (mode == 2) {
+  if constexpr (kFixedFrameEndianMode == 1) {
+    (void)mode;
+    draw_album_art_2x_upscale_mode<1>(fb_tgt, src_data, src_w, cx, apply_scrim, show_metadata,
+                                      dim_level, scratch, mirror_fb, mirror_y_lo, mirror_y_hi);
+  } else if constexpr (kFixedFrameEndianMode == 2) {
+    (void)mode;
+    draw_album_art_2x_upscale_mode<2>(fb_tgt, src_data, src_w, cx, apply_scrim, show_metadata,
+                                      dim_level, scratch, mirror_fb, mirror_y_lo, mirror_y_hi);
+  } else if (mode == 2) {
     draw_album_art_2x_upscale_mode<2>(fb_tgt, src_data, src_w, cx, apply_scrim, show_metadata,
                                       dim_level, scratch, mirror_fb, mirror_y_lo, mirror_y_hi);
   } else {
@@ -1431,7 +1428,7 @@ void draw_album_art_2x_upscale(uint16_t *fb_tgt, const uint16_t *src_data, int s
   }
 }
 
-void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int src_h, int cx,
+LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int src_h, int cx,
                     bool is_standard, bool is_letterbox, bool apply_scrim, bool show_metadata, int dim_level,
                     uint16_t *mirror_fb = nullptr, int mirror_y_lo = 0, int mirror_y_hi = -1,
                     bool *out_psram_coherent = nullptr, const char **out_path_tag = nullptr) {
@@ -1972,6 +1969,24 @@ void art_canvas_drop_all() noexcept {
 }
 
 namespace {
+bool &art_canvas_alloc_in_flight() noexcept {
+  static bool s_in_flight = false;
+  return s_in_flight;
+}
+
+void art_canvas_heavy_evictor_hook() noexcept {
+  if (!art_canvas_alloc_in_flight()) {
+    art_canvas_drop_all();
+  }
+}
+
+struct ArtCanvasPsramEvictorRegistrar {
+  ArtCanvasPsramEvictorRegistrar() noexcept {
+    register_psram_cache_evictor(&art_canvas_heavy_evictor_hook, true);
+  }
+};
+const ArtCanvasPsramEvictorRegistrar kArtCanvasPsramEvictorRegistrar{};
+
 constexpr size_t kMaxPsramCacheEvictors = 32U;
 struct PsramCacheEvictorEntry {
   PsramCacheEvictorFn fn{nullptr};
@@ -2033,7 +2048,7 @@ void ips_rgb565_lut_drop() noexcept {
 }
 
 template <int Mode>
-void fill_ips_rgb565_lut_mode(uint16_t *table) noexcept {
+LATTER_HOT_PIXEL void fill_ips_rgb565_lut_mode(uint16_t *table) noexcept {
   for (uint32_t hw = 0U; hw < 65536U; ++hw) {
     const uint16_t raw = decode_hw_rgb565_mode<Mode>(static_cast<uint16_t>(hw));
     const uint16_t mapped = map_panel_rgb565_ips(raw);
@@ -2058,16 +2073,15 @@ const uint16_t *ensure_ips_rgb565_lut(int endian_mode) noexcept {
     if (st.table == nullptr) return nullptr;
   }
   if (st.built_mode != eff_mode) {
-    if (eff_mode == 1) fill_ips_rgb565_lut_mode<1>(st.table);
-    else if (eff_mode == 2) fill_ips_rgb565_lut_mode<2>(st.table);
-    else if (eff_mode == 4) fill_ips_rgb565_lut_mode<4>(st.table);
-    else fill_ips_rgb565_lut_mode<3>(st.table);
+    dispatch_frame_endian(eff_mode, [&]<int Mode>() {
+      fill_ips_rgb565_lut_mode<Mode>(st.table);
+    });
     st.built_mode = eff_mode;
   }
   return st.table;
 }
 
-void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
+LATTER_HOT_PIXEL void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint16_t *lut,
                                      const ArtCanvasCache *spans, int cx, int src_w, int src_h,
                                      bool is_standard, bool is_letterbox, bool apply_scrim,
                                      bool show_metadata, int clip_lo, int clip_hi,
@@ -2296,7 +2310,9 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
       }
       if (LATTER_PSRAM_MB < 16 || frame_bytes > 1536U * 1024U) {
         if (psram_headroom_below(frame_bytes + 512U * 1024U, frame_bytes + 64U * 1024U)) {
+          art_canvas_alloc_in_flight() = true;
           evict_heavy_psram_caches();
+          art_canvas_alloc_in_flight() = false;
         }
         if (oldest_alloc != nullptr &&
             psram_headroom_below(frame_bytes + 384U * 1024U, frame_bytes + 64U * 1024U)) {

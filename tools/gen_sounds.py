@@ -1340,6 +1340,122 @@ def _write_wav(path: Path, samples: list[int], rate: int) -> None:
         wf.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
+_MANIFEST_BEGIN = "# BEGIN GENERATED " + "SOUND MANIFEST (auto-updated by tools/gen_sounds.py)"
+_MANIFEST_END = "# END GENERATED " + "SOUND MANIFEST"
+
+# BEGIN GENERATED SOUND MANIFEST (auto-updated by tools/gen_sounds.py)
+_SOUND_GEN_LOGIC_SHA256 = "09cc66b98b8f4949f803f9f466fe8f85f0b6c11504cdf145eb2be0f54579085e"
+_EXPECTED_FLAC_SHA256: dict[str, tuple[int, str]] = {
+    "48000/alarm.flac": (52551, "c8cd664f3b429a20974d529a929aed9b56752d4a3b1fc6d1c18425628616b331"),
+    "48000/doorbell.flac": (39682, "1e133d471d07ab578b711ad2b495833f22dcf84086096c43bb13e6248152c477"),
+    "48000/find_my.flac": (37259, "014d0097730dcd4e487ddde8c886643b3c4f202deed3168b8a1790f4eebf6a98"),
+    "48000/intercom.flac": (33137, "0e05d149e4c2cefcea8e985ac6b13c070df84570ac76ce9fec2b99caf08fb5aa"),
+    "48000/notify.flac": (13600, "eb62b79ac4bd5b860df2d957749a3ada5c446c40145cc791656e6431e95d53e5"),
+    "48000/notify_urgent.flac": (21355, "36f63ec9bbd220580cfe71d93f9e5f7fd9ea4fc811e3a66824c311a6baf86c98"),
+    "48000/sfx_1.flac": (16974, "85cee4116d3c74985588d1f5da9288296d01c77255c8b22e6b88fe5622ede7d8"),
+    "48000/sfx_10.flac": (9696, "ed795786c98540b407f58bd3e3e6e1d7cf4bdbd72821d788366fe3c04e08e373"),
+    "48000/sfx_2.flac": (6241, "31d19e4b69fffc1f9245d6412cbedce8109f4ebfd22d2ac9b9202afc591557a7"),
+    "48000/sfx_3.flac": (2200, "4e73a12d2f73df77ad6369c43036752d038f06e4fbeab181432aa7f4ce3a129d"),
+    "48000/sfx_4.flac": (7468, "4c13a25a7ef65847be4cff19a0c917f2ec57552b71ca05183b60b57cbd3f9084"),
+    "48000/sfx_5.flac": (15084, "9eb7a04026142ed21872ceb54fed3a00cff32995897922053841c5d259ede092"),
+    "48000/sfx_6.flac": (5830, "1f651ed7b8364dff9fe58ff7eb2ef5c94ce09cfddc4739029cd7ca65ee951556"),
+    "48000/sfx_7.flac": (1306, "41141af99ed8ad03f9ca5c9ce67b020cae565e0133415530cf3ff1257efe88dc"),
+    "48000/sfx_8.flac": (5639, "2f7c2d02f65c80d86c897124cdaa3231cf7eade64c28bdb2f335fe1ded3f1606"),
+    "48000/sfx_9.flac": (2246, "a8a31f354814ee66681a018ed7664a254ff471595351db0cacc9b98786eb9543"),
+    "48000/timer.flac": (45859, "6a7bf49e65b2cb2bbc9b6ff55344963411c0f2ba302def7d657503cd16832bd8"),
+}
+# END GENERATED SOUND MANIFEST
+
+
+def _strip_manifest_block(src_text: str) -> str:
+    norm = src_text.replace("\r\n", "\n")
+    if _MANIFEST_BEGIN not in norm or _MANIFEST_END not in norm:
+        return norm
+    head, rest = norm.split(_MANIFEST_BEGIN, 1)
+    _, tail = rest.split(_MANIFEST_END, 1)
+    return head + tail.removeprefix("\n")
+
+
+def _compute_generator_logic_sha256(src_text: str | None = None) -> str:
+    raw = Path(__file__).read_text(encoding="utf-8") if src_text is None else src_text
+    return hashlib.sha256(_strip_manifest_block(raw).encode("utf-8")).hexdigest()
+
+
+def _format_manifest_block(logic_sha: str, digests: dict[str, tuple[int, str]]) -> str:
+    lines = [
+        _MANIFEST_BEGIN,
+        f'_SOUND_GEN_LOGIC_SHA256 = "{logic_sha}"',
+        "_EXPECTED_FLAC_SHA256: dict[str, tuple[int, str]] = {",
+    ]
+    for rel_key in sorted(digests):
+        sz, sha = digests[rel_key]
+        lines.append(f'    "{rel_key}": ({sz}, "{sha}"),')
+    lines.append("}")
+    lines.append(_MANIFEST_END)
+    return "\n".join(lines)
+
+
+def _update_self_manifest(digests: dict[str, tuple[int, str]]) -> None:
+    self_path = Path(__file__).resolve()
+    raw = self_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if _MANIFEST_BEGIN not in raw or _MANIFEST_END not in raw:
+        return
+    logic_sha = _compute_generator_logic_sha256(raw)
+    block = _format_manifest_block(logic_sha, digests)
+    head, rest = raw.split(_MANIFEST_BEGIN, 1)
+    _, tail = rest.split(_MANIFEST_END, 1)
+    updated = head + block + tail
+    if updated != raw:
+        self_path.write_text(updated, encoding="utf-8", newline="\n")
+
+
+def _fast_check_manifest(root: Path) -> tuple[int, list[str]]:
+    stale: list[str] = []
+    if not _SOUND_GEN_LOGIC_SHA256 or _compute_generator_logic_sha256() != _SOUND_GEN_LOGIC_SHA256:
+        stale.append("tools/gen_sounds.py (generator logic/specs changed vs embedded SHA-256 manifest)")
+    expected_keys = {f"{rate}/{sid}.flac" for rate in RATES for sid in SOUNDS}
+    if set(_EXPECTED_FLAC_SHA256) != expected_keys:
+        stale.append("tools/gen_sounds.py (manifest sound set differs from RATES x SOUNDS)")
+
+    if not root.is_dir():
+        stale.append("sounds/ (missing directory)")
+        return 0, stale
+
+    expected_dirs = {str(r) for r in RATES}
+    for child in sorted(root.iterdir()):
+        if child.is_dir() and child.name not in expected_dirs:
+            stale.append(f"unexpected rate directory: {child.relative_to(root.parent)}")
+
+    total_bytes = 0
+    for rate in RATES:
+        out_dir = root / str(rate)
+        if not out_dir.is_dir():
+            stale.append(f"sounds/{rate} (missing directory)")
+            continue
+        expected_names = {f"{s}.flac" for s in SOUNDS}
+        _check_unexpected_files(root, out_dir, expected_names, stale)
+        rate_bytes = 0
+        for sound_id in SOUNDS:
+            rel_key = f"{rate}/{sound_id}.flac"
+            path = out_dir / f"{sound_id}.flac"
+            spec = _EXPECTED_FLAC_SHA256.get(rel_key)
+            if not path.is_file() or spec is None:
+                stale.append(str(path.relative_to(root.parent)))
+                continue
+            data = path.read_bytes()
+            rate_bytes += len(data)
+            exp_size, exp_sha = spec
+            if len(data) != exp_size or hashlib.sha256(data).hexdigest() != exp_sha:
+                stale.append(str(path.relative_to(root.parent)))
+        if rate_bytes > MAX_TOTAL_FLAC_BYTES:
+            stale.append(
+                f"sounds/{rate} total {rate_bytes / 1024:.1f} KB exceeds S3 PSRAM cap "
+                f"({MAX_TOTAL_FLAC_BYTES / 1024:.0f} KB)"
+            )
+        total_bytes += rate_bytes
+    return total_bytes, stale
+
+
 def _check_unexpected_files(root: Path, out_dir: Path, expected_names: set[str], stale: list[str]) -> None:
     for child in sorted(out_dir.iterdir()):
         if child.is_file() and child.name not in expected_names:
@@ -1347,7 +1463,11 @@ def _check_unexpected_files(root: Path, out_dir: Path, expected_names: set[str],
 
 
 def _render_rate(
-    rate: int, root: Path, check: bool, wav_dir: Path | None
+    rate: int,
+    root: Path,
+    check: bool,
+    wav_dir: Path | None,
+    digests: dict[str, tuple[int, str]],
 ) -> tuple[int, list[str], list[str]]:
     out_dir = root / str(rate)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1363,6 +1483,7 @@ def _render_rate(
         if dec_rate != rate or dec_pcm != pcm:
             raise RuntimeError(f"FLAC roundtrip mismatch for {sound_id}@{rate}")
         total_bytes += len(data)
+        digests[f"{rate}/{sound_id}.flac"] = (len(data), hashlib.sha256(data).hexdigest())
         report_lines.append(f"  {sound_id:14s}  {len(pcm) / rate:5.2f}s  {len(data) / 1024:6.1f} KB")
         path = out_dir / f"{sound_id}.flac"
         if check:
@@ -1389,28 +1510,24 @@ def _render_rate(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="verify committed files match a fresh render")
+    parser.add_argument("--check", action="store_true", help="verify committed files via SHA-256 manifest")
     parser.add_argument("--export-wav", type=Path, default=None, help="optional output directory for WAV previews")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent / "sounds"
-    stale: list[str] = []
-    total: dict[int, int] = {}
-    for rate in RATES:
-        size, rate_stale, lines = _render_rate(rate, root, args.check, args.export_wav)
-        total[rate] = size
-        stale.extend(rate_stale)
-        if not args.check:
-            print(f"sounds/{rate}: {len(SOUNDS)} FLAC files, {size / 1024:.1f} KB total")
-            print("\n".join(lines))
     if args.check:
-        expected_dirs = {str(r) for r in RATES}
-        for child in sorted(root.iterdir()):
-            if child.is_dir() and child.name not in expected_dirs:
-                stale.append(f"unexpected rate directory: {child.relative_to(root.parent)}")
+        total_bytes, stale = _fast_check_manifest(root)
         if stale:
             print("Stale sounds (run python tools/gen_sounds.py):\n  " + "\n  ".join(stale))
             return 1
-        print(f"sounds up to date ({len(SOUNDS)} FLAC per rate, {sum(total.values()) / 1024:.1f} KB total)")
+        print(f"sounds up to date ({len(SOUNDS)} FLAC per rate, {total_bytes / 1024:.1f} KB total)")
+        return 0
+
+    digests: dict[str, tuple[int, str]] = {}
+    for rate in RATES:
+        size, _, lines = _render_rate(rate, root, False, args.export_wav, digests)
+        print(f"sounds/{rate}: {len(SOUNDS)} FLAC files, {size / 1024:.1f} KB total")
+        print("\n".join(lines))
+    _update_self_manifest(digests)
     return 0
 
 

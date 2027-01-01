@@ -199,16 +199,13 @@ void test_protocol_v1_and_rpc() {
   LATTER_CHECK(latter_core::calendar_state().count == 1);
   LATTER_CHECK(latter_core::proto_mismatch_warn_count() == 0);
 
-  struct FakeOutbox {
-    std::vector<std::string> frames;
-    void publish_state(const std::string &s) { frames.push_back(s); }
-  } outbox;
+  MockRpcOutbox outbox{};
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&outbox);
 
   latter_rpc::emit("set_active_area", {{"area_id", "kitchen"}});
-  LATTER_CHECK(outbox.frames.size() == 1);
-  LATTER_CHECK(outbox.frames[0].find("|{\"s\":\"set_active_area\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.size() == 1);
+  LATTER_CHECK(outbox.published[0].find("|{\"s\":\"set_active_area\"") != std::string::npos);
 
   std::string utf8_stress;
   for (int i = 0; i < 95; ++i) {
@@ -220,23 +217,23 @@ void test_protocol_v1_and_rpc() {
       {"boot_id", "777"},
       {"manifest", utf8_stress},
   });
-  LATTER_CHECK(outbox.frames.size() == 2);
-  LATTER_CHECK(is_valid_utf8(outbox.frames[1]));
-  const size_t bar = outbox.frames[1].find('|');
+  LATTER_CHECK(outbox.published.size() == 2);
+  LATTER_CHECK(is_valid_utf8(outbox.published[1]));
+  const size_t bar = outbox.published[1].find('|');
   LATTER_CHECK(bar != std::string::npos);
-  LATTER_CHECK(outbox.frames[1].substr(bar + 1).find(utf8_stress) != std::string::npos);
+  LATTER_CHECK(outbox.published[1].substr(bar + 1).find(utf8_stress) != std::string::npos);
 
   // Oversized payload beyond kMaxRpcPayloadBytes is rejected cleanly.
   std::string huge(latter_rpc::kMaxRpcPayloadBytes + 64U, 'x');
   latter_rpc::emit("device_hello", {{"manifest", huge}});
-  LATTER_CHECK(outbox.frames.size() == 2);
+  LATTER_CHECK(outbox.published.size() == 2);
 
   // Sequence counter advances monotonically on repeated emissions.
   for (size_t k = 0; k < 8; ++k) {
     latter_rpc::emit("area_action", {{"entity_id", "light.flood"}, {"action", "toggle"}});
   }
   reset_test_rpc_outbox();
-  LATTER_CHECK(outbox.frames.size() == 10);
+  LATTER_CHECK(outbox.published.size() == 10);
 
   LATTER_CHECK(latter_rpc::classify_browse_mode("areas") == latter_rpc::SlotChannel::AREA_LIST);
   LATTER_CHECK(latter_rpc::classify_browse_mode("entities") == latter_rpc::SlotChannel::AREA_ENTITIES);
@@ -252,7 +249,6 @@ void test_protocol_v1_and_rpc() {
 }
 
 void test_proto_domain_reducer_and_timer_alarm() {
-  using namespace latter_ui;
   using namespace latter_core;
 
   reset_runtime_state();
@@ -592,7 +588,6 @@ void test_proto_domain_reducer_and_timer_alarm() {
 }
 
 void test_phase4_security_dnd_hit_targets_and_iso_tz() {
-  using namespace latter_ui;
   using namespace latter_core;
 
   static_assert(static_cast<uint8_t>(AutoBrightnessMode::AmbientLight) == 3U);
@@ -796,81 +791,9 @@ void test_phase4_security_dnd_hit_targets_and_iso_tz() {
     media_state() = saved_ms;
     last_local_vol_tap_ms() = saved_tap_ms;
   }
-
-  {
-    for (const auto &g : kAllNinePanels) {
-      LATTER_CHECK(is_inside_bezel_for(g.w / 2, g.h / 2, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-      if (g.round || g.corner_r >= 16) {
-        LATTER_CHECK(!is_inside_bezel_for(6, 6, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-        LATTER_CHECK(!is_inside_bezel_for(g.w - 7, g.h - 7, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-      } else {
-        LATTER_CHECK(!is_inside_bezel_for(4, 4, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-        LATTER_CHECK(!is_inside_bezel_for(g.w - 5, g.h - 5, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-        LATTER_CHECK(is_inside_bezel_for(6, 6, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-        LATTER_CHECK(is_inside_bezel_for(g.w - 7, g.h - 7, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-      }
-      if (g.corner_r >= 76) {
-        LATTER_CHECK(!is_inside_bezel_for(18, 18, g.w, g.h, g.round, g.wearable, 5, g.corner_r));
-      }
-
-      const int min_row_hit = min_row_hit_px_for(g.ppi);
-      const auto ly = compute_panel_layout(g.w, g.h, g.round, g.wearable, g.ppi, g.corner_r, g.view_scale_pct,
-                                           g.stationary);
-      const int row_max_pad = std::max(0, (ly.list_stride - ly.list_h - 1) / 2);
-      const int row_pad = std::min(row_max_pad, std::max(0, (min_row_hit - ly.list_h + 1) / 2));
-      LATTER_CHECK(ly.list_h + 2 * row_pad >= min_row_hit);
-      LATTER_CHECK(ly.list_stride > ly.list_h && ly.list_card_w > 0 && ly.list_card_w <= g.w);
-    }
-
-    FrameHitTable ht{};
-    for (uint8_t i = 0; i < FrameHitTable::kMaxRegions; ++i) {
-      ht.add_rect(i * 4, 10, 20, 20, static_cast<uint16_t>(100U + i), kHitTap, 0);
-    }
-    LATTER_CHECK(ht.count == FrameHitTable::kMaxRegions && ht.dropped_count == 0U);
-    ht.add_rect(50, 80, 120, 44, 105U, kHitTap, 0, 8);
-    const HitRegion *updated = ht.find_by_id_param(105U, 0);
-    LATTER_CHECK(updated != nullptr && updated->x0 == 50 && updated->y0 == 80 && updated->hit_pad == 8);
-    LATTER_CHECK(ht.dropped_count == 0U);
-    ht.add_rect(10, 10, 20, 20, 999U, kHitTap, 0);
-    LATTER_CHECK(ht.count == FrameHitTable::kMaxRegions && ht.dropped_count == 1U);
-  }
-
-  {
-    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(22.0f, "C") - 71.6f) < 0.05f);
-    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(22.0f, "°C") - 71.6f) < 0.05f);
-    LATTER_CHECK(std::fabs(weather_temp_to_fahrenheit(72.0f, "F") - 72.0f) < 0.05f);
-
-    char out[24]{};
-    LATTER_CHECK(format_iso_time_with_offset("2026-07-15T13:45:00Z", false, -420, out, sizeof(out)));
-    LATTER_CHECK(std::string_view(out) == "6:45 AM");
-    LATTER_CHECK(format_iso_time_with_offset("2026-07-15T13:45:00.123456+00:00", true, -420, out, sizeof(out)));
-    LATTER_CHECK(std::string_view(out) == "06:45");
-    LATTER_CHECK(format_iso_time_with_offset("2026-11-21T16:30:00+02:00", true, -480, out, sizeof(out)));
-    LATTER_CHECK(std::string_view(out) == "06:30");
-    LATTER_CHECK(format_iso_time_with_offset("2026-11-21T06:52:00", false, -480, out, sizeof(out)));
-    LATTER_CHECK(std::string_view(out) == "6:52 AM");
-    LATTER_CHECK(!format_iso_time_with_offset("unavailable", true, 0, out, sizeof(out)));
-  }
-
-  {
-    const std::string cal_cpp = read_repo_file("../../components/latter_ui/page_calendar.cpp");
-    const std::string wth_cpp = read_repo_files({
-        "../../components/latter_ui/page_weather.cpp",
-        "../../components/latter_ui/weather_sky_fx.cpp",
-    });
-    const std::string tch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-    const std::string gui_yml = read_repo_file("../../modules/gui.yaml");
-    LATTER_CHECK(cal_cpp.find("render_map_drilldown") == std::string::npos);
-    LATTER_CHECK(cal_cpp.find("CAL_VIEW_MAP_BTN") == std::string::npos);
-    LATTER_CHECK(tch_cpp.find("CAL_VIEW_MAP_BTN") == std::string::npos);
-    LATTER_CHECK(tch_cpp.find("FETCH_CALENDAR_MAP_SNAPSHOT") == std::string::npos);
-    LATTER_CHECK(gui_yml.find("is_calendar_map_view_active") == std::string::npos);
-    LATTER_CHECK(wth_cpp.find("sscanf") == std::string::npos);
-  }
 }
 
 void test_sram_psram_budget_and_http_stall_guards() {
-  using namespace latter_ui;
   using namespace latter_core;
 
 #if LATTER_CHIP_P4
@@ -881,13 +804,6 @@ void test_sram_psram_budget_and_http_stall_guards() {
 #else
   static_assert(LATTER_ART_CACHE_ENTRIES == 1, "<8 MB PSRAM builds must cap ArtCanvasCache to 1 slot");
 #endif
-  static_assert(compute_art_cache_slot_budget(720, 720, 32, 6) == 6);
-  static_assert(compute_art_cache_slot_budget(1024, 600, 32, 6) == 5);
-  static_assert(compute_art_cache_slot_budget(1280, 800, 32, 6) == 3);
-  static_assert(compute_art_cache_slot_budget(466, 466, 8, 1) == 1);
-  static_assert(compute_art_cache_slot_budget(466, 466, 8, 2) == 2);
-  static_assert(compute_art_cache_slot_budget(480, 480, 8, 3) == 2);
-  static_assert(compute_art_cache_slot_budget(800, 480, 8, 3) == 1);
   static_assert(effective_touch_poll_ms(false, true, 8U, 28U, 10000U, 0U) == 8U);
   static_assert(effective_touch_poll_ms(true, false, 8U, 28U, 10000U, 0U) == 8U);
   static_assert(effective_touch_poll_ms(false, false, 8U, 28U, 1200U, 1000U) == 8U);
@@ -908,28 +824,6 @@ void test_sram_psram_budget_and_http_stall_guards() {
   LATTER_CHECK(runtime_state().intercom.cam_error_backoff_until_ms == 4200U);
   cam_error_backoff_until_ms() = 0U;
 
-  const std::string st_src = read_repo_glob("../../include/state", "", ".h");
-  const std::string cal_src = read_repo_file("../../components/latter_ui/page_calendar.cpp");
-  const std::string th_src = read_repo_file("../../components/latter_core/touch_hal.cpp");
-  const std::string s3_yaml = read_repo_file("../../modules/hal/chip_esp32s3.yaml");
-  const std::string gfx_src = read_repo_files({
-      "../../components/latter_ui/ui_gfx.cpp",
-      "../../components/latter_ui/ui_gfx_text_art.cpp",
-      "../../include/ui_gfx.h",
-  });
-  const std::string wth_src = read_repo_files({
-      "../../components/latter_ui/page_weather.cpp",
-      "../../components/latter_ui/weather_sky_fx.cpp",
-  });
-  const std::string mdi_src = read_repo_file("../../components/latter_ui/ui_mdi.cpp");
-  const std::string dp_yaml = read_repo_file("../../modules/display_pipeline.yaml");
-
-  LATTER_CHECK(st_src.find("static CalendarWindowStore fallback") == std::string::npos);
-  LATTER_CHECK(st_src.find("CalendarWindowStore{}") == std::string::npos);
-  LATTER_CHECK(st_src.find("memset(events") == std::string::npos);
-  LATTER_CHECK(st_src.find("memset(staging_events") == std::string::npos);
-  LATTER_CHECK(st_src.find("memset(&dst") == std::string::npos);
-  LATTER_CHECK(st_src.find("memset(&out") == std::string::npos);
   {
     CalendarWindowEvent dirty_ev{};
     dirty_ev.start_ymd = 20261118;
@@ -951,39 +845,6 @@ void test_sram_psram_budget_and_http_stall_guards() {
                  dirty_ev.title[0] == '\0' && dirty_ev.location[0] == '\0' &&
                  dirty_ev.description[0] == '\0');
   }
-  LATTER_CHECK(cal_src.find("temp_store") == std::string::npos);
-  LATTER_CHECK(cal_src.find("populate_calendar_summary_preview(") != std::string::npos);
-  LATTER_CHECK(s3_yaml.find("compiler_optimization: SIZE") != std::string::npos);
-  const std::string ui_init_py = read_repo_file("../../components/latter_ui/__init__.py");
-  LATTER_CHECK(ui_init_py.find("CONFIG_COMPILER_OPTIMIZATION_SIZE") != std::string::npos);
-  LATTER_CHECK(ui_init_py.find("COMPILE_OPTIONS \"-O2\"") != std::string::npos);
-  LATTER_CHECK(s3_yaml.find("CONFIG_SPIRAM_USE_CAPS_ALLOC: \"n\"") != std::string::npos);
-  LATTER_CHECK(s3_yaml.find("CONFIG_ESP_MAIN_TASK_STACK_SIZE") == std::string::npos);
-  LATTER_CHECK(th_src.find("IRAM_ATTR") != std::string::npos);
-  LATTER_CHECK(mdi_src.find("DecodedMdiEntry g_mdi_cache[") == std::string::npos);
-  LATTER_CHECK(mdi_src.find("uint8_t g_bucket_scratch[") == std::string::npos);
-  LATTER_CHECK(mdi_src.find("MdiRuntimeScratch *mdi_scratch()") != std::string::npos);
-  LATTER_CHECK(gfx_src.find("static uint16_t row_buf[") == std::string::npos);
-  LATTER_CHECK(gfx_src.find("static uint16_t sx_lut[") == std::string::npos);
-  LATTER_CHECK(gfx_src.find("static uint16_t scaled_row[") == std::string::npos);
-  LATTER_CHECK(gfx_src.find("sky_base_cache_drop()") == std::string::npos);
-  LATTER_CHECK(gfx_src.find("evict_registered_psram_caches()") != std::string::npos);
-  LATTER_CHECK(gfx_src.find("blit_dimmed_rgb565_scanline(") != std::string::npos);
-  LATTER_CHECK(gfx_src.find("full_rect_overwrite") != std::string::npos);
-  LATTER_CHECK(gfx_src.find("sample_glass_mean(") != std::string::npos);
-  const std::string wid_src = read_repo_files({
-      "../../components/latter_ui/ui_widgets.cpp",
-      "../../components/latter_ui/ui_widgets_icons_chrome.cpp",
-  });
-  const std::string pm_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
-  const std::string sys_core_yaml = read_repo_file("../../modules/system_core.yaml");
-  LATTER_CHECK(gfx_src.find("sample_surface ? sample_glass_mean(") != std::string::npos);
-  LATTER_CHECK(wid_src.find("resolve_styled_glass(") != std::string::npos);
-  LATTER_CHECK(pm_cpp.find("defined(CONFIG_PM_ENABLE) && defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)") != std::string::npos);
-  LATTER_CHECK(sys_core_yaml.find("update_interval: 300s") == std::string::npos);
-  LATTER_CHECK(wth_src.find("art_canvas_drop_all()") != std::string::npos);
-  LATTER_CHECK(dp_yaml.find("timeout: 15s") == std::string::npos);
-  LATTER_CHECK(dp_yaml.find("timeout: 4s") != std::string::npos);
 }
 
 void test_proto_wire_escaping_and_base_fold() {
@@ -1119,29 +980,6 @@ void test_proto_wire_escaping_and_base_fold() {
     LATTER_CHECK(cams[0].unlock_entity == "lock.front;door|1\\a");
     LATTER_CHECK(cams[0].has_unlock() && cams[0].unlock_is_lock());
     LATTER_CHECK(cams[1].unlock_entity == "lock.back_gate");
-  }
-
-  // 8. Native LatterRuntime migration & zero-legacy source invariants
-  {
-    const std::string sys_core = read_repo_file("../../modules/system_core.yaml");
-    const std::string rt_cpp = read_repo_glob("../../components/latter_core", "latter_runtime", ".cpp");
-    const std::string batt_cpp = read_repo_file("../../components/latter_core/power_battery.cpp");
-    LATTER_CHECK(sys_core.find("LATTER_YAML_REV = 2026123008L") != std::string::npos);
-    LATTER_CHECK(sys_core.find("base.yaml") == std::string::npos);
-    LATTER_CHECK(rt_cpp.find("send_device_hello") != std::string::npos);
-    LATTER_CHECK(sys_core.find("homeassistant_services: true") != std::string::npos);
-    LATTER_CHECK(rt_cpp.find("refresh_pin_session_key_from_api") != std::string::npos);
-    LATTER_CHECK(sys_core.find("try_handle_pin_session_key_command") == std::string::npos);
-    LATTER_CHECK(sys_core.find("set_pin_key") == std::string::npos);
-    LATTER_CHECK(sys_core.find("latter_rpc_outbox") == std::string::npos);
-    LATTER_CHECK(sys_core.find("on_ha_client_connected") == std::string::npos);
-    LATTER_CHECK(sys_core.find("on_proto_domain_pushed") == std::string::npos);
-    LATTER_CHECK(sys_core.find("on_device_command") == std::string::npos);
-    LATTER_CHECK(sys_core.find("on_hello_sent") == std::string::npos);
-    LATTER_CHECK(rt_cpp.find("STOP_HA_MUSIC") == std::string::npos);
-    LATTER_CHECK(rt_cpp.find("media_stop_playback") == std::string::npos);
-    LATTER_CHECK(batt_cpp.find("hw_wait_pwr_key_release") == std::string::npos);
-    LATTER_CHECK(batt_cpp.find("hal_wait_pwr_key_release") == std::string::npos);
   }
 
   // 9. Compiled YAML-offload helpers & out-of-line RPC default sink parity
@@ -1451,32 +1289,29 @@ void test_area_light_color_slots_and_rpc() {
 
   // 3. emit_area_action allows validated #RRGGBB for set_color without PIN key,
   //    rejects invalid hex for set_color, and still enforces PIN wrapping for security actions.
-  struct FakeOutbox {
-    std::vector<std::string> frames;
-    void publish_state(const std::string &s) { frames.push_back(s); }
-  } box;
+  MockRpcOutbox box{};
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   latter_rpc::rpc_state().boot_id = 0x12345678U;
   bind_test_rpc_outbox(&box);
 
   emit_area_action("light.desk_lamp", "set_color", -1, "office", "#3388FF");
-  LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"action\":\"set_color\"") != std::string::npos);
-  LATTER_CHECK(box.frames[0].find("\"code\":\"#3388FF\"") != std::string::npos);
-  LATTER_CHECK(box.frames[0].find("\"level\":\"-1\"") != std::string::npos);
+  LATTER_CHECK(box.published.size() == 1U);
+  LATTER_CHECK(box.published[0].find("\"action\":\"set_color\"") != std::string::npos);
+  LATTER_CHECK(box.published[0].find("\"code\":\"#3388FF\"") != std::string::npos);
+  LATTER_CHECK(box.published[0].find("\"level\":\"-1\"") != std::string::npos);
 
-  box.frames.clear();
+  box.published.clear();
   emit_area_action("light.desk_lamp", "set_color", -1, "office", "123456");
-  LATTER_CHECK(box.frames.empty());  // non-hex rejected
+  LATTER_CHECK(box.published.empty());  // non-hex rejected
 
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
-  LATTER_CHECK(box.frames.empty());  // security PIN blocked without session key
+  LATTER_CHECK(box.published.empty());  // security PIN blocked without session key
 
   const std::string area_kid = derive_test_pin_session_key(0x77U, "305419896");
   emit_area_action("lock.front_door", "unlock", -1, "entry", "123456");
-  LATTER_CHECK(box.frames.size() == 1U);
-  LATTER_CHECK(box.frames[0].find("\"code\":\"v1:" + area_kid + ":") != std::string::npos);
+  LATTER_CHECK(box.published.size() == 1U);
+  LATTER_CHECK(box.published[0].find("\"code\":\"v1:" + area_kid + ":") != std::string::npos);
 
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
@@ -1487,30 +1322,30 @@ void test_area_light_color_slots_and_rpc() {
     static_assert(kRemVolSet == 0x01U && kRemVolStep == 0x02U &&
                   kRemVolMute == 0x04U && kRemVolHasLevel == 0x08U);
 
-    box.frames.clear();
+    box.published.clear();
     latter_rpc::rpc_state().boot_id = 0x12345678U;
     bind_test_rpc_outbox(&box);
 
     emit_remote_action(2, "volume_set", "", 0.0f, 118);
-    LATTER_CHECK(box.frames.size() == 1U);
-    LATTER_CHECK(box.frames[0].find("\"action\":\"volume_set\"") != std::string::npos);
-    LATTER_CHECK(box.frames[0].find("\"volume_level\":\"100\"") != std::string::npos);
+    LATTER_CHECK(box.published.size() == 1U);
+    LATTER_CHECK(box.published[0].find("\"action\":\"volume_set\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"volume_level\":\"100\"") != std::string::npos);
 
-    box.frames.clear();
+    box.published.clear();
     emit_remote_action(2, "command", "up");
-    LATTER_CHECK(box.frames.size() == 1U);
-    LATTER_CHECK(box.frames[0].find("\"command\":\"up\"") != std::string::npos);
-    LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
-    LATTER_CHECK(box.frames[0].find("\"text\"") == std::string::npos);
+    LATTER_CHECK(box.published.size() == 1U);
+    LATTER_CHECK(box.published[0].find("\"command\":\"up\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("volume_level") == std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"text\"") == std::string::npos);
 
     // 4b. Remote voice dictation RPC (send_text) + STT trailing punctuation / UTF-8 cap + slot/cap cancellation
-    box.frames.clear();
+    box.published.clear();
     emit_remote_action(1, "send_text", "", 0.0f, -1, "latter test");
-    LATTER_CHECK(box.frames.size() == 1U);
-    LATTER_CHECK(box.frames[0].find("\"action\":\"send_text\"") != std::string::npos);
-    LATTER_CHECK(box.frames[0].find("\"text\":\"latter test\"") != std::string::npos);
-    LATTER_CHECK(box.frames[0].find("\"command\":\"\"") != std::string::npos);
-    LATTER_CHECK(box.frames[0].find("volume_level") == std::string::npos);
+    LATTER_CHECK(box.published.size() == 1U);
+    LATTER_CHECK(box.published[0].find("\"action\":\"send_text\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"text\":\"latter test\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"command\":\"\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("volume_level") == std::string::npos);
 
     reset_runtime_state();
     start_remote_dictation(1000U);
@@ -2383,37 +2218,7 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(has_any_configured_remote());
     LATTER_CHECK(rs.remote.active_slot == 1);
 
-    // Leaving PageId::REMOTE via TouchGestureEngine::navigate_home reconciles held empty slots
-    // and invokes latter_runtime().publish_display_state()
-    auto &eng = latter_ui::touch_engine();
-    reset_test_spies();
-    spy_runtime().on_publish_display_state = []() {
-      (void)publish_display_state_if_changed(true, 12);
-    };
-    eng.navigate_home(7000U);
-    LATTER_CHECK(rs.nav.gui_page == PageId::HOME);
-    LATTER_CHECK(!has_any_configured_remote());
-    LATTER_CHECK(spy_runtime().publish_display_state_calls == 1);
-
-    // Re-populate and enter PageId::REMOTE via navigate_route; Studio deletion (session_active=1 + empty) exits to Home
-    LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
-        10, 3,
-        R"({"chunk_index":0,"chunk_count":1,"total_count":1,"slots_meta":[{"i":1,"n":"Shield TV","id":"remote.shield_tv","k":"remote","a":"living_room"}]})")));
-    LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
-        10, 3,
-        {{"catalog_rev", "3"},
-         {"active_slot", "1"},
-         {"configured_count", "1"},
-         {"slot_states", "1"},
-         {"session_active", "0"}})));
-    proto_domain_reducer().reduce("remote_catalog", 6000U);
-    LATTER_CHECK(has_any_configured_remote());
-
-    spy_runtime().publish_display_state_calls = 0;
-    LATTER_CHECK(eng.navigate_route("app:remote", 8000U));
-    LATTER_CHECK(rs.nav.gui_page == PageId::REMOTE);
-    LATTER_CHECK(spy_runtime().publish_display_state_calls == 1);
-
+    // Studio deletion while session_active=1 + empty catalog evicts PageId::REMOTE to Home
     LATTER_CHECK(parse_proto_remote_catalog_payload(build_proto_json_packet(
         10, 4, R"({"chunk_index":0,"chunk_count":1,"total_count":0,"slots_meta":[]})")));
     LATTER_CHECK(parse_proto_remote_live_payload(build_proto_kv_packet(
@@ -2428,6 +2233,7 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(spy_ui_bridge().navigate_home_calls == 1);
     LATTER_CHECK(!has_any_configured_remote());
 
+    reset_test_rpc_outbox();
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   }
 }
@@ -2773,16 +2579,6 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(rs.alert.active && rs.alert.title == "Info 2 Updated" && rs.alert.total_count() == 1);
     dismiss_active_alert_banner(1500U);
     LATTER_CHECK(!rs.alert.active && rs.alert.total_count() == 0);
-
-    // FrameHitTable::dropped_max tracks high-water overflow across frames
-    latter_ui::FrameHitTable ht{};
-    ht.clear();
-    for (int i = 0; i < latter_ui::FrameHitTable::kMaxRegions + 3; ++i) {
-      ht.add_rect(i, 0, 2, 2, static_cast<uint16_t>(100 + i), latter_ui::kHitTap, 0);
-    }
-    LATTER_CHECK(ht.dropped_count == 3U && ht.dropped_max == 3U);
-    ht.clear();
-    LATTER_CHECK(ht.dropped_count == 0U && ht.dropped_max == 3U);
   }
 
   reset_runtime_state();

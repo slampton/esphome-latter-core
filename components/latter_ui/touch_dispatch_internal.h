@@ -11,8 +11,10 @@
 #include "audio_router.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -371,5 +373,204 @@ inline latter_core::BrowseSlotItem *find_area_entity_slot_by_id(
 int fetch_music_browse_for_current_view(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
 void fetch_area_entities_browse();
 void fetch_area_list_browse();
+
+// Zero-heap UI view/touch helpers for Cameras, Remote, and Calendar
+inline int doorbell_reply_phrase_count(const latter_core::CamerasState &cs) noexcept {
+  return cs.reply_phrases.empty() ? 3 : static_cast<int>(cs.reply_phrases.size());
+}
+
+inline const char *doorbell_reply_phrase_cstr(const latter_core::CamerasState &cs,
+                                              int idx) noexcept {
+  static constexpr const char *kDefaults[3] = {
+      "Be right there.",
+      "Leave it at the door.",
+      "Not interested, thanks.",
+  };
+  if (idx < 0) return "";
+  if (cs.reply_phrases.empty()) {
+    return (idx < 3) ? kDefaults[idx] : "";
+  }
+  return (static_cast<size_t>(idx) < cs.reply_phrases.size())
+             ? cs.reply_phrases[static_cast<size_t>(idx)].c_str()
+             : "";
+}
+
+inline int count_carousel_cameras(const latter_core::CameraRecord *cams, int cam_cnt) noexcept {
+  if (cams == nullptr || cam_cnt <= 0) return 0;
+  int n = 0;
+  for (int i = 0; i < cam_cnt; ++i) {
+    if (cams[i].in_carousel()) ++n;
+  }
+  return (n > 0) ? n : cam_cnt;
+}
+
+inline int nth_carousel_camera_index(const latter_core::CameraRecord *cams,
+                                     int cam_cnt,
+                                     int target_ord) noexcept {
+  if (cams == nullptr || cam_cnt <= 0 || target_ord < 0) return -1;
+  int n = 0;
+  for (int i = 0; i < cam_cnt; ++i) {
+    if (cams[i].in_carousel()) {
+      if (n == target_ord) return i;
+      ++n;
+    }
+  }
+  if (n == 0 && target_ord < cam_cnt) return target_ord;
+  return -1;
+}
+
+inline int count_other_remote_slots(int active_slot) noexcept {
+  const auto &slots = latter_core::remote_slots();
+  int count = 0;
+  for (size_t i = 0; i < slots.size(); ++i) {
+    const int idx = static_cast<int>(i);
+    if (idx != active_slot && latter_core::is_configured_remote_slot(slots[i].entity_id)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+inline int collect_other_remote_slots_window(int active_slot,
+                                             int start_ord,
+                                             int *out_indices,
+                                             int max_out) noexcept {
+  const auto &slots = latter_core::remote_slots();
+  int ord = 0;
+  int written = 0;
+  for (size_t i = 0; i < slots.size(); ++i) {
+    const int idx = static_cast<int>(i);
+    if (idx != active_slot && latter_core::is_configured_remote_slot(slots[i].entity_id)) {
+      if (ord >= start_ord && out_indices != nullptr && written < max_out) {
+        out_indices[written++] = idx;
+      }
+      ++ord;
+    }
+  }
+  return written;
+}
+
+inline void format_remote_entity_fallback_cstr(const std::string &ent,
+                                               char *dst,
+                                               size_t cap) noexcept {
+  if (dst == nullptr || cap == 0U) return;
+  dst[0] = '\0';
+  if (!latter_core::is_configured_remote_slot(ent)) return;
+  std::string_view sv(ent);
+  const size_t dot = sv.find('.');
+  if (dot != std::string_view::npos) sv.remove_prefix(dot + 1U);
+  size_t out_i = 0U;
+  bool cap_next = true;
+  for (char ch : sv) {
+    if (out_i + 1U >= cap) break;
+    if (ch == '_') {
+      dst[out_i++] = ' ';
+      cap_next = true;
+    } else if (cap_next) {
+      dst[out_i++] = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+      cap_next = false;
+    } else {
+      dst[out_i++] = ch;
+    }
+  }
+  dst[out_i] = '\0';
+}
+
+inline int count_calendar_locations_catalog(
+    std::string_view raw,
+    int max_out = latter_core::kMaxCalendarLocations) noexcept {
+  if (raw.empty() || max_out <= 0) return 0;
+  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
+  latter_core::JsonCursor cur(raw);
+  latter_core::JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
+  int count = 0;
+  char buf[128]{};
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != latter_core::JsonType::String) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
+    if (!latter_core::trim_ascii_ws(buf).empty()) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+inline bool read_nth_calendar_location_catalog(
+    std::string_view raw,
+    int target_ord,
+    char *dst,
+    size_t dst_cap,
+    int max_out = latter_core::kMaxCalendarLocations) noexcept {
+  if (dst == nullptr || dst_cap == 0U) return false;
+  dst[0] = '\0';
+  if (raw.empty() || target_ord < 0 || max_out <= 0) return false;
+  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
+  if (target_ord >= cap) return false;
+  latter_core::JsonCursor cur(raw);
+  latter_core::JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return false;
+  int count = 0;
+  char buf[128]{};
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != latter_core::JsonType::String) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
+    const std::string_view cleaned = latter_core::trim_ascii_ws(buf);
+    if (cleaned.empty()) continue;
+    if (count == target_ord) {
+      const std::string_view fit = latter_core::utf8_safe_prefix(cleaned, dst_cap - 1U);
+      std::memcpy(dst, fit.data(), fit.size());
+      dst[fit.size()] = '\0';
+      return true;
+    }
+    ++count;
+  }
+  return false;
+}
+
+template <size_t RowCap>
+inline int scan_calendar_locations_window(
+    std::string_view raw,
+    std::string_view selected_loc,
+    int page_loc_start,
+    char (*out_rows)[RowCap],
+    int max_rows,
+    int &out_active_loc_ord,
+    int max_out = latter_core::kMaxCalendarLocations) noexcept {
+  out_active_loc_ord = -1;
+  if (raw.empty() || max_out <= 0) return 0;
+  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
+  latter_core::JsonCursor cur(raw);
+  latter_core::JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0;
+  int count = 0;
+  char buf[128]{};
+  while (cur.next_elem(arr) && count < cap) {
+    if (cur.peek_type() != latter_core::JsonType::String) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
+    const std::string_view cleaned = latter_core::trim_ascii_ws(buf);
+    if (cleaned.empty()) continue;
+    if (!selected_loc.empty() && cleaned == selected_loc && out_active_loc_ord < 0) {
+      out_active_loc_ord = count;
+    }
+    if (out_rows != nullptr && count >= page_loc_start && (count - page_loc_start) < max_rows) {
+      char *dst = out_rows[count - page_loc_start];
+      const std::string_view fit = latter_core::utf8_safe_prefix(cleaned, RowCap - 1U);
+      std::memcpy(dst, fit.data(), fit.size());
+      dst[fit.size()] = '\0';
+    }
+    ++count;
+  }
+  return count;
+}
 
 }  // namespace latter_ui::touch_detail

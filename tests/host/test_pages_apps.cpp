@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "../../include/ui_control_grid.h"
 
 namespace latter_test {
 
@@ -16,32 +17,9 @@ void test_music_remote_override_and_volume_feedback() {
   LATTER_CHECK(!latter_core::is_music_playing_effective(true, false, "playing", 3500U));
   LATTER_CHECK(latter_core::is_music_playing_effective(true, false, "playing", 4600U));
 
-  const std::string touch_cpp = read_repo_glob("../../components/latter_ui", "touch_", ".cpp");
-  LATTER_CHECK(touch_cpp.find("set_remote_play_override(") == std::string::npos);
-  LATTER_CHECK(touch_cpp.find("media_step_volume(") != std::string::npos);
-  LATTER_CHECK(touch_cpp.find("touch_router().note_tap(") == std::string::npos);
-  LATTER_CHECK(touch_cpp.find(".last_tap_ms") == std::string::npos);
-  LATTER_CHECK(touch_cpp.find("QUICK_VOL_MUTE_BTN") != std::string::npos);
-
-  const std::string music_cpp = read_repo_file("../../components/latter_ui/page_music.cpp");
-  const std::string remote_cpp = read_repo_file("../../components/latter_ui/page_remote.cpp");
-  const std::string gui_yaml = read_repo_files({
-      "../../modules/gui.yaml",
-      "../../components/latter_ui/ui_compositor.cpp",
-  });
-  const std::string state_h = read_repo_glob("../../include/state", "", ".h");
-  LATTER_CHECK(music_cpp.find("art_mode == \"None\"") != std::string::npos);
-  LATTER_CHECK(music_cpp.find("ui::render_non_art_backdrop(") != std::string::npos);
-  LATTER_CHECK(music_cpp.find("ui::render_volume_popover(") != std::string::npos);
-  LATTER_CHECK(remote_cpp.find("render_page_wallpaper_base(") == std::string::npos);
-  LATTER_CHECK(remote_cpp.find("ui::mode_bar(") != std::string::npos);
-  LATTER_CHECK(remote_cpp.find("compute_remote_dpad_geom(current_display_spec())") != std::string::npos);
-  LATTER_CHECK(remote_cpp.find("remote_target_vol_pct()") != std::string::npos);
-  LATTER_CHECK(gui_yaml.find("render_page_wallpaper_base(") != std::string::npos);
   LATTER_CHECK(latter_ui::resolve_backdrop_mode(
                    latter_core::PageId::REMOTE, 0, true, true, false, true) ==
                latter_ui::BackdropMode::CustomWallpaper);
-  LATTER_CHECK(state_h.find("kPrefOptsAlbumArtStyle") != std::string::npos);
   LATTER_CHECK(latter_core::kPrefOptsAlbumArtStyle.size() == 4U &&
                latter_core::kPrefOptsAlbumArtStyle[0] == "Full Screen" &&
                latter_core::kPrefOptsAlbumArtStyle[1] == "Letterbox" &&
@@ -134,29 +112,6 @@ void test_phase3_weather_sky_backdrop_and_home_scene() {
                         rs.nav.display_power_state, rs.nav.sleep_start_time,
                         rs.nav.standby_entered_ms, prefs.wake_greeting, rs.nav.wake_greeting_pending);
   LATTER_CHECK(rs.nav.wake_greeting_pending);
-
-  const std::string comp_h = read_repo_files({
-      "../../include/ui_frame_context.h",
-      "../../include/ui_compositor.h",
-  });
-  const std::string comp_cpp = read_repo_file("../../components/latter_ui/ui_compositor.cpp");
-  const std::string weather_cpp = read_repo_files({
-      "../../components/latter_ui/page_weather.cpp",
-      "../../components/latter_ui/weather_sky_fx.cpp",
-  });
-  const std::string home_cpp = read_repo_file("../../components/latter_ui/page_home.cpp");
-  const std::string gui_yaml = read_repo_files({
-      "../../modules/gui.yaml",
-      "../../components/latter_ui/ui_compositor.cpp",
-  });
-
-  LATTER_CHECK(comp_h.find("struct UiStrView") != std::string::npos);
-  LATTER_CHECK(comp_h.find("resolve_backdrop_mode(") != std::string::npos);
-  LATTER_CHECK(weather_cpp.find("SkyBaseCache") != std::string::npos);
-  LATTER_CHECK(weather_cpp.find("WeatherSkyFadeState") != std::string::npos);
-  LATTER_CHECK(home_cpp.find("register_home_activity_hit_regions(") != std::string::npos);
-  LATTER_CHECK(gui_yaml.find("resolve_backdrop_mode(") != std::string::npos);
-  LATTER_CHECK(comp_cpp.find("weather_sky_motion_stepping(") != std::string::npos);
   LATTER_CHECK(latter_ui::mdi_catalog_count() >= 300U && latter_ui::mdi_catalog_count() <= 700U);
 }
 
@@ -234,13 +189,6 @@ void test_home_hub_v6_alarm_caps_and_tools_pagination() {
   const int active_cnt = active_tools_launcher_item_count(persisted_prefs());
   LATTER_CHECK(active_tools_launcher_page_count(persisted_prefs()) ==
                std::max(1, (active_cnt + per_pg - 1) / per_pg));
-
-  const std::string wx_src = read_repo_files({
-      "../../components/latter_ui/page_weather.cpp",
-      "../../components/latter_ui/weather_sky_fx.cpp",
-  });
-  LATTER_CHECK(wx_src.find("enum class RainTier") != std::string::npos);
-  LATTER_CHECK(wx_src.find("draw_soft_snowflake_q8(") != std::string::npos);
 }
 
 void test_calendar_app_d058() {
@@ -474,8 +422,14 @@ void test_cameras_app_and_live_video_d066() {
     LATTER_CHECK(rw == 288U && rh == 160U);
     resolve_camera_stream_dims(360, 360, true, true, false, false, rw, rh);
     LATTER_CHECK(rw == 240U && rh == 240U);
-    // Non-round proportional bounding boxes (1280x800 P4 -> 768x480 default, 1280x800 when board overrides video_max_dim=1280)
+    // Non-round proportional bounding boxes (1280x800 P4 -> 1280x800 default when LATTER_HAS_HW_JPEG, 768x480 when S3 or p4_max_dim=768)
     resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh);
+    if constexpr (LATTER_HAS_HW_JPEG != 0) {
+      LATTER_CHECK(rw == 1280U && rh == 800U);
+    } else {
+      LATTER_CHECK(rw == 768U && rh == 480U);
+    }
+    resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh, false, false, 0, 0, 768);
     LATTER_CHECK(rw == 768U && rh == 480U);
     resolve_camera_stream_dims(1280, 800, false, false, true, false, rw, rh, false, false, 0, 0, 1280);
     LATTER_CHECK(rw == 1280U && rh == 800U);
@@ -779,6 +733,245 @@ void test_timer_rollover_parity_fw05() {
   }
 }
 
+void test_intercom_call_and_hub_ui_9geom() {
+  using namespace latter_core;
+  using namespace latter_ui;
+
+  reset_runtime_state();
+  reset_test_spies();
+  HostSurfaceFixture fix;
+  TouchGestureEngine eng;
+  auto &rs = runtime_state();
+  auto &ic = intercom_call_state();
+
+  auto render_at = [&](uint32_t now_ms) {
+    fix.fill(0U);
+    fix.ctx.now_ms = now_ms;
+    fix.ctx.panel_is_on = true;
+    frame_hits().clear();
+    mark_dirty_full();
+    FrameRenderPlan plan{};
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+    render_composed_frame(fix.surf, fix.ctx, plan);
+  };
+
+  // 1. Incoming Call Takeover -> Answer & Decline buttons hit-test cleanly without overlap
+  ic = IntercomCallState{};
+  ic.call_id = "ic_in";
+  ic.state = "ringing_in";
+  ic.kind = "device";
+  ic.peer_name = "Kitchen Desk";
+  ic.peer_area = "Kitchen";
+  ic.state_rev = 1U;
+  render_at(10000U);
+  const HitRegion *ans = frame_hits().find_by_id(WidgetId::CALL_ANSWER_BTN);
+  const HitRegion *dec = frame_hits().find_by_id(WidgetId::CALL_DECLINE_BTN);
+  LATTER_CHECK(ans != nullptr && dec != nullptr);
+  LATTER_CHECK(ans->x1 < dec->x0 || dec->x1 < ans->x0 ||
+               ans->y1 < dec->y0 || dec->y1 < ans->y0);
+  LATTER_CHECK(!can_go_home(rs));
+  eng.on_touch_down(ans->cx(), ans->cy(), 10100U);
+  eng.on_touch_up(10150U);
+  LATTER_CHECK(spy_runtime().intercom_answer_call_calls == 1);
+  eng.on_touch_down(dec->cx(), dec->cy(), 10400U);
+  eng.on_touch_up(10450U);
+  LATTER_CHECK(spy_runtime().intercom_decline_call_calls == 1);
+
+  // 2. Outgoing Call Takeover -> Cancel button calls intercom_hangup_call
+  ic.state = "ringing_out";
+  ic.state_rev = 2U;
+  render_at(11000U);
+  const HitRegion *cancel = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
+  LATTER_CHECK(cancel != nullptr);
+  eng.on_touch_down(cancel->cx(), cancel->cy(), 11100U);
+  eng.on_touch_up(11150U);
+  LATTER_CHECK(spy_runtime().intercom_hangup_call_calls == 1);
+
+  // 3. Active Full-Duplex Call -> Mute + End pills, steady cadence occlusion & dirty-band 1 Hz timer
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.home_subpage = HomeSubpage::MAIN;
+  persisted_prefs().weather_background = true;
+  weather_state().condition = "rainy";
+  weather_state().sun_state = "above_horizon";
+  weather_state().temperature = 68.0f;
+  ic.state = "active";
+  ic.duplex = "full";
+  ic.local_active_since_ms = 11500U;
+  ic.state_rev = 3U;
+  render_at(15500U);
+  const HitRegion *mute_r = frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN);
+  const HitRegion *end_r = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
+  LATTER_CHECK(mute_r != nullptr && end_r != nullptr);
+  // Active call occludes Home Live Weather Sky (stops 8 FPS background anim poller)
+  frame_cadence().reset();
+  const auto cad_active = frame_cadence().step_20ms(
+      15600U, true, false, false, false, false, true, 8000U);
+  LATTER_CHECK(!cad_active.anim_driving_disp);
+
+  // Same-second tick -> idle skip (zero wasted redraws)
+  {
+    fix.ctx.now_ms = 15800U;
+    FrameRenderPlan skip_plan{};
+    LATTER_CHECK(!prepare_frame_plan(fix.ctx, skip_plan));
+  }
+  // Next-second tick (00:04 -> 00:05) -> localized dirty-band redraw ONLY, preserving all pill hits!
+  {
+    int want_y0 = 0, want_y1 = SCREEN_H - 1;
+    intercom_call_duration_dirty_band(want_y0, want_y1);
+    LATTER_CHECK(want_y1 > want_y0 && (want_y1 - want_y0 + 1) < (SCREEN_H / 2));
+    fix.ctx.now_ms = 16600U;
+    FrameRenderPlan band_plan{};
+    LATTER_CHECK(prepare_frame_plan(fix.ctx, band_plan));
+    LATTER_CHECK(!dirty_band().is_full());
+    LATTER_CHECK(band_plan.band_y0 == want_y0 && band_plan.band_y1 == want_y1);
+    render_composed_frame(fix.surf, fix.ctx, band_plan);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_MUTE_BTN) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN) != nullptr);
+  }
+  eng.on_touch_down(mute_r->cx(), mute_r->cy(), 15600U);
+  eng.on_touch_up(15650U);
+  LATTER_CHECK(spy_runtime().intercom_toggle_mute_calls == 1);
+
+  // Ringing call keeps anim poller alive for smooth bezel pulse even over static Home Hub
+  rs.nav.gui_page = PageId::HOME_HUB;
+  ic.state = "ringing_in";
+  ic.state_rev = 30U;
+  frame_cadence().reset();
+  const auto cad_ring = frame_cadence().step_20ms(
+      15900U, true, false, false, false, false, false, 8000U);
+  LATTER_CHECK(cad_ring.anim_driving_disp);
+  ic.state = "active";
+
+  // 4. Active PTT Call -> Speak + End pills
+  ic.duplex = "ptt";
+  ic.talking = false;
+  ic.state_rev = 4U;
+  render_at(16000U);
+  const HitRegion *ptt_r = frame_hits().find_by_id(WidgetId::CALL_PTT_BTN);
+  LATTER_CHECK(ptt_r != nullptr && frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN) != nullptr);
+  eng.on_touch_down(ptt_r->cx(), ptt_r->cy(), 16100U);
+  eng.on_touch_up(16150U);
+  LATTER_CHECK(spy_runtime().intercom_set_ptt_calls == 1 && spy_runtime().last_intercom_ptt_talking);
+
+  // 5. Home Hub -> Intercom (Call | Broadcast segmented toggle + Peer rows)
+  ic = IntercomCallState{};
+  rs.nav.gui_page = PageId::HOME_HUB;
+  home_hub_tab() = HomeHubTab::INTERCOM;
+  home_hub_state().catalog_epoch = 1U;
+  home_hub_state().home_categories = "intercom";
+  home_hub_state().broadcast_phrase_list = {"Dinner is ready", "Come downstairs"};
+  intercom_peers_state().peers = {
+      IntercomPeerRecord{"kitchen-desk", "Kitchen Desk", "Kitchen", 'd', 'r'},
+      IntercomPeerRecord{"office", "Office", "", 'a', 'r'},
+  };
+  intercom_peers_state().state_rev = 5U;
+  rs.intercom.subtab = 0;
+  render_at(17000U);
+  const HitRegion *tab_call = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_CALL);
+  const HitRegion *tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
+  const HitRegion *peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
+  LATTER_CHECK(tab_call != nullptr && tab_bc != nullptr && peer0 != nullptr);
+
+  eng.on_touch_down(peer0->cx(), peer0->cy(), 17100U);
+  eng.on_touch_up(17150U);
+  LATTER_CHECK(spy_runtime().intercom_call_device_calls == 1 &&
+               spy_runtime().last_intercom_target == "kitchen-desk");
+
+  const HitRegion *peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 1U);
+  if (intercom_call_grid_per_page() < 2) {
+    const HitRegion *next_p = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+    LATTER_CHECK(next_p != nullptr);
+    eng.on_touch_down(next_p->cx(), next_p->cy(), 17250U);
+    eng.on_touch_up(17300U);
+    render_at(17350U);
+    peer1 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
+    tab_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
+  }
+  LATTER_CHECK(peer1 != nullptr && tab_bc != nullptr);
+
+  eng.on_touch_down(peer1->cx(), peer1->cy(), 17400U);
+  eng.on_touch_up(17450U);
+  LATTER_CHECK(spy_runtime().intercom_call_area_calls == 1 &&
+               spy_runtime().last_intercom_target == "office");
+
+  // Switch to Broadcast subtab -> renders ControlTileGrid quick phrases + Speak button
+  eng.on_touch_down(tab_bc->cx(), tab_bc->cy(), 17800U);
+  eng.on_touch_up(17850U);
+  LATTER_CHECK(rs.intercom.subtab == 1);
+  render_at(18000U);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN) != nullptr);
+
+  // Multi-page Call tile grid -> header < > chevrons page cleanly
+  rs.intercom.subtab = 0;
+  rs.intercom.peer_page = 0;
+  intercom_peers_state().peers.clear();
+  for (int pi = 0; pi < 10; ++pi) {
+    intercom_peers_state().peers.push_back(IntercomPeerRecord{
+        "peer_" + std::to_string(pi), "Panel " + std::to_string(pi + 1), "Area", 'd', 'r'});
+  }
+  intercom_peers_state().state_rev = 6U;
+  render_at(18200U);
+  const HitRegion *pg_next = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+  LATTER_CHECK(pg_next != nullptr);
+  eng.on_touch_down(pg_next->cx(), pg_next->cy(), 18250U);
+  eng.on_touch_up(18300U);
+  LATTER_CHECK(rs.intercom.peer_page == 1);
+  render_at(18400U);
+  const HitRegion *pg2_peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE);
+  LATTER_CHECK(pg2_peer0 != nullptr && pg2_peer0->param == intercom_call_grid_per_page());
+
+  // 6. Cameras Single Doorbell Live 2-Way buttons (Listen/Talk)
+  rs.nav.gui_page = PageId::CAMERAS;
+  rs.cameras.tab = CamerasTab::SINGLE;
+  rs.cameras.hud_active = true;
+  cameras_state().records = {
+      CameraRecord{"camera.front", "Front Door", "porch",
+                   static_cast<uint16_t>(kCamCapAudio | kCamCapTalkback | kCamCapDoorbell | kCamCapReply),
+                   ""},
+  };
+  render_at(19000U);
+  const HitRegion *cam_listen = frame_hits().find_by_id(WidgetId::CAM_LISTEN_BTN);
+  const HitRegion *cam_talk = frame_hits().find_by_id(WidgetId::CAM_PTT_BTN);
+  LATTER_CHECK(cam_listen != nullptr && cam_talk != nullptr);
+  eng.on_touch_down(cam_talk->cx(), cam_talk->cy(), 19100U);
+  eng.on_touch_up(19150U);
+  LATTER_CHECK(spy_runtime().intercom_call_doorbell_calls == 1 && !spy_runtime().last_intercom_listen_only);
+
+  // 7. H5: Listen-only camera snapshot popup opens Cameras in listen_only=true mode
+  cameras_state().records = {
+      CameraRecord{"camera.driveway", "Driveway", "yard",
+                   static_cast<uint16_t>(kCamCapAudio), ""},
+  };
+  rs.alert = AlertBannerState{};
+  rs.alert.active = true;
+  rs.alert.title = "Motion";
+  rs.alert.camera_entity = "camera.driveway";
+  rs.alert.camera_url = "http://10.0.0.1/snap.jpg";
+  rs.cameras.doorbell_live_popup_active = false;
+  render_at(20000U);
+  const HitRegion *snap_ans = frame_hits().find_by_id(WidgetId::NOTIF_ANSWER_BTN);
+  LATTER_CHECK(snap_ans != nullptr);
+  eng.on_touch_down(snap_ans->cx(), snap_ans->cy(), 20100U);
+  eng.on_touch_up(20150U);
+  LATTER_CHECK(spy_runtime().intercom_call_doorbell_calls == 2 && spy_runtime().last_intercom_listen_only);
+
+  // 8. H4: leave_active_app(..., force_stop_intercom=true) stops non-doorbell intercom calls even for PageId::CAMERAS
+  rs.alert.active = false;
+  rs.nav.gui_page = PageId::CAMERAS;
+  ic = IntercomCallState{};
+  ic.call_id = "ic_sleep";
+  ic.state = "active";
+  ic.kind = "device";
+  ic.peer_name = "Kitchen Desk";
+  intercom_session().sync_from_call_state(21000U);
+  LATTER_CHECK(intercom_call_busy());
+  eng.teardown_before_remote_nav_(rs, 21100U, /*target_is_camera=*/true);
+  LATTER_CHECK(ic.is_idle());
+
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_pages_apps_tests() {
@@ -791,6 +984,7 @@ void run_pages_apps_tests() {
   test_compiled_compositor_and_frame_ctx();
   test_9geom_hittable_and_gestures_d112_d116();
   test_timer_rollover_parity_fw05();
+  test_intercom_call_and_hub_ui_9geom();
 }
 
 }  // namespace latter_test

@@ -150,10 +150,7 @@ inline std::string_view bounded_cstr_sv(const char *buf, size_t cap) noexcept {
 }
 
 inline void write_bounded_cstr(char *dst, size_t cap, std::string_view sv) noexcept {
-  if (dst == nullptr || cap == 0U) return;
-  const size_t n = std::min(sv.size(), cap - 1U);
-  if (n > 0U) std::memcpy(dst, sv.data(), n);
-  dst[n] = '\0';
+  copy_bounded_cstr(dst, cap, sv);
 }
 
 inline std::string normalize_pref_text(PrefTextNorm norm, std::string_view sv) {

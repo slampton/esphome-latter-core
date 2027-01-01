@@ -659,8 +659,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
         touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
       int total_opts = 10;
       if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
-        std::string locs[kMaxCalendarLocations]{};
-        total_opts = 1 + parse_calendar_locations_catalog(calendar_state().locations_catalog, locs);
+        total_opts = 1 + touch_detail::count_calendar_locations_catalog(calendar_state().locations_catalog, 15);
       } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
         total_opts = std::max(1, collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr));
       } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {
@@ -678,10 +677,10 @@ bool TouchGestureEngine::handle_tap_time_cal_(
         if (opt_idx == 0) {
           rs.cal.draft_location.clear();
         } else {
-          std::string locs[kMaxCalendarLocations]{};
-          const int n_locs = parse_calendar_locations_catalog(calendar_state().locations_catalog, locs);
-          if (opt_idx - 1 < n_locs) {
-            rs.cal.draft_location = std::move(locs[opt_idx - 1]);
+          char loc_buf[128]{};
+          if (touch_detail::read_nth_calendar_location_catalog(
+                  calendar_state().locations_catalog, opt_idx - 1, loc_buf, sizeof(loc_buf), 15)) {
+            rs.cal.draft_location = loc_buf;
           }
         }
       } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
