@@ -16,104 +16,11 @@ namespace latter_core {
 // Versioned CRC-32 TLV Persisted Device Preferences (ESP-IDF NVS variable-length blob)
 // ==============================================================================
 static constexpr uint32_t kPersistedPrefsMagic = 0x4C505456U;  // "LPTV"
-static constexpr uint16_t kPersistedPrefsVersion = 1U;
+static constexpr uint16_t kPersistedPrefsVersion = 2U;
 static constexpr uint8_t kMaxAlarms = static_cast<uint8_t>(kLimitAlarmsMax);
 static constexpr const char *kPersistedPrefsNvsNamespace = "latter_prefs";
 static constexpr const char *kPersistedPrefsNvsKey = "prefs";
 
-enum class PrefKey : uint8_t {
-  WAKE_WORD_MODE = 0,
-  TAP_TO_WAKE = 1,
-  PICKUP_TO_WAKE = 2,
-  BATTERY_SCREEN_TIMEOUT = 3,
-  DOCKED_IDLE_TIMEOUT = 4,
-  BATTERY_HIBERNATE_TIMEOUT = 5,
-  SCREENSAVER_MODE = 6,
-  SCREENSAVER_STYLE = 7,
-  AUTO_BRIGHTNESS_MODE = 8,
-  MANUAL_BRIGHTNESS = 9,
-  DAY_BRIGHTNESS = 10,
-  NIGHT_BRIGHTNESS = 11,
-  DAY_START_HOUR = 12,
-  NIGHT_START_HOUR = 13,
-  ACCENT_COLOR = 14,
-  VA_VISUAL_PROFILE = 15,
-  START_SCREEN = 16,
-  CLOCK_FACE = 17,
-  TIME_FORMAT = 18,
-  WEATHER_BACKGROUND = 19,
-  HOME_SUN = 20,
-  HOME_MOON = 21,
-  WAKE_GREETING = 22,
-  ALBUM_ART_STYLE = 23,
-  MUSIC_OVERLAY_STYLE = 24,
-  ALBUM_SORT_ORDER = 25,
-  ARTIST_ALBUM_SORT_ORDER = 26,
-  PODCAST_SORT_ORDER = 27,
-  WW_SENS_OKAY_NABU = 28,
-  WW_SENS_HEY_JARVIS = 29,
-  WW_SENS_HEY_MYCROFT = 30,
-  WAKE_SCREEN_ON_ASSIST = 31,
-  ALERT_VOLUME = 32,
-  VOLUME_STEP_SIZE = 33,
-  GAME_SOUND_EFFECTS = 34,
-  BLE_BEACON_ENABLED = 35,
-  BLE_BEACON_MODE = 36,
-  HOME_SCREEN_ENABLED = 37,
-  RETURN_TO_HOME_TIMEOUT = 38,
-  HOME_CLOCK_TAP_ACTION = 39,
-  SHOW_UTC_CLOCK = 40,
-  WORLD_CLOCKS = 41,
-  ALARMS_SUMMARY = 42,
-  LOCAL_CLOCK_LABEL = 43,
-  TOOLS_ITEMS = 44,
-  GAMES_ITEMS = 45,
-  HOME_DATE_TAP_ACTION = 46,
-  CALENDAR_LOOKAHEAD_DAYS = 47,
-  CALENDAR_WEEK_START = 48,
-  BEDTIME_ACTIVE = 49,
-  BEDTIME_DISPLAY = 50,
-  BEDTIME_SCHEDULE = 51,
-  BEDTIME_START_HOUR = 52,
-  BEDTIME_END_HOUR = 53,
-  BEDTIME_BRIGHTNESS = 54,
-  CAMERA_DEFAULT_VIEW = 55,
-  CAMERA_CAROUSEL_INTERVAL = 56,
-  CAMERA_FRAMING = 57,
-  CAMERA_STREAM_MODE = 58,
-  CAMERA_DOORBELL_POPUP = 59,
-  SCREENSAVER_PHOTO_CLOCK = 60,
-  WEATHER_APP_BACKGROUND = 61,
-  DO_NOT_DISTURB = 62,
-  MUSIC_AUTO_OPEN = 63,
-  GLASS_STYLE = 64,
-  HOME_SHOW_DATE = 65,
-  HOME_SHOW_TIME = 66,
-  HOME_SHOW_WEATHER = 67,
-  HOME_WEATHER_TAP_ACTION = 68,
-  HOME_SHOW_BATTERY = 69,
-  SETTINGS_ACCESS_POLICY = 70,
-  BEDTIME_MUTE_WAKE_WORD = 71,
-  NOTIFY_WAKE_POLICY = 72,
-  DND_ALLOW_CRITICAL = 73,
-  SCREENSAVER_BRIGHTNESS = 74,
-  WALLPAPER_SCRIM = 75,
-  CALENDAR_DEFAULT_TAB = 76,
-  MUSIC_DEFAULT_TAB = 77,
-  CAMERA_HUD_TIMEOUT = 78,
-  SHOW_CLOCK_SECONDS = 79,
-  THEME_COLOR_HEX = 80,
-  WW_CUTOFF_OKAY_NABU = 81,
-  WW_CUTOFF_HEY_JARVIS = 82,
-  WW_CUTOFF_HEY_MYCROFT = 83,
-  SCREENSAVER_CLOCK_FACE = 84,
-  CLOCK_SHOW_WEATHER = 85,
-  CLOCK_SHOW_ALARM = 86,
-  NAV_BAR_OVERFLOW = 87,
-  SCREENSAVER_CAMERA_LAYOUT = 88,
-  SCREENSAVER_CAMERA_CLOCK = 89,
-  COUNT = 90,
-};
 static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 256U,
               "PrefKey::COUNT must remain < 256 to fit in 256-bit PrefMask.");
 
@@ -329,7 +236,7 @@ struct PersistedDevicePrefs {
   bool clock_show_alarm = kPrefDefaultClockShowAlarm;
   bool show_utc_clock = kPrefDefaultShowUtcClock;
   uint8_t calendar_default_tab = kPrefDefaultCalendarDefaultTabIdx;
-  uint8_t calendar_lookahead_days = static_cast<uint8_t>(kPrefDefaultCalendarLookaheadDays);
+  uint8_t calendar_lookahead_days = kPrefDefaultCalendarLookaheadDaysIdx;
   uint8_t calendar_week_start = kPrefDefaultCalendarWeekStartIdx;
 
   // Music & media
@@ -367,7 +274,7 @@ struct PersistedDevicePrefs {
   bool dnd_allow_critical = kPrefDefaultDndAllowCritical;
   uint8_t notify_wake_policy = kPrefDefaultNotifyWakePolicyIdx;
   uint8_t settings_access_policy = kPrefDefaultSettingsAccessPolicyIdx;
-  bool ble_beacon_enabled = false;         // Off until Latter enables native_ble_tracking
+  bool ble_beacon_enabled = false;         // Off until Latter pushes ble_beacon_enabled
   uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;
 
   // Fixed-width string buffers (sized directly from generated Protocol v1 wire limits)
@@ -508,6 +415,13 @@ struct PersistedDevicePrefs {
                    ? camera_carousel_interval
                    : kPrefDefaultCameraCarouselIntervalIdx];
   }
+  constexpr uint8_t calendar_lookahead_days_val() const noexcept {
+    constexpr uint8_t kDays[4] = {7U, 14U, 30U, 60U};
+    static_assert(kPrefOptsCalendarLookaheadDays.size() == 4U);
+    return kDays[(calendar_lookahead_days < kPrefOptsCalendarLookaheadDays.size())
+                     ? calendar_lookahead_days
+                     : kPrefDefaultCalendarLookaheadDaysIdx];
+  }
 };
 
 static_assert(std::is_standard_layout_v<PersistedDevicePrefs>,
@@ -526,7 +440,7 @@ struct DevicePrefsState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
   uint32_t last_effects = 0;
-  uint8_t weather_sim_condition = kPrefDefaultWeatherSimConditionIdx;  // Volatile; resets to "Live (Home Assistant)" on boot
+  uint8_t weather_sim_condition = kPrefDefaultWeatherSimConditionIdx;  // Volatile; resets to "live" on boot
   bool loaded = false;
   bool nvs_save_pending = false;
   uint32_t nvs_dirty_since_ms = 0;
@@ -546,15 +460,8 @@ inline PersistedDevicePrefs &persisted_prefs() noexcept {
 }
 
 inline constexpr uint8_t kStartScreenTimeAppIdx =
-    static_cast<uint8_t>(find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "Time App"));
-static_assert(kStartScreenTimeAppIdx == 2U, "Start screen Time App option index mismatch");
-
-inline constexpr uint8_t snap_calendar_lookahead_days(int v) noexcept {
-  if (v <= 10) return 7U;
-  if (v <= 21) return 14U;
-  if (v <= 45) return 30U;
-  return 60U;
-}
+    static_cast<uint8_t>(find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "time_app"));
+static_assert(kStartScreenTimeAppIdx == 2U, "Start screen time_app option index mismatch");
 
 template <size_t N>
 inline constexpr const char *pref_opt_cstr(const std::array<std::string_view, N> &opts,
@@ -576,7 +483,7 @@ inline const char *pref_bedtime_display_cstr(const PersistedDevicePrefs &p = per
 inline const char *pref_glass_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsGlassStyle, p.glass_style, kPrefDefaultGlassStyleIdx); }
 inline const char *effective_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs(),
                                                     bool manual_override = false) {
-  return (!manual_override && p.bedtime_active) ? "Clock Face" : pref_screensaver_style_cstr(p);
+  return (!manual_override && p.bedtime_active) ? "clock_face" : pref_screensaver_style_cstr(p);
 }
 
 inline constexpr bool is_hour_in_bedtime_window(uint8_t hour, uint8_t start_h, uint8_t end_h) noexcept {
@@ -708,9 +615,6 @@ struct ActiveBrightnessTarget {
   const char *context_label{"Manual"};  // "Bedtime", "Manual", "Auto · Day", "Auto · Night", "Ambient", "Ambient · Override"
 };
 
-
-bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct);
-
 inline ActiveBrightnessTarget resolve_active_brightness_target(
     const PersistedDevicePrefs &prefs,
     std::string_view sun_state,
@@ -791,7 +695,6 @@ inline const char *pref_time_format_cstr(const PersistedDevicePrefs &p = persist
 inline const char *pref_home_clock_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeClockTapAction, p.home_clock_tap_action, kPrefDefaultHomeClockTapActionIdx); }
 inline const char *pref_home_date_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeDateTapAction, p.home_date_tap_action, kPrefDefaultHomeDateTapActionIdx); }
 inline const char *pref_home_weather_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeWeatherTapAction, p.home_weather_tap_action, kPrefDefaultHomeWeatherTapActionIdx); }
-inline const char *pref_calendar_week_start_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarWeekStart, p.calendar_week_start, kPrefDefaultCalendarWeekStartIdx); }
 inline const char *pref_album_art_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAlbumArtStyle, p.album_art_style, kPrefDefaultAlbumArtStyleIdx); }
 inline const char *pref_music_overlay_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicOverlayStyle, p.music_overlay_style, kPrefDefaultMusicOverlayStyleIdx); }
 inline const char *pref_music_auto_open_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicAutoOpen, p.music_auto_open, kPrefDefaultMusicAutoOpenIdx); }
@@ -801,19 +704,7 @@ inline const char *pref_podcast_sort_order_cstr(const PersistedDevicePrefs &p = 
 inline const char *pref_ww_sens_cstr(uint8_t idx) { return pref_opt_cstr(kPrefOptsWwSensOkayNabu, idx, kPrefDefaultWwSensOkayNabuIdx); }
 inline const char *pref_ble_beacon_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBleBeaconMode, p.ble_beacon_mode, kPrefDefaultBleBeaconModeIdx); }
 inline const char *pref_weather_sim_cstr(const DevicePrefsState &st = device_prefs_state()) { return pref_opt_cstr(kPrefOptsWeatherSimCondition, st.weather_sim_condition, kPrefDefaultWeatherSimConditionIdx); }
-inline const char *pref_camera_default_view_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraDefaultView, p.camera_default_view, kPrefDefaultCameraDefaultViewIdx); }
-inline const char *pref_camera_carousel_interval_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraCarouselInterval, p.camera_carousel_interval, kPrefDefaultCameraCarouselIntervalIdx); }
-inline const char *pref_camera_framing_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraFraming, p.camera_framing, kPrefDefaultCameraFramingIdx); }
-inline const char *pref_camera_stream_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraStreamMode, p.camera_stream_mode, kPrefDefaultCameraStreamModeIdx); }
-inline const char *pref_camera_doorbell_popup_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraDoorbellPopup, p.camera_doorbell_popup, kPrefDefaultCameraDoorbellPopupIdx); }
-inline const char *pref_settings_access_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsSettingsAccessPolicy, p.settings_access_policy, kPrefDefaultSettingsAccessPolicyIdx); }
-inline const char *pref_notify_wake_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNotifyWakePolicy, p.notify_wake_policy, kPrefDefaultNotifyWakePolicyIdx); }
-inline const char *pref_wallpaper_scrim_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWallpaperScrim, p.wallpaper_scrim, kPrefDefaultWallpaperScrimIdx); }
-inline const char *pref_calendar_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarDefaultTab, p.calendar_default_tab, kPrefDefaultCalendarDefaultTabIdx); }
-inline const char *pref_music_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicDefaultTab, p.music_default_tab, kPrefDefaultMusicDefaultTabIdx); }
-inline const char *pref_camera_hud_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraHudTimeout, p.camera_hud_timeout, kPrefDefaultCameraHudTimeoutIdx); }
 inline const char *pref_nav_bar_overflow_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNavBarOverflow, p.nav_bar_overflow, kPrefDefaultNavBarOverflowIdx); }
-inline const char *pref_screensaver_camera_layout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverCameraLayout, p.screensaver_camera_layout, kPrefDefaultScreensaverCameraLayoutIdx); }
 
 
 inline constexpr const char *const kCanonicalToolsItemTokens[6] = {
@@ -888,160 +779,25 @@ inline std::string_view effective_games_items_sv(const PersistedDevicePrefs &p =
 }
 
 
+void clamp_prefs_to_capabilities_for_traits(PersistedDevicePrefs &p,
+                                            bool has_hw_jpeg,
+                                            bool has_imu,
+                                            bool is_stationary,
+                                            bool has_battery,
+                                            bool has_games);
+
 inline void clamp_prefs_to_capabilities(PersistedDevicePrefs &p = persisted_prefs()) {
-  auto clamp_opt = []<size_t N>(uint8_t &slot, const std::array<std::string_view, N> &opts,
-                                uint8_t def_idx) noexcept {
-    if (slot >= opts.size()) slot = def_idx;
-  };
-  auto clamp_num = [](uint8_t &slot, DevicePrefsField field, int32_t lo, int32_t hi) noexcept {
-    if (const auto *spec = find_pref_contract(field)) {
-      slot = static_cast<uint8_t>(clamp_pref_number(*spec, static_cast<int32_t>(slot)));
-    } else {
-      slot = static_cast<uint8_t>(std::clamp<int32_t>(slot, lo, hi));
-    }
-  };
-  auto clamp_hour = [](uint8_t &slot, int32_t max_h, int32_t def_h) noexcept {
-    if (slot > static_cast<uint8_t>(max_h)) slot = static_cast<uint8_t>(def_h);
-  };
-
-  clamp_opt(p.wake_word_mode, kPrefOptsWakeWordMode, kPrefDefaultWakeWordModeIdx);
-  clamp_opt(p.tap_to_wake, kPrefOptsTapToWake, kPrefDefaultTapToWakeIdx);
-  clamp_opt(p.pickup_to_wake, kPrefOptsPickupToWake, kPrefDefaultPickupToWakeIdx);
-  clamp_opt(p.battery_screen_timeout, kPrefOptsBatteryScreenTimeout, kPrefDefaultBatteryScreenTimeoutIdx);
-  clamp_opt(p.docked_idle_timeout, kPrefOptsDockedIdleTimeout, kPrefDefaultDockedIdleTimeoutIdx);
-  clamp_opt(p.battery_hibernate_timeout, kPrefOptsBatteryHibernateTimeout, kPrefDefaultBatteryHibernateTimeoutIdx);
-  clamp_opt(p.screensaver_mode, kPrefOptsScreensaverMode, kPrefDefaultScreensaverModeIdx);
-  clamp_opt(p.screensaver_style, kPrefOptsScreensaverStyle, kPrefDefaultScreensaverStyleIdx);
-  clamp_opt(p.screensaver_clock_face, kPrefOptsScreensaverClockFace, kPrefDefaultScreensaverClockFaceIdx);
-  clamp_opt(p.auto_brightness_mode, kPrefOptsAutoBrightnessMode, kPrefDefaultAutoBrightnessModeIdx);
-  clamp_num(p.manual_brightness, DevicePrefsField::MANUAL_BRIGHTNESS, kPrefMinManualBrightness, kPrefMaxManualBrightness);
-  clamp_num(p.day_brightness, DevicePrefsField::DAY_BRIGHTNESS, kPrefMinDayBrightness, kPrefMaxDayBrightness);
-  clamp_num(p.night_brightness, DevicePrefsField::NIGHT_BRIGHTNESS, kPrefMinNightBrightness, kPrefMaxNightBrightness);
-  clamp_num(p.bedtime_brightness, DevicePrefsField::BEDTIME_BRIGHTNESS, kPrefMinBedtimeBrightness, kPrefMaxBedtimeBrightness);
-  clamp_hour(p.day_start_hour, kPrefMaxDayStartHour, kPrefDefaultDayStartHour);
-  clamp_hour(p.night_start_hour, kPrefMaxNightStartHour, kPrefDefaultNightStartHour);
-  clamp_opt(p.accent_color, kPrefOptsAccentColor, kPrefDefaultAccentColorIdx);
-  clamp_opt(p.va_visual_profile, kPrefOptsVaVisualProfile, kPrefDefaultVaVisualProfileIdx);
-  clamp_opt(p.start_screen, kPrefOptsStartScreen, kPrefDefaultStartScreenIdx);
-  if (!p.home_screen_enabled && p.start_screen == kPrefDefaultStartScreenIdx) {
-    p.start_screen = kStartScreenTimeAppIdx;  // Single-app mode cannot start on Home -> Time App
-  }
-  clamp_opt(p.return_to_home_timeout, kPrefOptsReturnToHomeTimeout, kPrefDefaultReturnToHomeTimeoutIdx);
-  clamp_opt(p.clock_face, kPrefOptsClockFace, kPrefDefaultClockFaceIdx);
-  clamp_opt(p.time_format, kPrefOptsTimeFormat, kPrefDefaultTimeFormatIdx);
-  clamp_opt(p.home_clock_tap_action, kPrefOptsHomeClockTapAction, kPrefDefaultHomeClockTapActionIdx);
-  clamp_opt(p.home_date_tap_action, kPrefOptsHomeDateTapAction, kPrefDefaultHomeDateTapActionIdx);
-  clamp_opt(p.home_weather_tap_action, kPrefOptsHomeWeatherTapAction, kPrefDefaultHomeWeatherTapActionIdx);
-  p.calendar_lookahead_days = snap_calendar_lookahead_days(p.calendar_lookahead_days);
-  clamp_opt(p.calendar_week_start, kPrefOptsCalendarWeekStart, kPrefDefaultCalendarWeekStartIdx);
-  clamp_opt(p.bedtime_display, kPrefOptsBedtimeDisplay, kPrefDefaultBedtimeDisplayIdx);
-  clamp_hour(p.bedtime_start_hour, kPrefMaxBedtimeStartHour, kPrefDefaultBedtimeStartHour);
-  clamp_hour(p.bedtime_end_hour, kPrefMaxBedtimeEndHour, kPrefDefaultBedtimeEndHour);
-  p.local_clock_label[sizeof(p.local_clock_label) - 1] = '\0';
-  p.world_clocks_spec[sizeof(p.world_clocks_spec) - 1] = '\0';
-  p.tools_items[sizeof(p.tools_items) - 1] = '\0';
-  p.games_items[sizeof(p.games_items) - 1] = '\0';
-  copy_bounded_cstr(p.tools_items, normalize_tools_items_csv(p.tools_items));
-  copy_bounded_cstr(p.games_items, normalize_games_items_csv(p.games_items));
-  clamp_opt(p.album_art_style, kPrefOptsAlbumArtStyle, kPrefDefaultAlbumArtStyleIdx);
-  clamp_opt(p.music_overlay_style, kPrefOptsMusicOverlayStyle, kPrefDefaultMusicOverlayStyleIdx);
-  clamp_opt(p.music_auto_open, kPrefOptsMusicAutoOpen, kPrefDefaultMusicAutoOpenIdx);
-  clamp_opt(p.album_sort_order, kPrefOptsAlbumSortOrder, kPrefDefaultAlbumSortOrderIdx);
-  clamp_opt(p.artist_album_sort_order, kPrefOptsArtistAlbumSortOrder, kPrefDefaultArtistAlbumSortOrderIdx);
-  clamp_opt(p.podcast_sort_order, kPrefOptsPodcastSortOrder, kPrefDefaultPodcastSortOrderIdx);
-  clamp_opt(p.ww_sens_okay_nabu, kPrefOptsWwSensOkayNabu, kPrefDefaultWwSensOkayNabuIdx);
-  clamp_opt(p.ww_sens_hey_jarvis, kPrefOptsWwSensHeyJarvis, kPrefDefaultWwSensHeyJarvisIdx);
-  clamp_opt(p.ww_sens_hey_mycroft, kPrefOptsWwSensHeyMycroft, kPrefDefaultWwSensHeyMycroftIdx);
-  clamp_num(p.ww_cutoff_okay_nabu, DevicePrefsField::WW_CUTOFF_OKAY_NABU, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu);
-  clamp_num(p.ww_cutoff_hey_jarvis, DevicePrefsField::WW_CUTOFF_HEY_JARVIS, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis);
-  clamp_num(p.ww_cutoff_hey_mycroft, DevicePrefsField::WW_CUTOFF_HEY_MYCROFT, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft);
-  clamp_num(p.alert_volume, DevicePrefsField::ALERT_VOLUME, kPrefMinAlertVolume, kPrefMaxAlertVolume);
-  clamp_num(p.volume_step_size, DevicePrefsField::VOLUME_STEP_SIZE, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize);
-  p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 0, 100));
-  clamp_opt(p.ble_beacon_mode, kPrefOptsBleBeaconMode, kPrefDefaultBleBeaconModeIdx);
-  clamp_opt(p.camera_default_view, kPrefOptsCameraDefaultView, kPrefDefaultCameraDefaultViewIdx);
-  clamp_opt(p.camera_carousel_interval, kPrefOptsCameraCarouselInterval, kPrefDefaultCameraCarouselIntervalIdx);
-  clamp_opt(p.camera_framing, kPrefOptsCameraFraming, kPrefDefaultCameraFramingIdx);
-  clamp_opt(p.camera_stream_mode, kPrefOptsCameraStreamMode, kPrefDefaultCameraStreamModeIdx);
-  clamp_opt(p.camera_doorbell_popup, kPrefOptsCameraDoorbellPopup, kPrefDefaultCameraDoorbellPopupIdx);
-  clamp_opt(p.glass_style, kPrefOptsGlassStyle, kPrefDefaultGlassStyleIdx);
-  clamp_opt(p.settings_access_policy, kPrefOptsSettingsAccessPolicy, kPrefDefaultSettingsAccessPolicyIdx);
-  clamp_opt(p.notify_wake_policy, kPrefOptsNotifyWakePolicy, kPrefDefaultNotifyWakePolicyIdx);
-  p.screensaver_brightness = p.screensaver_brightness_pct();
-  clamp_opt(p.wallpaper_scrim, kPrefOptsWallpaperScrim, kPrefDefaultWallpaperScrimIdx);
-  clamp_opt(p.calendar_default_tab, kPrefOptsCalendarDefaultTab, kPrefDefaultCalendarDefaultTabIdx);
-  clamp_opt(p.music_default_tab, kPrefOptsMusicDefaultTab, kPrefDefaultMusicDefaultTabIdx);
-  clamp_opt(p.camera_hud_timeout, kPrefOptsCameraHudTimeout, kPrefDefaultCameraHudTimeoutIdx);
-  clamp_opt(p.nav_bar_overflow, kPrefOptsNavBarOverflow, kPrefDefaultNavBarOverflowIdx);
-  clamp_opt(p.screensaver_camera_layout, kPrefOptsScreensaverCameraLayout, kPrefDefaultScreensaverCameraLayoutIdx);
-#if !LATTER_HAS_HW_JPEG
-  constexpr uint8_t kDoorbellSnapshotIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsCameraDoorbellPopup}, "Snapshot"));
-  p.camera_doorbell_popup = kDoorbellSnapshotIdx;  // Live Video doorbell popup requires hardware JPEG decode
-#endif
-#if !LATTER_HAS_IMU || LATTER_IS_STATIONARY
-  constexpr uint8_t kPickupDisabledIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsPickupToWake}, "Disabled"));
-  p.pickup_to_wake = kPickupDisabledIdx;  // Disabled
-#endif
-#if !LATTER_HAS_BATTERY || LATTER_IS_STATIONARY
-  constexpr uint8_t kHibernateDisabledIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, "Disabled"));
-  p.battery_hibernate_timeout = kHibernateDisabledIdx;  // Disabled
-#endif
-#if !LATTER_HAS_GAMES
-  constexpr uint8_t kGamesStartIdx = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "Games"));
-  if (p.start_screen == kGamesStartIdx) {
-    p.start_screen = kPrefDefaultStartScreenIdx;
-  }
-#endif
+  clamp_prefs_to_capabilities_for_traits(p,
+                                         LATTER_HAS_HW_JPEG != 0,
+                                         LATTER_HAS_IMU != 0,
+                                         LATTER_IS_STATIONARY != 0,
+                                         LATTER_HAS_BATTERY != 0,
+                                         LATTER_HAS_GAMES != 0);
 }
 
-inline void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,
-                                                    bool is_wearable, bool is_round_display,
-                                                    bool has_battery) noexcept {
-  p.clock_face = kPrefDefaultClockFaceIdx;  // Unified Clock Face Engine (D-105): all 8 faces supported on all panel shapes
-  if (is_stationary) {
-    p.wake_word_mode = 1;
-    p.tap_to_wake = 0;
-    p.pickup_to_wake = 2;
-    p.battery_screen_timeout = 5;
-    p.docked_idle_timeout = 6;
-    p.battery_hibernate_timeout = 4;
-    p.ble_beacon_mode = 0;
-    p.screensaver_mode = 2;  // "Never"
-  } else if (is_wearable) {
-    p.wake_word_mode = 0;
-    p.tap_to_wake = 1;
-    p.pickup_to_wake = 0;
-    p.battery_screen_timeout = 1;
-    p.docked_idle_timeout = 3;
-    p.battery_hibernate_timeout = 2;
-    p.ble_beacon_mode = 1;
-    p.screensaver_mode = 0;  // "Docked Only"
-    p.day_brightness = 70;
-    p.night_brightness = 15;
-  } else if (is_round_display && has_battery) {
-    p.wake_word_mode = 0;
-    p.tap_to_wake = 2;
-    p.pickup_to_wake = 2;
-    p.battery_screen_timeout = 2;
-    p.docked_idle_timeout = 3;
-    p.battery_hibernate_timeout = 2;
-    p.ble_beacon_mode = 1;
-    p.screensaver_mode = 0;  // "Docked Only"
-  } else {
-    p.wake_word_mode = 0;
-    p.tap_to_wake = 0;
-    p.pickup_to_wake = 0;
-    p.battery_screen_timeout = 2;
-    p.docked_idle_timeout = 3;
-    p.battery_hibernate_timeout = 3;
-    p.ble_beacon_mode = 1;
-    p.screensaver_mode = 0;  // "Docked Only"
-  }
-}
+void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p, bool is_stationary,
+                                             bool is_wearable, bool is_round_display,
+                                             bool has_battery) noexcept;
 
 inline void seed_hardware_sleep_defaults(PersistedDevicePrefs &p) {
   seed_hardware_sleep_defaults_for_traits(p, LATTER_IS_STATIONARY != 0, LATTER_IS_WEARABLE != 0,
@@ -1073,7 +829,6 @@ inline uint32_t stamp_local_pref_dirty(PrefMask mask,
 }
 
 
-uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept;
 uint32_t persisted_prefs_write_count() noexcept;
 void reset_persisted_prefs_nvs_for_test();
 bool load_persisted_prefs();
@@ -1098,144 +853,6 @@ bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len);
 #ifndef USE_ESP32
 void nvs_clear_private_blobs_for_test();
 #endif
-
-inline constexpr std::array<DevicePrefsField, static_cast<size_t>(PrefKey::COUNT)> kPrefKeyDeviceFields = {{
-    DevicePrefsField::WAKE_WORD_MODE,
-    DevicePrefsField::TAP_TO_WAKE,
-    DevicePrefsField::PICKUP_TO_WAKE,
-    DevicePrefsField::BATTERY_SCREEN_TIMEOUT,
-    DevicePrefsField::DOCKED_IDLE_TIMEOUT,
-    DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT,
-    DevicePrefsField::SCREENSAVER_MODE,
-    DevicePrefsField::SCREENSAVER_STYLE,
-    DevicePrefsField::AUTO_BRIGHTNESS_MODE,
-    DevicePrefsField::MANUAL_BRIGHTNESS,
-    DevicePrefsField::DAY_BRIGHTNESS,
-    DevicePrefsField::NIGHT_BRIGHTNESS,
-    DevicePrefsField::DAY_START_HOUR,
-    DevicePrefsField::NIGHT_START_HOUR,
-    DevicePrefsField::ACCENT_COLOR,
-    DevicePrefsField::VA_VISUAL_PROFILE,
-    DevicePrefsField::START_SCREEN,
-    DevicePrefsField::CLOCK_FACE,
-    DevicePrefsField::TIME_FORMAT,
-    DevicePrefsField::WEATHER_BACKGROUND,
-    DevicePrefsField::HOME_SUN,
-    DevicePrefsField::HOME_MOON,
-    DevicePrefsField::WAKE_GREETING,
-    DevicePrefsField::ALBUM_ART_STYLE,
-    DevicePrefsField::MUSIC_OVERLAY_STYLE,
-    DevicePrefsField::ALBUM_SORT_ORDER,
-    DevicePrefsField::ARTIST_ALBUM_SORT_ORDER,
-    DevicePrefsField::PODCAST_SORT_ORDER,
-    DevicePrefsField::WW_SENS_OKAY_NABU,
-    DevicePrefsField::WW_SENS_HEY_JARVIS,
-    DevicePrefsField::WW_SENS_HEY_MYCROFT,
-    DevicePrefsField::WAKE_SCREEN_ON_ASSIST,
-    DevicePrefsField::ALERT_VOLUME,
-    DevicePrefsField::VOLUME_STEP_SIZE,
-    DevicePrefsField::GAME_SOUND_EFFECTS,
-    DevicePrefsField::BLE_BEACON_ENABLED,
-    DevicePrefsField::BLE_BEACON_MODE,
-    DevicePrefsField::HOME_SCREEN_ENABLED,
-    DevicePrefsField::RETURN_TO_HOME_TIMEOUT,
-    DevicePrefsField::HOME_CLOCK_TAP_ACTION,
-    DevicePrefsField::SHOW_UTC_CLOCK,
-    DevicePrefsField::WORLD_CLOCKS,
-    DevicePrefsField::ALARMS_SUMMARY,
-    DevicePrefsField::LOCAL_CLOCK_LABEL,
-    DevicePrefsField::TOOLS_ITEMS,
-    DevicePrefsField::GAMES_ITEMS,
-    DevicePrefsField::HOME_DATE_TAP_ACTION,
-    DevicePrefsField::CALENDAR_LOOKAHEAD_DAYS,
-    DevicePrefsField::CALENDAR_WEEK_START,
-    DevicePrefsField::BEDTIME_ACTIVE,
-    DevicePrefsField::BEDTIME_DISPLAY,
-    DevicePrefsField::BEDTIME_SCHEDULE,
-    DevicePrefsField::BEDTIME_START_HOUR,
-    DevicePrefsField::BEDTIME_END_HOUR,
-    DevicePrefsField::BEDTIME_BRIGHTNESS,
-    DevicePrefsField::CAMERA_DEFAULT_VIEW,
-    DevicePrefsField::CAMERA_CAROUSEL_INTERVAL,
-    DevicePrefsField::CAMERA_FRAMING,
-    DevicePrefsField::CAMERA_STREAM_MODE,
-    DevicePrefsField::CAMERA_DOORBELL_POPUP,
-    DevicePrefsField::SCREENSAVER_PHOTO_CLOCK,
-    DevicePrefsField::WEATHER_APP_BACKGROUND,
-    DevicePrefsField::DO_NOT_DISTURB,
-    DevicePrefsField::MUSIC_AUTO_OPEN,
-    DevicePrefsField::GLASS_STYLE,
-    DevicePrefsField::HOME_SHOW_DATE,
-    DevicePrefsField::HOME_SHOW_TIME,
-    DevicePrefsField::HOME_SHOW_WEATHER,
-    DevicePrefsField::HOME_WEATHER_TAP_ACTION,
-    DevicePrefsField::HOME_SHOW_BATTERY,
-    DevicePrefsField::SETTINGS_ACCESS_POLICY,
-    DevicePrefsField::BEDTIME_MUTE_WAKE_WORD,
-    DevicePrefsField::NOTIFY_WAKE_POLICY,
-    DevicePrefsField::DND_ALLOW_CRITICAL,
-    DevicePrefsField::SCREENSAVER_BRIGHTNESS,
-    DevicePrefsField::WALLPAPER_SCRIM,
-    DevicePrefsField::CALENDAR_DEFAULT_TAB,
-    DevicePrefsField::MUSIC_DEFAULT_TAB,
-    DevicePrefsField::CAMERA_HUD_TIMEOUT,
-    DevicePrefsField::SHOW_CLOCK_SECONDS,
-    DevicePrefsField::THEME_COLOR_HEX,
-    DevicePrefsField::WW_CUTOFF_OKAY_NABU,
-    DevicePrefsField::WW_CUTOFF_HEY_JARVIS,
-    DevicePrefsField::WW_CUTOFF_HEY_MYCROFT,
-    DevicePrefsField::SCREENSAVER_CLOCK_FACE,
-    DevicePrefsField::CLOCK_SHOW_WEATHER,
-    DevicePrefsField::CLOCK_SHOW_ALARM,
-    DevicePrefsField::NAV_BAR_OVERFLOW,
-    DevicePrefsField::SCREENSAVER_CAMERA_LAYOUT,
-    DevicePrefsField::SCREENSAVER_CAMERA_CLOCK,
-}};
-
-inline constexpr const char *pref_key_name(PrefKey key) noexcept {
-  const size_t idx = static_cast<size_t>(key);
-  if (idx >= kPrefKeyDeviceFields.size()) return "";
-  if (key == PrefKey::BLE_BEACON_ENABLED) return "ble_beacon_enabled";
-  if (key == PrefKey::TOOLS_ITEMS) return "tools_items";
-  if (key == PrefKey::GAMES_ITEMS) return "games_items";
-  if (key == PrefKey::THEME_COLOR_HEX) return "theme_color_hex";
-  const DevicePrefsField field = kPrefKeyDeviceFields[idx];
-  for (const auto &spec : kPrefContractSpecs) {
-    if (spec.field == field) return spec.key.empty() ? "" : spec.key.data();
-  }
-  return "";
-}
-static_assert(std::string_view(pref_key_name(PrefKey::WAKE_WORD_MODE)) == "wake_word_mode");
-static_assert(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
-static_assert(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
-static_assert(std::string_view(pref_key_name(PrefKey::GAMES_ITEMS)) == "games_items");
-static_assert(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
-static_assert(std::string_view(pref_key_name(PrefKey::GLASS_STYLE)) == "glass_style");
-static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_DATE)) == "home_show_date");
-static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_TIME)) == "home_show_time");
-static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_WEATHER)) == "home_show_weather");
-static_assert(std::string_view(pref_key_name(PrefKey::HOME_WEATHER_TAP_ACTION)) == "home_weather_tap_action");
-static_assert(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
-static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_OKAY_NABU)) == "ww_cutoff_okay_nabu");
-static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_JARVIS)) == "ww_cutoff_hey_jarvis");
-static_assert(std::string_view(pref_key_name(PrefKey::WW_CUTOFF_HEY_MYCROFT)) == "ww_cutoff_hey_mycroft");
-static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CLOCK_FACE)) == "screensaver_clock_face");
-static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_WEATHER)) == "clock_show_weather");
-static_assert(std::string_view(pref_key_name(PrefKey::CLOCK_SHOW_ALARM)) == "clock_show_alarm");
-static_assert(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
-static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_LAYOUT)) == "screensaver_camera_layout");
-static_assert(std::string_view(pref_key_name(PrefKey::SCREENSAVER_CAMERA_CLOCK)) == "screensaver_camera_clock");
-inline constexpr bool find_pref_key_by_name(std::string_view name, PrefKey &out_key) noexcept {
-  if (name.empty()) return false;
-  for (uint8_t idx = 0U; idx < static_cast<uint8_t>(PrefKey::COUNT); ++idx) {
-    const PrefKey k = static_cast<PrefKey>(idx);
-    if (std::string_view(pref_key_name(k)) == name) {
-      out_key = k;
-      return true;
-    }
-  }
-  return false;
-}
 
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,

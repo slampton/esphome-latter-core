@@ -608,13 +608,13 @@ inline void apply_effective_theme_preset(const latter_core::DeviceRuntimeState &
     }
   }
   const std::string_view p(latter_core::pref_accent_color_cstr(prefs));
-  if (p == "Custom") {
+  if (p == "custom") {
     out_primary = static_cast<ColorT>(rgb24_to_ui_color(prefs.custom_theme_rgb));
-  } else if (p == "Pink") {
+  } else if (p == "pink") {
     out_primary = ColorT{168, 120, 132};
-  } else if (p == "Green") {
+  } else if (p == "green") {
     out_primary = ColorT{66, 116, 83};
-  } else if (p == "Blue") {
+  } else if (p == "blue") {
     out_primary = ColorT{69, 110, 138};
   } else {
     out_primary = ColorT{107, 142, 158};

@@ -51,7 +51,6 @@ void emit_device_telemetry_impl(std::string_view link_json,
                                 bool profiler_on);
 void emit_display_state_impl(int power_state,
                              int brightness_pct,
-                             bool screensaver_active,
                              bool remote_active = false);
 int emit_music_browse_impl(std::string_view mode,
                            int page,
@@ -184,12 +183,11 @@ inline void emit_device_telemetry(std::string_view link_json,
       psram_min_kb, ble_active, profiler_on);
 }
 
-// 1c. display_state (screen light, screensaver & active Remote session sync)
+// 1c. display_state (screen light & active Remote session sync)
 inline void emit_display_state(int power_state,
                                int brightness_pct,
-                               bool screensaver_active,
                                bool remote_active = false) {
-  detail::emit_display_state_impl(power_state, brightness_pct, screensaver_active, remote_active);
+  detail::emit_display_state_impl(power_state, brightness_pct, remote_active);
 }
 
 // 2. music_browse (wires MediaState::last_speaker by default when last_speaker is omitted)

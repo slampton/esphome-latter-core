@@ -297,9 +297,9 @@ inline bool radio_boost_active(uint32_t now_ms) {
 }
 
 inline int beacon_mode_index(const std::string &opt) {
-  if (opt == "Always") return 2;
-  if (opt == "Handheld + Screen Off") return 1;
-  return 0;  // "Handheld Only"
+  if (opt == "always") return 2;
+  if (opt == "handheld_screen_off") return 1;
+  return 0;  // "handheld_only"
 }
 
 inline constexpr uint32_t kHaConnectWaitMs = 30000U;

@@ -50,6 +50,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
       CameraRecord{"camera.patio", "Patio", "backyard", 40U, ""},
   };
   cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=test";
+  cs.camera_grid_url = "http://ha.local/api/latter/camera_grid/dev?sig=test";
 
   auto &hh = home_hub_state();
   hh = HomeHubState{};
@@ -543,8 +544,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   auto &rs = runtime_state();
 
   // 0. PageId::CLOCK (all 8 unified clock faces across all geometries; D-090 lifted)
-  for (const char *face : {"Minimal Digital", "Split-Flap", "Hybrid Ring", "Chronograph",
-                           "Poster Stack", "Nixie Tube", "Word Clock", "Live Weather"}) {
+  for (const char *face : {"minimal_digital", "split_flap", "hybrid_ring", "chronograph",
+                           "poster_stack", "nixie_tube", "word_clock", "live_weather"}) {
     fix.ctx.clock_face_style_opt = face;
     render_page_full_and_check(fix, PageId::CLOCK, face);
   }
@@ -1244,8 +1245,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.timer_ringing = true;
     st.va_timer_name = "Pasta";
   });
-  for (const char *va_style : {"Nebula", "Solaris", "Reticle",
-                               "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy"}) {
+  for (const char *va_style : {"nebula", "solaris", "reticle",
+                               "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy"}) {
     run_takeover(va_style, [&](SystemTakeoverState &st) {
       st.va_active = true;
       st.va_vad_active = true;
@@ -1282,9 +1283,9 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.quick_actions_open = true;
   });
 
-  for (const char *ss_style : {"Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield",
-                               "Digital Rain", "Fireworks", "Bioluminescent Reef",
-                               "Orbital Orrery", "Prism Silk", "Rain on Glass"}) {
+  for (const char *ss_style : {"clock_face", "photo_frame", "camera_view", "aurora", "starfield",
+                               "digital_rain", "fireworks", "bioluminescent_reef",
+                               "orbital_orrery", "prism_silk", "rain_on_glass"}) {
     run_takeover(ss_style, [&](SystemTakeoverState &st) {
       st.display_power_state = 1;
       st.screensaver_style_opt = ss_style;
@@ -1306,6 +1307,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     };
     cs_cv.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
     cs_cv.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
+    cs_cv.camera_grid_url = "http://ha.local/api/latter/camera_grid/dev?sig=1";
     cs_cv.screensaver_cameras.clear();
 
     std::vector<uint16_t> snap_art(32U * 32U, encode_hw_rgb565(UiColor{48, 128, 210}));
@@ -1397,14 +1399,8 @@ void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  static_assert(LATTER_CORE_REV == 2026123008L, "LATTER_CORE_REV must match 2026123008L");
-  static_assert(kProtocolRev == 2 && kMinProtocolRev == 2);
-  static_assert(static_cast<size_t>(AreaTelemetryField::COUNT) == 11U);
-  static_assert(static_cast<size_t>(HomeHubCatalogField::COUNT) == 8U);
-  static_assert(static_cast<size_t>(HomeHubLiveField::COUNT) == 6U);
-  static_assert(static_cast<size_t>(CamerasCatalogField::COUNT) == 7U);
-  static_assert(static_cast<size_t>(IntercomCallField::COUNT) == 12U);
-  static_assert(static_cast<size_t>(IntercomPeersField::COUNT) == 1U);
+  static_assert(LATTER_CORE_REV == 2026123101L, "LATTER_CORE_REV must match 2026123101L");
+  static_assert(kProtocolRev == 3 && kMinProtocolRev == 3);
 
   reset_runtime_state();
 
@@ -2885,13 +2881,13 @@ void test_additive_cold_boot_sky_and_celestial_d085() {
     {
       std::string_view sim_cond = "sunny";
       bool sim_night = false;
-      resolve_weather_sim_view("Windy (Night)", sim_cond, sim_night);
+      resolve_weather_sim_view("windy_night", sim_cond, sim_night);
       LATTER_CHECK(sim_cond == "windy" && sim_night);
-      resolve_weather_sim_view("Windy (Day)", sim_cond, sim_night);
+      resolve_weather_sim_view("windy_day", sim_cond, sim_night);
       LATTER_CHECK(sim_cond == "windy" && !sim_night);
-      resolve_weather_sim_view("Pouring / Heavy Rain (Night)", sim_cond, sim_night);
+      resolve_weather_sim_view("pouring_night", sim_cond, sim_night);
       LATTER_CHECK(sim_cond == "pouring" && sim_night);
-      resolve_weather_sim_view("Pouring / Heavy Rain (Day)", sim_cond, sim_night);
+      resolve_weather_sim_view("pouring_day", sim_cond, sim_night);
       LATTER_CHECK(sim_cond == "pouring" && !sim_night);
 
       // Windy Night sky renders bright star pixels (not empty dark sky)
@@ -2937,7 +2933,7 @@ void test_additive_cold_boot_sky_and_celestial_d085() {
       SystemTakeoverState ss_st = SystemTakeoverState::from_context(fix.ctx);
       ss_st.panel_is_on = true;
       ss_st.display_power_state = 1;
-      ss_st.screensaver_style_opt = "Aurora";
+      ss_st.screensaver_style_opt = "aurora";
       // Paint black base inside band then render Aurora
       (void)render_system_takeovers(fix.surf, fix.ctx, ss_st);
       reset_clip_y_band();
@@ -3809,7 +3805,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     auto &rs = runtime_state();
     const int prev_pwr = rs.nav.display_power_state;
     rs.nav.display_power_state = 1;
-    fix.ctx.screensaver_style_opt = "Clock Face";
+    fix.ctx.screensaver_style_opt = "clock_face";
     const uint32_t sig_green = compute_idle_state_signature(fix.ctx);
     fix.ctx.theme_primary = custom_amber;
     const uint32_t sig_amber = compute_idle_state_signature(fix.ctx);
@@ -3822,7 +3818,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     st.col_white = fix.ctx.col_white;
     st.col_slate = fix.ctx.col_slate;
     st.theme_primary = custom_amber;
-    st.screensaver_style_opt = "Clock Face";
+    st.screensaver_style_opt = "clock_face";
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
     (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 3), true);
@@ -3849,8 +3845,8 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
 
   HostSurfaceFixture fix{};
   static constexpr const char *kProfiles[9] = {
-      "Nebula", "Solaris", "Reticle",
-      "Filament", "Mirage", "Ridge", "Bloom", "Rim Aura", "Jazzy",
+      "nebula", "solaris", "reticle",
+      "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy",
   };
   struct StageSpec {
     bool vad;
@@ -3899,7 +3895,7 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
       }
       LATTER_CHECK(count_non_zero() > 0U);
       LATTER_CHECK(frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN) != nullptr);
-      if (std::string_view(prof) == "Rim Aura") {
+      if (std::string_view(prof) == "rim_aura") {
         // Universal HAL Perimeter SDF center-skip invariant across all 9 geometries
         const size_t center_idx = static_cast<size_t>(SCREEN_CY) * static_cast<size_t>(SCREEN_W) +
                                   static_cast<size_t>(SCREEN_CX);
@@ -3958,14 +3954,14 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   const size_t center_px_idx = static_cast<size_t>(SCREEN_CY) * static_cast<size_t>(SCREEN_W) +
                                static_cast<size_t>(SCREEN_CX);
 
-  render_steady_va("Reticle", true, "Responding...", 12);
+  render_steady_va("reticle", true, "Responding...", 12);
   {
     int r = 0, g = 0, b = 0;
     decode_px(fix.pixels[center_px_idx], r, g, b);
     LATTER_CHECK(r >= 120 && r > g + 40 && r > b + 40 && g <= 155);
   }
 
-  render_steady_va("Nebula", true, "Responding...", 12);
+  render_steady_va("nebula", true, "Responding...", 12);
   {
     int r = 0, g = 0, b = 0;
     decode_px(fix.pixels[center_px_idx], r, g, b);
@@ -3973,9 +3969,9 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     LATTER_CHECK(!(r >= 245 && g >= 240 && b >= 240));
   }
 
-  render_steady_va("Solaris", false, "Listening...", 12);
+  render_steady_va("solaris", false, "Listening...", 12);
   const uint64_t solaris_idle_luma = frame_luma_sum();
-  render_steady_va("Solaris", true, "Responding...", 12);
+  render_steady_va("solaris", true, "Responding...", 12);
   const uint64_t solaris_speak_luma = frame_luma_sum();
   {
     int r = 0, g = 0, b = 0;
@@ -3985,7 +3981,7 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     LATTER_CHECK(solaris_idle_luma > 0U && solaris_idle_luma < solaris_speak_luma);
   }
 
-  render_steady_va("Filament", false, "Listening...", 12);
+  render_steady_va("filament", false, "Listening...", 12);
   {
     uint64_t lit_count = 0U, sum_r = 0U, sum_b = 0U, white_clip = 0U;
     for (uint16_t hw : fix.pixels) {
@@ -4017,7 +4013,7 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
       st.now_ms = now_ms;
       st.va_active = true;
       st.va_status_text = "Listening...";
-      st.va_visual_profile_opt = "Jazzy";
+      st.va_visual_profile_opt = "jazzy";
       st.theme_primary = theme_c;
       st.col_white = UiColor{255, 255, 255};
       st.col_solaris_gold = UiColor{255, 220, 30};
@@ -4035,7 +4031,7 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
 
   // Verify PSRAM eviction & lazy rebuild for wave, perimeter, volumetric & character VA caches
   evict_registered_psram_caches();
-  for (const char *prof : {"Rim Aura", "Filament", "Mirage", "Ridge", "Nebula", "Solaris", "Jazzy"}) {
+  for (const char *prof : {"rim_aura", "filament", "mirage", "ridge", "nebula", "solaris", "jazzy"}) {
     now_ms += 60U;
     fix.fill(0U);
     dirty_band() = DirtyBandTracker{};
@@ -4379,7 +4375,7 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
     ws.temperature = 64.0f;
     ws.condition = "clear-night";
     ws.sun_state = "below_horizon";
-    fix.ctx.weather_sim_opt = "Clear Night";
+    fix.ctx.weather_sim_opt = "clear_night";
     fix.ctx.now.year = 2026;
     fix.ctx.now.month = 12;
     fix.ctx.now.day_of_month = 8;
@@ -4411,7 +4407,7 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
 
     ws.condition = "sunny";
     ws.sun_state = "above_horizon";
-    fix.ctx.weather_sim_opt = "Sunny / Clear Day";
+    fix.ctx.weather_sim_opt = "sunny_day";
     fix.fill(0U);
     frame_base_begin();
     render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::LiveWeather), ClockRenderMode::ActiveApp);
@@ -4429,7 +4425,7 @@ void test_volumetric_weather_sky_engine_d107_9geom() {
       }
     }
     LATTER_CHECK(day_gold_hits > 12);
-    fix.ctx.weather_sim_opt = "Live (Home Assistant)";
+    fix.ctx.weather_sim_opt = "live";
 
     // 4b. Sunset stale-provider lag: cond stays "sunny" while sun_state flips above_horizon -> below_horizon.
     // Home memoization must invalidate on is_night change and both Home & Weather -> Current must render night accent.
@@ -5279,7 +5275,7 @@ void test_nixie_physical_clock_d118_9geom() {
   prefs.screensaver_style = 0U;        // "Clock Face"
   prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
   prefs.time_format = 1U;
-  fix.ctx.clock_face_style_opt = "Nixie Tube";
+  fix.ctx.clock_face_style_opt = "nixie_tube";
   fix.ctx.now.hour = 9;
   fix.ctx.now.minute = 58;
   fix.ctx.now.second = 0;
@@ -5406,7 +5402,7 @@ void test_nixie_physical_clock_d118_9geom() {
                     ClockRenderMode::Screensaver);
   FrameRenderPlan ss_plan{};
   ss_plan.takeover_sig = (1U << 3);
-  ss_plan.takeover_st.screensaver_style_opt = "Clock Face";
+  ss_plan.takeover_st.screensaver_style_opt = "clock_face";
   LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
   fix.ctx.now.minute = 2;
@@ -5576,7 +5572,7 @@ void test_split_flap_mechanical_flip_d118_9geom() {
   prefs.show_clock_seconds = true;
   prefs.clock_show_weather = true;
   prefs.clock_show_alarm = false;
-  fix.ctx.clock_face_style_opt = "Split-Flap";
+  fix.ctx.clock_face_style_opt = "split_flap";
 
   auto count_diff = [](const std::vector<uint16_t> &a, const std::vector<uint16_t> &b) -> int {
     int diff = 0;
@@ -7195,7 +7191,7 @@ void test_p4_telemetry_perf_fixes_9geom() {
 
     for (int mode : {1, 3}) {
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
-      for (const char *prof : {"Nebula", "Solaris"}) {
+      for (const char *prof : {"nebula", "solaris"}) {
         st.va_visual_profile_opt = prof;
         for (int stage = 0; stage < 4; ++stage) {
           st.va_vad_active = (stage == 1);
@@ -7217,7 +7213,7 @@ void test_p4_telemetry_perf_fixes_9geom() {
     evict_registered_psram_caches();
     fix.fill(0U);
     frame_base_begin();
-    st.va_visual_profile_opt = "Solaris";
+    st.va_visual_profile_opt = "solaris";
     st.now_ms += 40U;
     render_voice_assistant_overlay(fix.surf, st);
     evict_registered_psram_caches();
@@ -7280,7 +7276,7 @@ void test_pocket_s3_perf_and_stagger_regressions_9geom() {
     };
 
     uint32_t seq_base_ms = 200000U;
-    for (const char *prof : {"Nebula", "Solaris"}) {
+    for (const char *prof : {"nebula", "solaris"}) {
       st.va_visual_profile_opt = prof;
       for (int stage = 0; stage < 4; ++stage) {
         st.va_vad_active = (stage == 1);

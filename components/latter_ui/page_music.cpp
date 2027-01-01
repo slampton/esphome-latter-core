@@ -92,11 +92,11 @@ inline void render_music_art_or_wallpaper_base(Rgb565Surface &it, const UiFrameC
                                                bool has_controls_scrim, bool has_metadata_scrim,
                                                int dim_level) {
   const UiStrView art_mode = ctx.music_fullscreen_art_opt;
-  if (art_mode == "None") {
+  if (art_mode == "none") {
     ui::render_non_art_backdrop(it, ctx, dim_level);
   } else {
-    const bool is_standard = (art_mode == "Standard") && (dim_level < kArtDimMenu);
-    const bool is_letterbox = (art_mode == "Letterbox") && (dim_level < kArtDimMenu);
+    const bool is_standard = (art_mode == "standard") && (dim_level < kArtDimMenu);
+    const bool is_letterbox = (art_mode == "letterbox") && (dim_level < kArtDimMenu);
     render_album_art_canvas(it, select_music_art(ctx), ctx.cx, is_standard, is_letterbox,
                             has_controls_scrim, has_metadata_scrim, dim_level);
     frame_base(it, ctx.col_bg);
@@ -290,7 +290,7 @@ void render_music_lyrics_view(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool show_hud = force_hud || rs.music.hud_active;
   const int lyrics_dim = show_hud ? kArtDimLyricsHud : kArtDimLyrics;
 
-  if (ctx.music_fullscreen_art_opt == "None") {
+  if (ctx.music_fullscreen_art_opt == "none") {
     ui::render_non_art_backdrop(it, ctx, lyrics_dim);
   } else {
     render_lyrics_art_backdrop(it, select_music_art(ctx), ctx.cx, ctx.theme_primary, ctx.col_bg, lyrics_dim);
@@ -588,7 +588,7 @@ void render_music_info_view(Rgb565Surface &it, const UiFrameContext &ctx) {
   const auto &ly = layout();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
 
-  if (ctx.music_fullscreen_art_opt == "None") {
+  if (ctx.music_fullscreen_art_opt == "none") {
     ui::render_non_art_backdrop(it, ctx, kArtDimLyrics);
   } else {
     render_lyrics_art_backdrop(it, select_music_art(ctx), ctx.cx, ctx.theme_primary, ctx.col_bg);
@@ -1245,10 +1245,10 @@ void render_now_playing_view(Rgb565Surface &it, const UiFrameContext &ctx,
   const auto &ms = media_state();
   const ResolvedTrackStrings trk = resolve_track_strings(ctx);
 
-  const bool always_vis = (ctx.music_overlay_style_opt == "Always Visible");
+  const bool always_vis = (ctx.music_overlay_style_opt == "always_visible");
   const bool scrub_open = (rs.music.takeover == MusicTakeover::SCRUB);
   const bool show_controls = force_hud || always_vis || rs.music.hud_active;
-  const bool show_metadata = force_hud || always_vis || (ctx.music_overlay_style_opt == "Art + Metadata") || rs.music.hud_active;
+  const bool show_metadata = force_hud || always_vis || (ctx.music_overlay_style_opt == "art_and_metadata") || rs.music.hud_active;
   const bool has_overlay = show_controls || show_metadata || scrub_open;
 
   render_music_art_or_wallpaper_base(it, ctx, show_controls || scrub_open,
@@ -1618,7 +1618,7 @@ class MusicAppModule final : public IApp {
     if (rs.music.drilldown == MusicDrilldown::NONE) {
       if (ev.h_dir != 0) {
         const int vis_cap = std::clamp(ly.dock_slot_count, 1, kMaxDockSlots);
-        const bool always_vis = (ev.rt->select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "Always Visible");
+        const bool always_vis = (ev.rt->select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "always_visible");
         const bool mode_bar_visible =
             (rs.music.view != MusicView::NOW_PLAYING && rs.music.view != MusicView::LYRICS &&
              rs.music.view != MusicView::SPEAKERS) ||
@@ -1768,9 +1768,9 @@ class MusicAppModule final : public IApp {
       const UiStrView ov_opt = ctx.music_overlay_style_opt.empty()
                                    ? UiStrView(pref_music_overlay_style_cstr(prefs))
                                    : ctx.music_overlay_style_opt;
-      const bool always_vis = (ov_opt == "Always Visible");
+      const bool always_vis = (ov_opt == "always_visible");
       const bool show_controls = always_vis || rs.music.hud_active;
-      const bool show_metadata = always_vis || (ov_opt == "Art + Metadata") || rs.music.hud_active;
+      const bool show_metadata = always_vis || (ov_opt == "art_and_metadata") || rs.music.hud_active;
       if (!show_metadata && !show_controls) {
         last_np_pos_sec_ = 0xFFFFFFFFU;
         last_np_dur_sec_ = -1;

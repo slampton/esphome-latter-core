@@ -25,11 +25,10 @@ namespace {
 
 void do_execute_alarm_action() {
   auto &ar = runtime_state().area;
-  const AlarmPanelItem *panel = home_hub_state().active_alarm();
-  const std::string_view ent =
-      (panel != nullptr && !panel->entity_id.empty()) ? std::string_view(panel->entity_id)
-                                                      : std::string_view("home_hub.alarm");
-  latter_core::emit_alarm_action(ar.alarm_service, ar.target_code, ent);
+  const std::string_view ent = home_hub_state().primary_alarm_entity();
+  if (!ent.empty()) {
+    latter_core::emit_alarm_action(ar.alarm_service, ar.target_code, ent);
+  }
   latter_rpc::secure_zero_string(ar.target_code);
   ar.target_code.clear();
 }
@@ -445,9 +444,11 @@ bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action
                                                        std::string_view success_feedback) {
   auto &rs = runtime_state();
   const auto &hub = home_hub_state();
-  const AlarmPanelItem *panel = hub.active_alarm();
-  const std::string target_ent =
-      (panel != nullptr && !panel->entity_id.empty()) ? panel->entity_id : std::string("home_hub.alarm");
+  const std::string_view primary_ent = hub.primary_alarm_entity();
+  if (primary_ent.empty()) {
+    return false;
+  }
+  const std::string target_ent(primary_ent);
   const std::string &pol = area_ctx_state().security_pin_policy;
   if (ui::is_perimeter_action_blocked(pol, target_ent, action, 100)) {
     pending_pin_feedback_.clear();

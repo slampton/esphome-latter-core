@@ -689,7 +689,7 @@ inline ScreensaverExitAction evaluate_persisted_screensaver_exit_action(
   if (prefs.bedtime_active) {
     const bool bt_clock =
         (is_stationary || usb_connected) &&
-        (std::string_view(pref_bedtime_display_cstr(prefs)) == "Ambient Clock");
+        (std::string_view(pref_bedtime_display_cstr(prefs)) == "ambient_clock");
     return bt_clock ? ScreensaverExitAction::KEEP_SCREENSAVER
                     : ScreensaverExitAction::TURN_SCREEN_OFF;
   }
@@ -720,8 +720,8 @@ inline float resolve_effective_panel_brightness(const DeviceRuntimeState &rs,
   const bool use_bedtime_dim = is_bedtime_standby_screensaver(prefs, rs, now_ms);
   const bool is_media_screensaver =
       !use_bedtime_dim &&
-      ((ss_style == "Photo Frame" && photo_frame_art_active) ||
-       (ss_style == "Camera View" && camera_view_active));
+      ((ss_style == "photo_frame" && photo_frame_art_active) ||
+       (ss_style == "camera_view" && camera_view_active));
   if (use_bedtime_dim) {
     return resolve_bedtime_ambient_brightness(active_bri);
   }
@@ -1137,6 +1137,7 @@ class ProtoDomainReducer {
   bool prev_has_cameras_{false};
   uint64_t prev_cameras_catalog_hash_{0ULL};
   std::string prev_camera_stream_url_{};
+  std::string prev_camera_grid_url_{};
   std::string prev_screensaver_cameras_{};
   std::string prev_intercom_call_state_{};
   std::string prev_intercom_call_id_{};
@@ -1245,11 +1246,19 @@ inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_
   if (is_bedtime_standby_screensaver(prefs, rs, now_ms)) {
     return false;
   }
-  if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "Camera View") {
+  if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) != "camera_view") {
     return false;
   }
   if (cs.records.empty()) {
     return false;
+  }
+  const auto sel = resolve_screensaver_camera_targets(
+      cs.records, cs.screensaver_cameras, prefs.screensaver_camera_layout);
+  if (sel.count <= 0) {
+    return false;
+  }
+  if (sel.is_grid) {
+    return !cs.camera_grid_url.empty();
   }
   return !cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty();
 }
@@ -1257,7 +1266,13 @@ inline bool is_screensaver_camera_active(const DeviceRuntimeState &rs = runtime_
 inline bool screensaver_camera_uses_snapshots(const DeviceRuntimeState &rs = runtime_state(),
                                               const PersistedDevicePrefs &prefs = persisted_prefs(),
                                               const CamerasState &cs = cameras_state()) noexcept {
-  if (prefs.camera_stream_mode == 2U || cs.camera_stream_url.empty()) {
+  if (prefs.camera_stream_mode == 2U) {
+    return true;
+  }
+  const auto sel = resolve_screensaver_camera_targets(
+      cs.records, cs.screensaver_cameras, prefs.screensaver_camera_layout);
+  const bool has_live_url = sel.is_grid ? !cs.camera_grid_url.empty() : !cs.camera_stream_url.empty();
+  if (!has_live_url) {
     return true;
   }
   return (LATTER_IS_STATIONARY == 0) && !rs.hw_usb_connected;

@@ -143,7 +143,7 @@ void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
   const auto &rs = runtime_state();
   const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
                                ? rs.nav.session_calendar_lookahead_days
-                               : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+                               : prefs.calendar_lookahead_days_val();
   const int lookahead = static_cast<int>(eff_days);
   int ay = 2026, am = 1, ad = 1;
   (void)split_ymd(anchor_ymd, ay, am, ad);
@@ -182,7 +182,7 @@ bool step_calendar_period(latter_core::DeviceRuntimeState &rs,
     static constexpr uint8_t kHorizons[4] = {7U, 14U, 30U, 60U};
     const uint8_t cur_d = (rs.nav.session_calendar_lookahead_days > 0U)
                               ? rs.nav.session_calendar_lookahead_days
-                              : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+                              : prefs.calendar_lookahead_days_val();
     int idx = 2;
     for (int i = 0; i < 4; ++i) {
       if (kHorizons[i] == cur_d) { idx = i; break; }
@@ -740,7 +740,7 @@ bool TouchGestureEngine::handle_tap_time_cal_(
     if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
       const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
                                    ? rs.nav.session_calendar_lookahead_days
-                                   : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+                                   : prefs.calendar_lookahead_days_val();
       const int cnt = collect_calendar_overview_events(
           today_ymd, now_min, eff_days, idxs, kMaxCalendarWindowEvents, store);
       const int max_ev_pg = std::max(0, (std::max(1, cnt) - 1) / per_pg);

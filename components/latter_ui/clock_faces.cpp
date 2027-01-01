@@ -212,7 +212,7 @@ ClockComplicationData collect_complications(const UiFrameContext &ctx,
 
   if (mode != ClockRenderMode::Bedtime && prefs.clock_show_weather) {
     const bool sim_on = (!ctx.weather_sim_opt.empty() &&
-                         ctx.weather_sim_opt != "Live (Home Assistant)");
+                         ctx.weather_sim_opt != "live");
     std::string cond = ws.condition;
     bool is_night = resolve_weather_is_night(cond, ws.sun_state);
     apply_weather_sim_override(ctx.weather_sim_opt, cond, is_night);
@@ -1572,7 +1572,7 @@ LATTER_CF_NOINLINE void render_face_live_weather(Rgb565Surface &it, const UiFram
   const auto &prefs = ctx.prefs();
   const auto &ws = weather_state();
 
-  const bool sim_on = (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "Live (Home Assistant)");
+  const bool sim_on = (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "live");
   std::string cond = ws.condition;
   bool is_night = resolve_weather_is_night(cond, ws.sun_state);
   apply_weather_sim_override(ctx.weather_sim_opt, cond, is_night);

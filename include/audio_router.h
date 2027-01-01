@@ -145,8 +145,8 @@ inline bool wake_word_should_run(std::string_view ww_mode,
                                  bool media_busy,
                                  bool alert_or_tool_busy,
                                  bool sys_busy) noexcept {
-  const bool mode_allowed = (ww_mode == "Always On") ||
-                            (ww_mode == "Docked Only" && usb_on);
+  const bool mode_allowed = (ww_mode == "always_on") ||
+                            (ww_mode == "docked_only" && usb_on);
   return mode_allowed && !va_busy && !media_busy && !alert_or_tool_busy && !sys_busy;
 }
 

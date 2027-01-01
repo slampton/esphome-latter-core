@@ -62,19 +62,15 @@ uint32_t emit_device_hello_impl() {
     }
     client_seq = st.local_edit_seq;
   }
-  const std::string boot_str = std::to_string(device_boot_id());
-  const std::string cseq_str = std::to_string(client_seq);
   const std::string manifest_str = build_hardware_manifest_json();
-  const std::string seq_str = std::to_string(prefs.prefs_seq);
   const std::string dirty_str = build_hello_dirty_prefs(prefs);
-  const std::string contract_str = std::to_string(kManifestProtocolContractVersion);
   latter_rpc::emit("device_hello", {
-    {"contract", contract_str},
-    {"boot_id", boot_str},
-    {"client_seq", cseq_str},
-    {"manifest", manifest_str},
-    {"prefs_seq", seq_str},
-    {"dirty_prefs", dirty_str},
+    {"contract", static_cast<int64_t>(kManifestProtocolContractVersion)},
+    {"boot_id", static_cast<int64_t>(device_boot_id())},
+    {"client_seq", static_cast<int64_t>(client_seq)},
+    {"manifest", latter_rpc::rpc_raw_json(manifest_str)},
+    {"prefs_seq", static_cast<int64_t>(prefs.prefs_seq)},
+    {"dirty_prefs", latter_rpc::rpc_raw_json(dirty_str)},
   });
   return client_seq;
 }
@@ -87,33 +83,25 @@ void emit_device_telemetry_impl(std::string_view link_json,
                                 int psram_min_kb,
                                 bool ble_active,
                                 bool profiler_on) {
-  const std::string free_str = std::to_string(std::max(0, int_ram_free_kb));
-  const std::string min_str = std::to_string(std::max(0, int_ram_min_kb));
-  const std::string blk_str = std::to_string(std::max(0, int_ram_largest_kb));
-  const std::string ps_str = std::to_string(std::max(0, psram_min_kb));
   latter_rpc::emit("device_telemetry", {
-    {"link_json", link_json},
-    {"int_ram_free_kb", free_str},
-    {"int_ram_min_kb", min_str},
-    {"int_ram_largest_kb", blk_str},
-    {"psram_min_kb", ps_str},
-    {"ble_active", ble_active ? "1" : "0"},
-    {"profiler_on", profiler_on ? "1" : "0"},
+    {"link_json", latter_rpc::rpc_raw_json(link_json)},
+    {"int_ram_free_kb", std::max(0, int_ram_free_kb)},
+    {"int_ram_min_kb", std::max(0, int_ram_min_kb)},
+    {"int_ram_largest_kb", std::max(0, int_ram_largest_kb)},
+    {"psram_min_kb", std::max(0, psram_min_kb)},
+    {"ble_active", ble_active},
+    {"profiler_on", profiler_on},
   });
 }
 
-// 1c. display_state (screen light, screensaver & active Remote session sync)
+// 1c. display_state (screen light & active Remote session sync)
 void emit_display_state_impl(int power_state,
                              int brightness_pct,
-                             bool screensaver_active,
                              bool remote_active) {
-  const std::string pwr_str = std::to_string(std::clamp(power_state, 0, 2));
-  const std::string bri_str = std::to_string(std::clamp(brightness_pct, 1, 100));
   latter_rpc::emit("display_state", {
-    {"power_state", pwr_str},
-    {"brightness_pct", bri_str},
-    {"screensaver_active", screensaver_active ? "1" : "0"},
-    {"remote_active", remote_active ? "1" : "0"},
+    {"power_state", std::clamp(power_state, 0, 2)},
+    {"brightness_pct", std::clamp(brightness_pct, 1, 100)},
+    {"remote_active", remote_active},
   });
 }
 
@@ -444,15 +432,17 @@ void emit_area_action_impl(std::string_view entity_id,
 void emit_alarm_action_impl(std::string_view action,
                             std::string_view code,
                             std::string_view entity_id) {
-  const std::string_view eff_ent = !entity_id.empty() ? entity_id : std::string_view("home_hub.alarm");
+  if (entity_id.empty()) {
+    return;
+  }
   if (code.empty()) {
     latter_rpc::emit("area_action", {
-      {"entity_id", eff_ent},
+      {"entity_id", entity_id},
       {"action", action},
     });
     return;
   }
-  std::string wrapped = latter_rpc::wrap_pin_code(eff_ent, action, code);
+  std::string wrapped = latter_rpc::wrap_pin_code(entity_id, action, code);
   if (wrapped.empty()) {
 #ifdef ESP_LOGW
     ESP_LOGW("latter_rpc", "Blocked alarm_action PIN dispatch: session key unavailable or invalid PIN");
@@ -460,7 +450,7 @@ void emit_alarm_action_impl(std::string_view action,
     return;
   }
   latter_rpc::emit("area_action", {
-    {"entity_id", eff_ent},
+    {"entity_id", entity_id},
     {"action", action},
     {"code", wrapped},
   });
@@ -676,14 +666,11 @@ bool emit_verify_settings_pin_impl(std::string_view code) {
 // 16. set_device_prefs (outbound local touchscreen preference edits)
 void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes, uint32_t client_seq) {
   if (changes.empty()) return;
-  const std::string boot_str = std::to_string(device_boot_id());
-  const std::string cseq_str = std::to_string(client_seq);
-  const std::string seq_str = std::to_string(base_seq);
   latter_rpc::emit("set_device_prefs", {
-    {"boot_id", boot_str},
-    {"client_seq", cseq_str},
-    {"base_seq", seq_str},
-    {"changes", changes},
+    {"boot_id", static_cast<int64_t>(device_boot_id())},
+    {"client_seq", static_cast<int64_t>(client_seq)},
+    {"base_seq", static_cast<int64_t>(base_seq)},
+    {"changes", latter_rpc::rpc_raw_json(changes)},
   });
 }
 

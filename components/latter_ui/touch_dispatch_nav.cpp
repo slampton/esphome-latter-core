@@ -285,7 +285,7 @@ void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs
                           mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
     }
     const auto &ms = media_state();
-    if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "None" &&
+    if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "none" &&
         (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
       latter_runtime().fetch_remote_art_debounced();
     }

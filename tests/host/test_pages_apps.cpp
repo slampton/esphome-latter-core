@@ -21,10 +21,10 @@ void test_music_remote_override_and_volume_feedback() {
                    latter_core::PageId::REMOTE, 0, true, true, false, true) ==
                latter_ui::BackdropMode::CustomWallpaper);
   LATTER_CHECK(latter_core::kPrefOptsAlbumArtStyle.size() == 4U &&
-               latter_core::kPrefOptsAlbumArtStyle[0] == "Full Screen" &&
-               latter_core::kPrefOptsAlbumArtStyle[1] == "Letterbox" &&
-               latter_core::kPrefOptsAlbumArtStyle[2] == "Standard" &&
-               latter_core::kPrefOptsAlbumArtStyle[3] == "None");
+               latter_core::kPrefOptsAlbumArtStyle[0] == "full_screen" &&
+               latter_core::kPrefOptsAlbumArtStyle[1] == "letterbox" &&
+               latter_core::kPrefOptsAlbumArtStyle[2] == "standard" &&
+               latter_core::kPrefOptsAlbumArtStyle[3] == "none");
 
   latter_ui::touch_router().note_tap(10000U);
   LATTER_CHECK(!latter_ui::touch_router().allow_tap(10080U, latter_ui::TOUCH_DEBOUNCE_BUTTON));
@@ -157,23 +157,24 @@ void test_home_hub_v6_alarm_caps_and_tools_pagination() {
   LATTER_CHECK(parse_home_categories_csv(kDefaultHomeCategories, tabs, kMaxHomeHubTabs) == 5);
 
   const uint16_t caps_disarm_only = kAlarmCapCodeDisarm | kAlarmCapArmHome | kAlarmCapArmAway;
-  LATTER_CHECK(evaluate_perimeter_pin_prompt("allow", "home_hub.alarm", "disarm", 0, caps_disarm_only, false));
-  LATTER_CHECK(!evaluate_perimeter_pin_prompt("require_pin", "home_hub.alarm", "arm_away", 0, caps_disarm_only, false));
-  LATTER_CHECK(evaluate_perimeter_action_blocked("block", "home_hub.alarm", "disarm", 0));
+  LATTER_CHECK(!is_alarm_entity_target("home_hub.alarm"));
+  LATTER_CHECK(evaluate_perimeter_pin_prompt("allow", "alarm_control_panel.home", "disarm", 0, caps_disarm_only, false));
+  LATTER_CHECK(!evaluate_perimeter_pin_prompt("require_pin", "alarm_control_panel.home", "arm_away", 0, caps_disarm_only, false));
+  LATTER_CHECK(evaluate_perimeter_action_blocked("block", "alarm_control_panel.home", "disarm", 0));
 
   MockRpcOutbox rpc_box{};
   latter_rpc::clear_pin_session_key();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&rpc_box);
   latter_core::link_state().ha_connected = true;
-  latter_core::emit_alarm_action("disarm", "2468");
+  latter_core::emit_alarm_action("disarm", "2468", "alarm_control_panel.home");
   for (const auto &f : rpc_box.published) LATTER_CHECK(f.find("2468") == std::string::npos);
 
   const std::string pin_kid = derive_test_pin_session_key(0x11U, "4001");
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   bind_test_rpc_outbox(&rpc_box);
   rpc_box.published.clear();
-  latter_core::emit_alarm_action("disarm", "2468");
+  latter_core::emit_alarm_action("disarm", "2468", "alarm_control_panel.home");
   std::string alarm_joined;
   for (const auto &f : rpc_box.published) alarm_joined += f;
   LATTER_CHECK(alarm_joined.find("\"code\":\"v1:" + pin_kid + ":") != std::string::npos);
@@ -445,12 +446,13 @@ void test_cameras_app_and_live_video_d066() {
 
     // Grid URL includes &fit=fill / &fit=contain
     const std::string ents[2] = {"camera.front", "camera.back"};
+    LATTER_CHECK(build_camera_grid_stream_url("", ents, 2, 480, 288, 6, true).empty());
     const std::string grid_fill = build_camera_grid_stream_url(
-        "http://ha.local/api/latter/camera_stream/dev?sig=x", ents, 2, 480, 288, 6, true);
+        "http://ha.local/api/latter/camera_grid/dev?sig=x", ents, 2, 480, 288, 6, true);
     LATTER_CHECK(grid_fill.find("/camera_grid/") != std::string::npos);
     LATTER_CHECK(grid_fill.find("&fit=fill") != std::string::npos);
     const std::string grid_contain = build_camera_grid_stream_url(
-        "http://ha.local/api/latter/camera_stream/dev?sig=x", ents, 2, 480, 288, 6, false);
+        "http://ha.local/api/latter/camera_grid/dev?sig=x", ents, 2, 480, 288, 6, false);
     LATTER_CHECK(grid_contain.find("&fit=contain") != std::string::npos);
 
     // kCamCapPinned & find_pinned_camera_index + stationary RTH exemptions (PINNED & 1-camera SINGLE)

@@ -90,14 +90,14 @@ constexpr StandbyTransitionPlan plan_standby_transition(
     std::string_view bedtime_display_opt,
     std::string_view effective_ss_style) noexcept {
   if (trigger == StandbyTrigger::Showcase) {
-    if (effective_ss_style == "Screen Off") {
+    if (effective_ss_style == "screen_off") {
       return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
     }
-    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "photo_frame"};
   }
   if (trigger == StandbyTrigger::UsbUnplug) {
     if (bedtime_active) {
-      const bool bt_clock = is_stationary && (bedtime_display_opt == "Ambient Clock");
+      const bool bt_clock = is_stationary && (bedtime_display_opt == "ambient_clock");
       return StandbyTransitionPlan{
           bt_clock ? StandbyOutcome::KeepCurrent : StandbyOutcome::TurnScreenOff, false};
     }
@@ -107,13 +107,13 @@ constexpr StandbyTransitionPlan plan_standby_transition(
     return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
   }
   if (trigger == StandbyTrigger::Manual) {
-    if (effective_ss_style == "Screen Off") {
+    if (effective_ss_style == "screen_off") {
       return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
     }
-    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "photo_frame"};
   }
   if (bedtime_active) {
-    const bool bt_clock = (is_stationary || usb_connected) && (bedtime_display_opt == "Ambient Clock");
+    const bool bt_clock = (is_stationary || usb_connected) && (bedtime_display_opt == "ambient_clock");
     if (bt_clock) {
       return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, true};
     }
@@ -121,7 +121,7 @@ constexpr StandbyTransitionPlan plan_standby_transition(
   }
   // StandbyTrigger::Idle
   if (screensaver_allowed_for_power(screensaver_mode, is_stationary, usb_connected)) {
-    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "Photo Frame"};
+    return StandbyTransitionPlan{StandbyOutcome::EnterScreensaver, effective_ss_style != "photo_frame"};
   }
   return StandbyTransitionPlan{StandbyOutcome::TurnScreenOff, false};
 }

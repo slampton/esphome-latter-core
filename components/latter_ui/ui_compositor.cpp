@@ -214,7 +214,7 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
           ? UiStrView(pref_opt_cstr(
                 kPrefOptsScreensaverStyle,
                 static_cast<uint8_t>(rs.showcase.screensaver_style_override)))
-          : (bt_ss ? UiStrView("Clock Face") : ctx.screensaver_style_opt);
+          : (bt_ss ? UiStrView("clock_face") : ctx.screensaver_style_opt);
   st.screensaver_photo_clock = !bt_ss && prefs.screensaver_photo_clock;
   st.screensaver_camera_clock = !bt_ss && prefs.screensaver_camera_clock;
   st.screensaver_camera_layout = prefs.screensaver_camera_layout;
@@ -415,8 +415,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   const auto &prefs = ctx.prefs();
   if (rs.nav.display_power_state == 1) {
     const std::string_view ss_style(effective_screensaver_style_cstr(prefs, rs, ctx.now_ms));
-    if (ss_style == "Photo Frame" || ss_style == "Clock Face" || ss_style == "Camera View") {
-      uint32_t ss_sig = (ss_style == "Camera View") ? 3U : ((ss_style == "Photo Frame") ? 2U : 1U);
+    if (ss_style == "photo_frame" || ss_style == "clock_face" || ss_style == "camera_view") {
+      uint32_t ss_sig = (ss_style == "camera_view") ? 3U : ((ss_style == "photo_frame") ? 2U : 1U);
       const bool bt_ss = is_bedtime_standby_screensaver(prefs, rs, ctx.now_ms);
       if (!bt_ss && prefs.screensaver_photo_clock) ss_sig |= (1U << 2);
       if (ctx.screensaver_photo_art.valid()) ss_sig |= (1U << 3);
@@ -434,7 +434,7 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
                   (prefs.clock_show_weather ? 2U : 0U) |
                   (prefs.clock_show_alarm ? 4U : 0U) |
                   (prefs.show_clock_seconds ? 8U : 0U))) * 16777619U;
-      if (ss_style == "Camera View") {
+      if (ss_style == "camera_view") {
         const auto &cs = cameras_state();
         const bool cam_ss_ready = is_screensaver_camera_active(rs, prefs, cs, ctx.now_ms);
         uh = (uh ^ (cam_ss_ready ? 0xA5U : 0x5AU)) * 16777619U;
@@ -452,8 +452,8 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
         uh = (uh ^ (rs.cameras.loaded_snapshot_is_grid ? 1U : 0U)) * 16777619U;
         for (unsigned char c : rs.cameras.loaded_snapshot_entity) uh = (uh ^ c) * 16777619U;
       }
-      if ((ss_style == "Clock Face" ||
-           (ss_style == "Camera View" && !is_screensaver_camera_active(rs, prefs, cameras_state(), ctx.now_ms))) &&
+      if ((ss_style == "clock_face" ||
+           (ss_style == "camera_view" && !is_screensaver_camera_active(rs, prefs, cameras_state(), ctx.now_ms))) &&
           !prefs.bedtime_active) {
         if (prefs.clock_show_weather || ss_face == static_cast<uint8_t>(ClockFaceStyle::LiveWeather)) {
           const auto &ws_ss = weather_state();
@@ -740,11 +740,11 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
        rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) ||
       out.cam_live_canvas;
   const bool weather_sim_active =
-      (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "Live (Home Assistant)");
+      (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "live");
   out.bd_mode = resolve_backdrop_mode(
       rs.nav.gui_page, rs.nav.home_subpage, ctx.home_weather_bg, ctx.weather_app_bg,
       weather_sim_active, has_wallpaper, has_day_night_sky,
-      tools_full_bleed, ctx.music_fullscreen_art_opt == "None");
+      tools_full_bleed, ctx.music_fullscreen_art_opt == "none");
   out.weather_sky_active = (out.bd_mode == BackdropMode::LiveWeatherSky);
   const auto &ws_cad = weather_state();
   const bool weather_ready_cad =
@@ -806,7 +806,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
     static uint8_t s_prev_clock_face = 0xFFU;
     const bool on_clock_face =
         (rs.nav.display_power_state == 0 && rs.nav.gui_page == PageId::CLOCK) ||
-        (rs.nav.display_power_state == 1 && out.takeover_st.screensaver_style_opt == "Clock Face");
+        (rs.nav.display_power_state == 1 && out.takeover_st.screensaver_style_opt == "clock_face");
     const uint8_t eff_clock_face =
         (rs.nav.display_power_state == 1)
             ? effective_screensaver_clock_face(prefs, rs, ctx.now_ms)
@@ -852,14 +852,14 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       rs.showcase.has_va_preview(ctx.now_ms);
 
   const bool cam_ss_ready =
-      (out.takeover_st.screensaver_style_opt == "Camera View") &&
+      (out.takeover_st.screensaver_style_opt == "camera_view") &&
       is_screensaver_camera_active(rs, prefs, cameras_state(), ctx.now_ms);
   const bool static_screensaver_only =
       (out.takeover_sig == (1U << 3)) &&
-      (out.takeover_st.screensaver_style_opt == "Photo Frame" ||
+      (out.takeover_st.screensaver_style_opt == "photo_frame" ||
        cam_ss_ready ||
-       ((out.takeover_st.screensaver_style_opt == "Clock Face" ||
-         (out.takeover_st.screensaver_style_opt == "Camera View" && !cam_ss_ready)) &&
+       ((out.takeover_st.screensaver_style_opt == "clock_face" ||
+         (out.takeover_st.screensaver_style_opt == "camera_view" && !cam_ss_ready)) &&
         !screensaver_clock_needs_anim_tick(prefs, rs, ctx.now_ms)));
   const bool qa_hib_anim = is_qa_hib_snapback_active(rs, ctx.now_ms);
   const bool quick_actions_only = (out.takeover_sig == (1U << 11)) && !qa_hib_anim;
@@ -879,7 +879,7 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
         app_module(rs.nav.gui_page).needs_anim(rs, ctx.now_ms)));
   const bool photo_frame_no_clock =
       static_screensaver_only &&
-      (out.takeover_st.screensaver_style_opt == "Photo Frame") &&
+      (out.takeover_st.screensaver_style_opt == "photo_frame") &&
       !out.takeover_st.screensaver_photo_clock &&
       photo_frame_art_ready;
   const bool cam_ss_no_clock =
@@ -972,7 +972,7 @@ void render_composed_frame(Rgb565Surface &it, const UiFrameContext &ctx, const F
         !cam_hud_hidden &&
         rs.nav.display_power_state == 0 &&
         can_go_home(rs, persisted_prefs(), plan.alert_ringing) &&
-        !music_art_only(rs.nav.gui_page, ctx.music_overlay_style_opt == "Always Visible",
+        !music_art_only(rs.nav.gui_page, ctx.music_overlay_style_opt == "always_visible",
                         rs.music.hud_active);
 
     if (show_home_pill) {
@@ -1014,17 +1014,17 @@ PostFrameSchedule compute_post_frame_schedule(const UiFrameContext &ctx, const F
       const auto &prefs_ss = ctx.prefs();
       const std::string_view ss_style = plan.takeover_st.screensaver_style_opt;
       const bool cam_ss_ready =
-          (ss_style == "Camera View") &&
+          (ss_style == "camera_view") &&
           is_screensaver_camera_active(rs_ss, prefs_ss, cameras_state(), ctx.now_ms);
       const bool is_clock_ss =
-          (ss_style == "Clock Face") || (ss_style == "Camera View" && !cam_ss_ready);
+          (ss_style == "clock_face") || (ss_style == "camera_view" && !cam_ss_ready);
       const bool ss_live_wx =
           is_clock_ss &&
           (effective_screensaver_clock_face(prefs_ss, rs_ss, ctx.now_ms) ==
            static_cast<uint8_t>(ClockFaceStyle::LiveWeather));
       const bool needs_ss_anim =
           !ss_style.empty() &&
-          (ss_style != "Photo Frame") &&
+          (ss_style != "photo_frame") &&
           !cam_ss_ready &&
           (!is_clock_ss || screensaver_clock_needs_anim_tick(prefs_ss, rs_ss, ctx.now_ms) ||
            (ss_live_wx && cloud_bake_pending));

@@ -209,7 +209,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
     ui.record_ambient_frame_ms(now_ss_ms);
     this->apply_power_policy();
   } else {
-    if (ss_style != "Photo Frame") {
+    if (ss_style != "photo_frame") {
       this->release_screensaver_photo_art();
     }
     if (!is_screensaver_camera_active(rs, prefs, cameras_state(), now_ss_ms)) {
@@ -234,14 +234,14 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
   const bool ss_has_art = ui.has_screensaver_photo_frame_art(
       this->screensaver_photo_loaded(), this->home_wallpaper_loaded());
   const bool defer_photo_frame =
-      (ss_style == "Photo Frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
+      (ss_style == "photo_frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
   rs.music.screensaver_photo_failed = false;
   if (defer_photo_frame) {
     this->publish_display_state();
     this->fetch_screensaver_photo_now();
   } else {
     this->sync_display_brightness(false);
-    if (ss_style == "Photo Frame" && !ac_ss.screensaver_photo_url.empty()) {
+    if (ss_style == "photo_frame" && !ac_ss.screensaver_photo_url.empty()) {
       this->fetch_screensaver_photo_now();
     }
     ui.schedule_disp_update();
@@ -340,7 +340,7 @@ void LatterRuntime::apply_power_policy() noexcept {
       (now_p > 6000U)) {
     const std::string_view pw_mode = pref_pickup_to_wake_cstr(prefs);
     const bool pw_allowed =
-        (pw_mode == "Always On") || (pw_mode == "Docked Only" && rs.hw_usb_connected);
+        (pw_mode == "always_on") || (pw_mode == "docked_only" && rs.hw_usb_connected);
     ImuPowerMode want_imu = ImuPowerMode::Off;
     if (rs.nav.display_power_state != 0) {
       want_imu = !pw_allowed
@@ -381,8 +381,8 @@ void LatterRuntime::apply_power_policy() noexcept {
       ss_cam_active && !screensaver_camera_uses_snapshots(rs, prefs, cs_p);
   const bool want_ss_anim =
       (rs.nav.display_power_state == 1) && !eff_ss_style.empty() &&
-      (eff_ss_style != "Photo Frame") && !ss_cam_active &&
-      (((eff_ss_style != "Clock Face") && (eff_ss_style != "Camera View")) ||
+      (eff_ss_style != "photo_frame") && !ss_cam_active &&
+      (((eff_ss_style != "clock_face") && (eff_ss_style != "camera_view")) ||
        ui.screensaver_clock_needs_anim_tick(now_p));
   this->ss_anim_on_ = want_ss_anim;
   if (!want_ss_anim && !ss_cam_live && (rs.nav.display_power_state == 1)) {
@@ -427,7 +427,7 @@ void LatterRuntime::apply_power_policy() noexcept {
 
   uint32_t wake_mask = pm_wake_bit(PM_WAKE_PWR_KEY) | pm_wake_bit(PM_WAKE_ACTION_BTN);
   const std::string_view tw_mode = pref_tap_to_wake_cstr(prefs);
-  if (tw_mode == "Single Tap" || tw_mode == "Double Tap") {
+  if (tw_mode == "single_tap" || tw_mode == "double_tap") {
     wake_mask |= pm_wake_bit(PM_WAKE_TOUCH);
   }
 #if LATTER_HAS_IMU
@@ -1011,7 +1011,7 @@ void LatterRuntime::tick_motion_200ms_(uint32_t now_m) noexcept {
   auto &rs = runtime_state();
   const std::string_view pw_mode = pref_pickup_to_wake_cstr();
   const bool pw_disabled =
-      (pw_mode == "Disabled") || (pw_mode == "Docked Only" && !rs.hw_usb_connected);
+      (pw_mode == "disabled") || (pw_mode == "docked_only" && !rs.hw_usb_connected);
   if (rs.nav.display_power_state != 0 && pw_disabled) {
     rs.hw_motion_mag = 0.0f;
   } else {

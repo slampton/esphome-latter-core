@@ -320,18 +320,18 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     (void)eng.execute_device_ui_command("showcase:theme:#FF8822", 40100U);
     LATTER_CHECK(pri.r == 0xFF && pri.g == 0x88 && pri.b == 0x22);
     (void)eng.execute_device_ui_command("showcase:brightness:55", 40200U);
-    (void)eng.execute_device_ui_command("showcase:weather:Rainy (Day)", 40300U);
+    (void)eng.execute_device_ui_command("showcase:weather:rainy_day", 40300U);
     LATTER_CHECK(rs.showcase.weather_sim_override == 9);
     LATTER_CHECK(device_prefs_state().weather_sim_condition == 0U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 40300U)) == "Rainy (Day)");
-    (void)eng.execute_device_ui_command("showcase:clock:Chronograph", 40400U);
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 40300U)) == "rainy_day");
+    (void)eng.execute_device_ui_command("showcase:clock:chronograph", 40400U);
     LATTER_CHECK(rs.nav.gui_page == PageId::CLOCK);
-    LATTER_CHECK(std::string_view(effective_clock_face_cstr(prefs, rs, 40400U)) == "Chronograph");
+    LATTER_CHECK(std::string_view(effective_clock_face_cstr(prefs, rs, 40400U)) == "chronograph");
     (void)eng.execute_device_ui_command("showcase:timer:45", 40500U);
     LATTER_CHECK(rs.timers.running && rs.showcase.timer_owned);
     (void)eng.execute_device_ui_command("showcase:stopwatch:start", 40600U);
     LATTER_CHECK(rs.stopwatch.running && rs.showcase.stopwatch_owned);
-    (void)eng.execute_device_ui_command("showcase:va:cycle:Solaris", 40700U);
+    (void)eng.execute_device_ui_command("showcase:va:cycle:solaris", 40700U);
     LATTER_CHECK(!rs.voice.active && rs.voice.status_text.empty());
 
     // PersistedDevicePrefs MUST be byte-identical to pre-showcase snapshot!
@@ -348,7 +348,7 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     LATTER_CHECK(rs.showcase.va_stage == 0U);
     LATTER_CHECK(rs.showcase.clock_face_override == -1);
     LATTER_CHECK(rs.showcase.weather_sim_override == -1);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 41000U)) == "Live (Home Assistant)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 41000U)) == "live");
     LATTER_CHECK(!rs.timers.running && !timer_slots()[0].running);
     LATTER_CHECK(!rs.stopwatch.running && rs.stopwatch.elapsed_ms == 0U);
     // Green preset restored: (66, 116, 83)
@@ -358,7 +358,7 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
 
   // Auto-expiry at 15 min (default 900s) via tick_showcase
   {
-    (void)eng.execute_device_ui_command("showcase:theme:Pink", 50000U);  // Auto-arms 900s -> expires at 950000
+    (void)eng.execute_device_ui_command("showcase:theme:pink", 50000U);  // Auto-arms 900s -> expires at 950000
     LATTER_CHECK(rs.showcase.active && rs.showcase.expires_at_ms == 950000U);
     LATTER_CHECK(pri.r == 168 && pri.g == 120 && pri.b == 132);
 
@@ -405,7 +405,7 @@ void test_showcase_va_cycle_and_rendering() {
     LATTER_CHECK(st.va_vad_active == exp_vad);
     LATTER_CHECK(st.va_tts_received == exp_tts);
     LATTER_CHECK(st.va_status_text == exp_status);
-    LATTER_CHECK(st.va_visual_profile_opt == "Rim Aura");
+    LATTER_CHECK(st.va_visual_profile_opt == "rim_aura");
     LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
   };
 
@@ -421,15 +421,15 @@ void test_showcase_va_cycle_and_rendering() {
   check_phase(8400U, false, false, "Listening...");
 
   // Verify canonical profiles resolve cleanly and retired profiles have zero legacy aliases
-  (void)eng.execute_device_ui_command("showcase:va:speaking:Solaris", 19000U);
-  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "Solaris");
-  (void)eng.execute_device_ui_command("showcase:va:thinking:Reticle", 19100U);
-  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "Reticle");
+  (void)eng.execute_device_ui_command("showcase:va:speaking:solaris", 19000U);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "solaris");
+  (void)eng.execute_device_ui_command("showcase:va:thinking:reticle", 19100U);
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "reticle");
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Aether", 19125U));
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U));
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U));
   LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U));
-  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "Reticle");
+  LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "reticle");
 
   // Cadence controller keeps 20ms anim poller alive for VA preview
   const auto c20 = frame_cadence().step_20ms(15800U, true, false, false, false, false, false, 8000U);
@@ -474,7 +474,7 @@ void test_showcase_brightness_and_cordless_motion() {
   touch_gesture().last_touch_ms = 1000U;
   const uint32_t stale_now = 60000U;
 
-  (void)eng.execute_device_ui_command("showcase:clock:Chronograph", stale_now);
+  (void)eng.execute_device_ui_command("showcase:clock:chronograph", stale_now);
   const bool sweep_with_showcase = clock_smooth_sweep_active(
       rs.hw_usb_connected || rs.showcase.is_active(stale_now), stale_now, 1000U,
       effective_clock_face(prefs, rs, stale_now));
@@ -560,15 +560,15 @@ void test_showcase_live_triggers_and_screensavers() {
 
   // 5. Screensaver entry and in-place Photo Frame refresh
   reset_test_spies();
-  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Aurora", 30000U));
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:aurora", 30000U));
   LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && !spy_runtime().last_ss_refresh_only);
   LATTER_CHECK(rs.nav.display_power_state == 1);
-  LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30000U)) == "Aurora");
+  LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30000U)) == "aurora");
 
   reset_test_spies();
-  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 30500U));
+  LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:photo_frame", 30500U));
   LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_refresh_only);
-  LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30500U)) == "Photo Frame");
+  LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(persisted_prefs(), rs, 30500U)) == "photo_frame");
 }
 
 void test_showcase_touch_rules_and_reel() {
@@ -586,7 +586,7 @@ void test_showcase_touch_rules_and_reel() {
   // 1. HA-directed showcase:on -> tapping VA_CANCEL_BTN clears ONLY va_stage (keep-awake + brightness intact)
   (void)eng.execute_device_ui_command("showcase:on:600", 10000U);
   (void)eng.execute_device_ui_command("showcase:brightness:70", 10100U);
-  (void)eng.execute_device_ui_command("showcase:va:speaking:Nebula", 10200U);
+  (void)eng.execute_device_ui_command("showcase:va:speaking:nebula", 10200U);
 
   HostSurfaceFixture fx{};
   fx.fill(0U);
@@ -638,7 +638,7 @@ void test_showcase_touch_rules_and_reel() {
   bind_showcase_test_runtime(eng, pri);
   last_screen_wake_ms() = 0U;
 
-  (void)eng.execute_device_ui_command("showcase:theme:Pink", 20000U);
+  (void)eng.execute_device_ui_command("showcase:theme:pink", 20000U);
   (void)eng.execute_device_ui_command("showcase:brightness:60", 20050U);
   LATTER_CHECK(eng.execute_device_ui_command("showcase:reel:3", 20100U));
   LATTER_CHECK(rs.showcase.reel_active && rs.showcase.reel_dwell_sec == 3U);
@@ -675,7 +675,7 @@ void test_showcase_touch_rules_and_reel() {
 
   // Touch exit during a screensaver step of showcase:reel also wakes the display!
   (void)eng.execute_device_ui_command("showcase:reel:3", 40000U);
-  (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 40100U);
+  (void)eng.execute_device_ui_command("showcase:screensaver:aurora", 40100U);
   rs.showcase.reel_active = true;
   LATTER_CHECK(rs.nav.display_power_state == 1);
   reset_test_spies();
@@ -727,7 +727,7 @@ void test_showcase_verifier_regressions() {
     prefs = PersistedDevicePrefs{};
     prefs.bedtime_active = true;
     prefs.bedtime_display = 0U;
-    (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 10000U);
+    (void)eng.execute_device_ui_command("showcase:screensaver:aurora", 10000U);
     LATTER_CHECK(rs.nav.display_power_state == 1);
     reset_test_spies();
     LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 10500U));
@@ -740,7 +740,7 @@ void test_showcase_verifier_regressions() {
     prefs.screensaver_mode = 2U;  // Never
     rs.hw_usb_connected = false;
     rs.nav.display_power_state = 0;
-    (void)eng.execute_device_ui_command("showcase:screensaver:Starfield", 11000U);
+    (void)eng.execute_device_ui_command("showcase:screensaver:starfield", 11000U);
     reset_test_spies();
     LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 11500U));
 #if LATTER_IS_STATIONARY
@@ -754,7 +754,7 @@ void test_showcase_verifier_regressions() {
     prefs.screensaver_mode = 1U;   // Always
     prefs.screensaver_style = 1U;  // Photo Frame
     rs.nav.display_power_state = 0;
-    (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 12000U);
+    (void)eng.execute_device_ui_command("showcase:screensaver:aurora", 12000U);
     rs.nav.standby_entered_ms = 12000U;
     reset_test_spies();
     LATTER_CHECK(eng.execute_device_ui_command("showcase:off", 20000U));
@@ -770,34 +770,34 @@ void test_showcase_verifier_regressions() {
     bind_showcase_test_runtime(eng, pri);
     device_prefs_state().weather_sim_condition = 5U;  // Cloudy / Overcast (Day)
 
-    (void)eng.execute_device_ui_command("showcase:weather:Thunderstorm (Night)", 30000U);
+    (void)eng.execute_device_ui_command("showcase:weather:thunderstorm_night", 30000U);
     LATTER_CHECK(rs.showcase.weather_sim_override ==
-                 find_pref_option_index(kPrefOptsWeatherSimCondition, "Thunderstorm (Night)"));
+                 find_pref_option_index(kPrefOptsWeatherSimCondition, "thunderstorm_night"));
     LATTER_CHECK(rs.showcase.weather_sim_override == 16);
     LATTER_CHECK(device_prefs_state().weather_sim_condition == 5U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30100U)) == "Thunderstorm (Night)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30100U)) == "thunderstorm_night");
 
     // Shorthand aliases resolve dynamically without magic-index drift (Pouring & Windy Day/Night parity)
     (void)eng.execute_device_ui_command("showcase:weather:pouring", 30110U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30110U)) == "Pouring / Heavy Rain (Day)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30110U)) == "pouring_day");
     (void)eng.execute_device_ui_command("showcase:weather:pouring_night", 30120U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30120U)) == "Pouring / Heavy Rain (Night)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30120U)) == "pouring_night");
     (void)eng.execute_device_ui_command("showcase:weather:snow", 30130U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30130U)) == "Snow (Day)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30130U)) == "snow_day");
     (void)eng.execute_device_ui_command("showcase:weather:windy", 30140U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30140U)) == "Windy (Day)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30140U)) == "windy_day");
     (void)eng.execute_device_ui_command("showcase:weather:windy_night", 30150U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30150U)) == "Windy (Night)");
-    (void)eng.execute_device_ui_command("showcase:weather:Thunderstorm (Night)", 30160U);
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30150U)) == "windy_night");
+    (void)eng.execute_device_ui_command("showcase:weather:thunderstorm_night", 30160U);
 
-    // Simulate inbound HA device_prefs push mid-showcase changing weather_sim_condition to 2 ("Sunny / Clear Day")
+    // Simulate inbound HA device_prefs push mid-showcase changing weather_sim_condition to 2 ("sunny_day")
     device_prefs_state().weather_sim_condition = 2U;
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30200U)) == "Thunderstorm (Night)");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30200U)) == "thunderstorm_night");
 
-    // showcase:off cleanly restores HA's current weather_sim_condition (2 = "Sunny / Clear Day")
+    // showcase:off cleanly restores HA's current weather_sim_condition (2 = "sunny_day")
     (void)eng.execute_device_ui_command("showcase:off", 30300U);
     LATTER_CHECK(rs.showcase.weather_sim_override == -1);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30300U)) == "Sunny / Clear Day");
+    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30300U)) == "sunny_day");
   }
 
   // Regression #4: Suppress fake timer_alarm_state RPC emissions for showcase-owned timer & stopwatch
@@ -843,16 +843,16 @@ void test_showcase_verifier_regressions() {
     seed_full_nav_fixture();
     bind_showcase_test_runtime(eng, pri);
 
-    (void)eng.execute_device_ui_command("showcase:screensaver:Aurora", 50000U);
+    (void)eng.execute_device_ui_command("showcase:screensaver:aurora", 50000U);
     LATTER_CHECK(rs.nav.display_power_state == 1 && rs.nav.standby_entered_ms == 50000U);
 
     // 10s later (past 2500ms initial grace window), switch in-place to Photo Frame
     reset_test_spies();
-    LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:Photo Frame", 60000U));
+    LATTER_CHECK(eng.execute_device_ui_command("showcase:screensaver:photo_frame", 60000U));
     LATTER_CHECK(spy_runtime().enter_screensaver_calls == 1 && spy_runtime().last_ss_refresh_only);
     LATTER_CHECK(rs.nav.standby_entered_ms == 60000U);
     LATTER_CHECK(is_photo_frame_initial_load_pending(
-        1U << 3, UiStrView("Photo Frame"), area_ctx_state().screensaver_photo_url,
+        1U << 3, UiStrView("photo_frame"), area_ctx_state().screensaver_photo_url,
         false, false, rs.nav.standby_entered_ms, 60500U));
   }
 

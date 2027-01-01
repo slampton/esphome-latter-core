@@ -35,6 +35,7 @@
 #include "../../include/latter_protocol.h"
 #include "../../include/latter_rpc.h"
 #include "../../include/latter_runtime_iface.h"
+#include "../../include/latter_tlv.h"
 #include "../../include/latter_touch_types.h"
 #include "../../include/hal/hal_registry.h"
 #include "../../include/state/device_runtime_state.h"
@@ -71,7 +72,19 @@
     }                                                                                              \
   } while (false)
 
+namespace latter_core {
+
+inline uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
+  const std::vector<uint8_t> blob = encode_persisted_prefs_tlv(p);
+  if (blob.size() < kTlvHeaderBytes) return 0U;
+  return tlv_read_u32_le(blob.data() + 8) ^ (static_cast<uint32_t>(blob.size()) * 2654435761U);
+}
+
+}  // namespace latter_core
+
 namespace latter_test {
+
+using latter_core::hash_persisted_prefs;
 
 struct MockRpcOutbox {
   std::vector<std::string> published{};

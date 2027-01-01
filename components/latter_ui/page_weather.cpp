@@ -1030,7 +1030,7 @@ void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   std::string sky_cond = ws.condition;
   bool sky_night = resolve_weather_is_night(sky_cond, ws.sun_state);
   apply_weather_sim_override(weather_sim_opt, sky_cond, sky_night);
-  const bool sim_override_on = (!weather_sim_opt.empty() && weather_sim_opt != "Live (Home Assistant)");
+  const bool sim_override_on = (!weather_sim_opt.empty() && weather_sim_opt != "live");
   const bool sun_ready = (!ws.sun_state.empty() && ws.sun_state != "unknown" && ws.sun_state != "unavailable");
   {
     const auto &ac = area_ctx_state();

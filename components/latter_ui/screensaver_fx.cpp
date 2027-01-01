@@ -1503,12 +1503,19 @@ LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const 
   const auto &cs = cameras_state();
   const auto &prefs = ctx.prefs();
   const auto &rs = ctx.state();
-  if (cs.records.empty() || (cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty())) {
+  if (cs.records.empty() ||
+      (cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty() && cs.camera_grid_url.empty())) {
     return false;
   }
   const ScreensaverCameraSelection sel = resolve_screensaver_camera_targets(
       cs.records, cs.screensaver_cameras, st.screensaver_camera_layout);
   if (sel.count <= 0) {
+    return false;
+  }
+  if (sel.is_grid && cs.camera_grid_url.empty()) {
+    return false;
+  }
+  if (!sel.is_grid && cs.camera_stream_url.empty() && cs.camera_snapshot_url.empty()) {
     return false;
   }
 
@@ -1617,7 +1624,7 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
   const int drift_x = static_cast<int>(kMicroOrbit[min_idx % 12U]);
   const int drift_y = static_cast<int>(kMicroOrbit[(min_idx + 3U) % 12U]);
 
-  if (ss_style == "Photo Frame") {
+  if (ss_style == "photo_frame") {
     const auto &ac = area_ctx_state();
     const ArtImageView photo_art = resolve_photo_frame_art(
         ctx.screensaver_photo_art, ctx.home_wallpaper_art,
@@ -1641,14 +1648,14 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
     // Graceful fallback to Clock Face until Photo Frame image finishes downloading.
   }
 
-  if (ss_style == "Camera View") {
+  if (ss_style == "camera_view") {
     if (render_screensaver_camera_view(it, ctx, st, drift_x, drift_y)) {
       return;
     }
     // Graceful fallback to Clock Face when no cameras are configured.
   }
 
-  if (ss_style == "Clock Face" || ss_style == "Photo Frame" || ss_style == "Camera View") {
+  if (ss_style == "clock_face" || ss_style == "photo_frame" || ss_style == "camera_view") {
     const ClockRenderMode mode =
         is_bedtime_standby_screensaver(prefs, rs, now_ms) ? ClockRenderMode::Bedtime : ClockRenderMode::Screensaver;
     const uint8_t ss_face = effective_screensaver_clock_face(prefs, rs, now_ms);
@@ -1659,19 +1666,19 @@ void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
   const bool plugged_in = (LATTER_IS_STATIONARY != 0) || !LATTER_HAS_BATTERY ||
                           rs.hw_usb_connected || rs.showcase.is_active(now_ms);
 
-  if (ss_style == "Starfield") {
+  if (ss_style == "starfield") {
     render_screensaver_starfield(it, cx, cy, now_ms, plugged_in);
-  } else if (ss_style == "Digital Rain") {
+  } else if (ss_style == "digital_rain") {
     render_screensaver_digital_rain(it, ctx, now_ms);
-  } else if (ss_style == "Fireworks") {
+  } else if (ss_style == "fireworks") {
     render_screensaver_fireworks(it, now_ms);
-  } else if (ss_style == "Bioluminescent Reef") {
+  } else if (ss_style == "bioluminescent_reef") {
     render_screensaver_reef(it, now_ms);
-  } else if (ss_style == "Orbital Orrery") {
+  } else if (ss_style == "orbital_orrery") {
     render_screensaver_orrery(it, cx, cy, now_ms);
-  } else if (ss_style == "Prism Silk") {
+  } else if (ss_style == "prism_silk") {
     render_screensaver_prism_silk(it, now_ms);
-  } else if (ss_style == "Rain on Glass") {
+  } else if (ss_style == "rain_on_glass") {
     render_screensaver_rain_glass(it, now_ms);
   } else {
     render_screensaver_aurora(it, now_ms);

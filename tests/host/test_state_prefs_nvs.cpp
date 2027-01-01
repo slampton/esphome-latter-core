@@ -6,26 +6,13 @@ namespace {
 
 void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_standard_layout_v<latter_core::PersistedDevicePrefs>);
-  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 1U);
+  LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
   LATTER_CHECK(sizeof(latter_core::PrefMask) == 32U);
   LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
-  LATTER_CHECK(latter_core::kProtocolRev == 2 && latter_core::kMinProtocolRev == 2);
-  LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapJsonV1) != 0U);
-  LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapHkdfPin) != 0U);
+  LATTER_CHECK(latter_core::kProtocolRev == 3 && latter_core::kMinProtocolRev == 3);
+  LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapIconCache) != 0U);
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapTwoWayAudio) != 0U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 94U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsPatchField::COUNT) == 4U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::AreaTelemetryField::COUNT) == 11U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DeviceMediaUrlsField::COUNT) == 2U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DeviceRuntimeConfigField::COUNT) == 7U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubCatalogField::COUNT) == 8U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::HomeHubLiveField::COUNT) == 6U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::CamerasCatalogField::COUNT) == 7U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::IntercomCallField::COUNT) == 12U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::IntercomPeersField::COUNT) == 1U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::RemoteCatalogField::COUNT) == 4U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 10U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::ShortcutsField::COUNT) == 6U);
 
   LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
   LATTER_CHECK(latter_core::PageId::TIME == 10);
@@ -42,14 +29,14 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(latter_core::find_shortcut_route("home_hub:cameras") == nullptr);
 
   latter_core::PersistedDevicePrefs cam_prefs{};
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "Pinned"));
+  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "pinned"));
   LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::PINNED);
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "Calendar"));
+  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "calendar"));
   LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::CALENDAR);
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "Cameras"));
+  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "cameras"));
   LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::CAMERAS);
   LATTER_CHECK(latter_core::is_cameras_start_screen(cam_prefs));
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "Tools"));
+  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "tools"));
   LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == 8);
 
   LATTER_CHECK(latter_core::is_sensitive_perimeter_action_impl("home_hub.garage", "turn_on", 100) == true);
@@ -110,7 +97,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"proto_rev\":2") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"proto_rev\":3") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"aec\":" + std::to_string(LATTER_HAS_AEC ? 1 : 0)) !=
                std::string::npos);
   const uint32_t exp_proto_caps =
@@ -119,7 +106,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                std::string::npos);
   LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026123008") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2026123101") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -142,28 +129,40 @@ void test_device_prefs_v2_and_event_timer_sync() {
   p = latter_core::PersistedDevicePrefs{};
   latter_core::device_prefs_state() = latter_core::DevicePrefsState{};
   latter_core::seed_default_prefs_if_needed();
-  const char *expected_ww_default = (LATTER_IS_STATIONARY != 0) ? "Always On" : "Docked Only";
+  const char *expected_ww_default = (LATTER_IS_STATIONARY != 0) ? "always_on" : "docked_only";
   LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == expected_ww_default);
-  LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr()) == "Minimal Digital");
-  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr()) == "Home");
-  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_style_cstr()) == "Clock Face");
-  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_clock_face_cstr()) == "Match Clock Face");
+  LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr()) == "minimal_digital");
+  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr()) == "home");
+  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_style_cstr()) == "clock_face");
+  LATTER_CHECK(std::string_view(latter_core::pref_screensaver_clock_face_cstr()) == "match_clock_face");
   LATTER_CHECK(p.clock_show_weather && p.clock_show_alarm);
-  LATTER_CHECK(std::string_view(latter_core::pref_nav_bar_overflow_cstr()) == "Scrollable");
+  LATTER_CHECK(std::string_view(latter_core::pref_nav_bar_overflow_cstr()) == "scrollable");
   LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::Scrollable);
   {
     latter_core::PrefMask cm{};
     uint32_t eff = 0U;
-    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "More Menu", cm, eff));
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "more_menu", cm, eff));
     LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::MoreMenu);
-    LATTER_CHECK(latter_core::get_pref_value_str(latter_core::PrefKey::NAV_BAR_OVERFLOW, p) == "More Menu");
-    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "Scrollable", cm, eff));
+    LATTER_CHECK(latter_core::get_pref_value_str(latter_core::PrefKey::NAV_BAR_OVERFLOW, p) == "more_menu");
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::NAV_BAR_OVERFLOW, "scrollable", cm, eff));
     LATTER_CHECK(p.nav_bar_overflow_enum() == latter_core::NavBarOverflowMode::Scrollable);
   }
-  LATTER_CHECK(std::string_view(latter_core::pref_album_art_style_cstr()) == "Full Screen");
-  LATTER_CHECK(std::string_view(latter_core::pref_album_sort_order_cstr()) == "Alphabetical");
-  LATTER_CHECK(std::string_view(latter_core::pref_artist_album_sort_order_cstr()) == "Oldest on Top");
-  LATTER_CHECK(std::string_view(latter_core::pref_podcast_sort_order_cstr()) == "Newest on Top");
+  LATTER_CHECK(std::string_view(latter_core::pref_album_art_style_cstr()) == "full_screen");
+  LATTER_CHECK(std::string_view(latter_core::pref_album_sort_order_cstr()) == "alphabetical");
+  LATTER_CHECK(std::string_view(latter_core::pref_artist_album_sort_order_cstr()) == "oldest_on_top");
+  LATTER_CHECK(std::string_view(latter_core::pref_podcast_sort_order_cstr()) == "newest_on_top");
+  LATTER_CHECK(p.calendar_lookahead_days == latter_core::kPrefDefaultCalendarLookaheadDaysIdx);
+  LATTER_CHECK(p.calendar_lookahead_days_val() == 14U);
+  {
+    latter_core::PrefMask cl_cm{};
+    uint32_t cl_eff = 0U;
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::CALENDAR_LOOKAHEAD_DAYS, "30", cl_cm, cl_eff));
+    LATTER_CHECK(p.calendar_lookahead_days == 2U && p.calendar_lookahead_days_val() == 30U);
+    LATTER_CHECK(latter_core::get_pref_value_str(latter_core::PrefKey::CALENDAR_LOOKAHEAD_DAYS, p) == "30");
+    LATTER_CHECK(!latter_core::set_pref_by_key_str(p, latter_core::PrefKey::CALENDAR_LOOKAHEAD_DAYS, "21", cl_cm, cl_eff));
+    LATTER_CHECK(latter_core::set_pref_by_key_str(p, latter_core::PrefKey::CALENDAR_LOOKAHEAD_DAYS, "14", cl_cm, cl_eff));
+    p.dirty_mask.clear();
+  }
   LATTER_CHECK(p.prefs_seq == 0U && p.dirty_mask == 0ULL);
 
   // Clean boot (prefs_seq == 0 && dirty_mask empty) emits empty dirty_prefs (never dumps unchanged defaults)
@@ -178,20 +177,20 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(latter_core::parse_proto_device_prefs_payload(
       build_proto_kv_packet(300, 1,
                             {{"prefs_seq", "7"},
-                             {"wake_word_mode", "Disabled"},
+                             {"wake_word_mode", "disabled"},
                              {"alert_volume", "65"},
-                             {"accent_color", "Custom"},
+                             {"accent_color", "custom"},
                              {"theme_color_hex", "#2288FF"},
-                             {"weather_sim_condition", "Thunderstorm (Day)"},
+                             {"weather_sim_condition", "thunderstorm_day"},
                              {"acked_boot_id", boot_id_str},
                              {"acked_client_seq", "1"}}),
       eff));
   LATTER_CHECK(p.prefs_seq == 7U);
   LATTER_CHECK(p.dirty_mask == 0ULL);
   LATTER_CHECK(p.alert_volume == 65U);
-  LATTER_CHECK(std::string_view(latter_core::pref_accent_color_cstr()) == "Custom");
+  LATTER_CHECK(std::string_view(latter_core::pref_accent_color_cstr()) == "custom");
   LATTER_CHECK(p.custom_theme_rgb == 0x2288FFU);
-  LATTER_CHECK(std::string_view(latter_core::pref_weather_sim_cstr()) == "Thunderstorm (Day)");
+  LATTER_CHECK(std::string_view(latter_core::pref_weather_sim_cstr()) == "thunderstorm_day");
   LATTER_CHECK((eff & latter_core::kPrefEffectThemePreset) != 0U);
   LATTER_CHECK((eff & latter_core::kPrefEffectWakeWordSync) != 0U);
   LATTER_CHECK((eff & latter_core::kPrefEffectRedraw) != 0U);
@@ -202,21 +201,21 @@ void test_device_prefs_v2_and_event_timer_sync() {
   latter_core::link_state().ha_connected = true;
   uint32_t local_eff = 0;
   LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::WAKE_WORD_MODE, "Always On", 1000U, local_eff));
-  LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == "Always On");
+      latter_core::PrefKey::WAKE_WORD_MODE, "always_on", 1000U, local_eff));
+  LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == "always_on");
   LATTER_CHECK(!outbox.published.empty());
   LATTER_CHECK(outbox.published.back().find("set_device_prefs") != std::string::npos);
-  LATTER_CHECK(outbox.published.back().find("\\\"wake_word_mode\\\":\\\"Always On\\\"") != std::string::npos);
+  LATTER_CHECK(outbox.published.back().find("\"changes\":{\"wake_word_mode\":\"always_on\"}") != std::string::npos);
 
   p.dirty_mask = 0ULL;
   outbox.published.clear();
   latter_core::link_state().ha_connected = false;
   LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::TIME_FORMAT, "24-Hour", 2000U, local_eff));
+      latter_core::PrefKey::TIME_FORMAT, "24h", 2000U, local_eff));
   LATTER_CHECK(outbox.published.empty());
   LATTER_CHECK(p.is_24h());
   const std::string offline_dirty = latter_core::build_hello_dirty_prefs(p);
-  LATTER_CHECK(offline_dirty == R"({"time_format":"24-Hour"})");
+  LATTER_CHECK(offline_dirty == R"({"time_format":"24h"})");
 
   latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
   auto &rs = latter_core::runtime_state();
@@ -246,7 +245,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
 
   p = latter_core::PersistedDevicePrefs{};
   LATTER_CHECK(p.home_screen_enabled);
-  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr(p)) == "Home");
+  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr(p)) == "home");
   LATTER_CHECK(std::string_view(latter_core::pref_return_to_home_timeout_cstr(p)) == "30s");
   LATTER_CHECK(latter_core::return_to_home_timeout_ms(p) == 30000U);
 
@@ -255,15 +254,15 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(latter_core::set_pref_by_key_str(
       p, latter_core::PrefKey::HOME_SCREEN_ENABLED, "0", nav_chg, nav_eff));
   LATTER_CHECK(!p.home_screen_enabled);
-  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr(p)) == "Time App");
+  LATTER_CHECK(std::string_view(latter_core::pref_start_screen_cstr(p)) == "time_app");
   LATTER_CHECK(latter_core::resolve_anchor_dock_app(p) == 10);
   LATTER_CHECK((nav_eff & latter_core::kPrefEffectNavPolicy) != 0U);
   LATTER_CHECK(latter_core::set_pref_by_key_str(
-      p, latter_core::PrefKey::START_SCREEN, "Clock Face", nav_chg, nav_eff));
+      p, latter_core::PrefKey::START_SCREEN, "clock_face", nav_chg, nav_eff));
   LATTER_CHECK(latter_core::resolve_anchor_dock_app(p) == 0);
 
   LATTER_CHECK(latter_core::set_pref_by_key_str(
-      p, latter_core::PrefKey::START_SCREEN, "Area Controls", nav_chg, nav_eff));
+      p, latter_core::PrefKey::START_SCREEN, "area_controls", nav_chg, nav_eff));
   LATTER_CHECK(latter_core::resolve_anchor_dock_app(p) == 6);
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, false));
 
@@ -316,7 +315,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, false, false, true));
   rs.nav.remote_subpage = 0;
   LATTER_CHECK(latter_core::set_pref_by_key_str(
-      p, latter_core::PrefKey::RETURN_TO_HOME_TIMEOUT, "Never", nav_chg, nav_eff));
+      p, latter_core::PrefKey::RETURN_TO_HOME_TIMEOUT, "never", nav_chg, nav_eff));
   rs.nav.gui_page = 6;
   LATTER_CHECK(!latter_core::should_return_to_home_on_idle(rs, p, false));
 }
@@ -477,7 +476,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
 
-  static_assert(kPersistedPrefsVersion == 1U, "PersistedDevicePrefs NVS TLV format version == 1");
+  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs NVS TLV format version == 2");
   static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 94U);
   static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 44U);
   static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 45U);
@@ -504,7 +503,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(std::string_view(persisted_prefs().tools_items) == kDefaultToolsItems);
   LATTER_CHECK(std::string_view(persisted_prefs().games_items) == kDefaultGamesItems);
   LATTER_CHECK(persisted_prefs().home_date_tap_action == 1U);
-  LATTER_CHECK(std::string_view(pref_home_date_tap_cstr()) == "Overview");
+  LATTER_CHECK(std::string_view(pref_home_date_tap_cstr()) == "overview");
 
   LATTER_CHECK(normalize_tools_items_csv(" coin_flip , flashlight , calendar , dice , coin_flip , bogus ") ==
                "coin_flip,flashlight,dice");
@@ -619,14 +618,14 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
     PersistedDevicePrefs ww_p{};
     PrefMask ww_chg{};
     uint32_t ww_eff = 0U;
-    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(ww_p.ww_sens_okay_nabu)) == "Slightly sensitive");
+    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(ww_p.ww_sens_okay_nabu)) == "slightly_sensitive");
     LATTER_CHECK(ww_p.ww_cutoff_okay_nabu == 230U);
     LATTER_CHECK(ww_p.ww_cutoff_hey_jarvis == 251U);
     LATTER_CHECK(ww_p.ww_cutoff_hey_mycroft == 254U);
 
-    LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_SENS_OKAY_NABU, "Custom", ww_chg, ww_eff));
+    LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_SENS_OKAY_NABU, "custom", ww_chg, ww_eff));
     LATTER_CHECK((ww_eff & kPrefEffectWakeWordSens) != 0U);
-    LATTER_CHECK(get_pref_value_str(PrefKey::WW_SENS_OKAY_NABU, ww_p) == "Custom");
+    LATTER_CHECK(get_pref_value_str(PrefKey::WW_SENS_OKAY_NABU, ww_p) == "custom");
 
     ww_eff = 0U;
     LATTER_CHECK(set_pref_by_key_str(ww_p, PrefKey::WW_CUTOFF_OKAY_NABU, "50", ww_chg, ww_eff));
@@ -641,12 +640,12 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
     LATTER_CHECK(parse_proto_device_prefs_payload(
         build_proto_kv_packet(90, 3,
                               {{"prefs_seq", "23"},
-                               {"ww_sens_hey_jarvis", "Custom"},
+                               {"ww_sens_hey_jarvis", "custom"},
                                {"ww_cutoff_hey_jarvis", "252"},
                                {"ww_cutoff_hey_mycroft", "240"}}),
         parse_eff, 1600U));
     LATTER_CHECK((parse_eff & kPrefEffectWakeWordSens) != 0U);
-    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(persisted_prefs().ww_sens_hey_jarvis)) == "Custom");
+    LATTER_CHECK(std::string_view(pref_ww_sens_cstr(persisted_prefs().ww_sens_hey_jarvis)) == "custom");
     LATTER_CHECK(persisted_prefs().ww_cutoff_hey_jarvis == 252U);
     LATTER_CHECK(persisted_prefs().ww_cutoff_hey_mycroft == 240U);
   }
@@ -867,7 +866,7 @@ void test_bedtime_mode_d063() {
       build_proto_kv_packet(95, 1,
                             {{"prefs_seq", "55"},
                              {"bedtime_active", "1"},
-                             {"bedtime_display", "Ambient Clock"},
+                             {"bedtime_display", "ambient_clock"},
                              {"bedtime_schedule", "1"},
                              {"bedtime_start_hour", "21"},
                              {"bedtime_end_hour", "6"}}),
@@ -875,19 +874,19 @@ void test_bedtime_mode_d063() {
   LATTER_CHECK((eff & kPrefEffectBedtime) != 0U && (eff & kPrefEffectBrightness) != 0U);
   const auto &p = persisted_prefs();
   LATTER_CHECK(p.bedtime_active && p.bedtime_schedule);
-  LATTER_CHECK(std::string_view(pref_bedtime_display_cstr(p)) == "Ambient Clock");
+  LATTER_CHECK(std::string_view(pref_bedtime_display_cstr(p)) == "ambient_clock");
   LATTER_CHECK(p.bedtime_start_hour == 21U && p.bedtime_end_hour == 6U);
   {
     PersistedDevicePrefs fp = p;
     fp.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::Fireworks);
     fp.clock_face = static_cast<uint8_t>(ClockFaceStyle::Chronograph);
     fp.screensaver_clock_face = 8U;  // Live Weather
-    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Clock Face");
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "clock_face");
     // D-063: Bedtime Mode forces dim 0-FPS Minimal Digital even when Live Weather is selected
     LATTER_CHECK(effective_screensaver_clock_face(fp, runtime_state(), 3000U) ==
                  static_cast<uint8_t>(ClockFaceStyle::MinimalDigital));
     fp.bedtime_active = false;
-    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "Fireworks");
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(fp)) == "fireworks");
     LATTER_CHECK(effective_screensaver_clock_face(fp, runtime_state(), 3000U) ==
                  static_cast<uint8_t>(ClockFaceStyle::LiveWeather));
     // D-090 lifted: Chronograph persists cleanly on every display geometry
@@ -896,13 +895,13 @@ void test_bedtime_mode_d063() {
     // New tail prefs round-trip via get/set string helpers
     PrefMask ch{};
     uint32_t fx = 0U;
-    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CLOCK_FACE, "Nixie Tube", ch, fx));
-    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CLOCK_FACE, fp) == "Nixie Tube");
-    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_STYLE, "Camera View", ch, fx));
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CLOCK_FACE, "nixie_tube", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CLOCK_FACE, fp) == "nixie_tube");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_STYLE, "camera_view", ch, fx));
     LATTER_CHECK(fp.screensaver_style_enum() == ScreensaverStyle::CameraView);
     LATTER_CHECK((fx & kPrefEffectScreensaverChange) != 0U);
-    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CAMERA_LAYOUT, "Single", ch, fx));
-    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CAMERA_LAYOUT, fp) == "Single");
+    LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CAMERA_LAYOUT, "single", ch, fx));
+    LATTER_CHECK(get_pref_value_str(PrefKey::SCREENSAVER_CAMERA_LAYOUT, fp) == "single");
     LATTER_CHECK(fp.screensaver_camera_layout_enum() == ScreensaverCameraLayout::Single);
     LATTER_CHECK((fx & kPrefEffectScreensaverChange) != 0U);
     LATTER_CHECK(set_pref_by_key_str(fp, PrefKey::SCREENSAVER_CAMERA_CLOCK, "1", ch, fx));
@@ -940,7 +939,9 @@ void test_bedtime_mode_d063() {
 
       // Custom Grid -> deduplicates, filters stale, preserves custom order
       const auto s_grid_custom = resolve_screensaver_camera_targets(
-          cams5, "camera.back|camera.side,camera.missing,camera.front,camera.side,camera.garage", 0U);
+          cams5,
+          R"({"single":"camera.back","grid":["camera.side","camera.missing","camera.front","camera.side","camera.garage"]})",
+          0U);
       LATTER_CHECK(s_grid_custom.is_grid && s_grid_custom.count == 3);
       LATTER_CHECK(s_grid_custom.entity_ids[0] == "camera.side");
       LATTER_CHECK(s_grid_custom.entity_ids[1] == "camera.front");
@@ -961,11 +962,11 @@ void test_bedtime_mode_d063() {
 
       // Custom Single -> honors explicit pick and falls back to pinned when stale
       const auto s_single_custom = resolve_screensaver_camera_targets(
-          cams5, "camera.garage|camera.side,camera.back", 1U);
+          cams5, R"({"single":"camera.garage","grid":["camera.side","camera.back"]})", 1U);
       LATTER_CHECK(!s_single_custom.is_grid && s_single_custom.count == 1 &&
                    s_single_custom.entity_ids[0] == "camera.garage");
       const auto s_single_stale = resolve_screensaver_camera_targets(
-          cams5, "camera.deleted|", 1U);
+          cams5, R"({"single":"camera.deleted","grid":[]})", 1U);
       LATTER_CHECK(!s_single_stale.is_grid && s_single_stale.count == 1 &&
                    s_single_stale.entity_ids[0] == "camera.driveway");
     }
@@ -1181,19 +1182,34 @@ void test_full_spectrum_brightness_d065() {
 void test_ambient_light_brightness_d075() {
   using namespace latter_core;
 
-  int8_t pct = -1;
-  LATTER_CHECK(parse_area_ambient_light("57|5.6", pct));
-  LATTER_CHECK(pct == 57);
-  LATTER_CHECK(parse_area_ambient_light("0|0", pct));
-  LATTER_CHECK(pct == 0);
-  LATTER_CHECK(parse_area_ambient_light("100|250", pct));
-  LATTER_CHECK(pct == 100);
-  LATTER_CHECK(!parse_area_ambient_light("", pct));
-  LATTER_CHECK(pct == -1);
-  LATTER_CHECK(!parse_area_ambient_light("101|999", pct));
-  LATTER_CHECK(pct == -1);
-  LATTER_CHECK(!parse_area_ambient_light("abc|10", pct));
-  LATTER_CHECK(pct == -1);
+  {
+    AreaContextState amb_st{};
+    HomeHubState amb_hub{};
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 1U, R"({"area_id":"lr","area_ambient_light":{"pct":57,"lux":"5.6"}})"),
+        amb_st, amb_hub));
+    LATTER_CHECK(amb_st.area_ambient_pct == 57);
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 2U, R"({"area_id":"lr","area_ambient_light":{"pct":0,"lux":"0"}})"),
+        amb_st, amb_hub));
+    LATTER_CHECK(amb_st.area_ambient_pct == 0);
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 3U, R"({"area_id":"lr","area_ambient_light":{"pct":100,"lux":"250"}})"),
+        amb_st, amb_hub));
+    LATTER_CHECK(amb_st.area_ambient_pct == 100);
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 4U, R"({"area_id":"lr","area_ambient_light":null})"),
+        amb_st, amb_hub));
+    LATTER_CHECK(amb_st.area_ambient_pct == -1);
+    LATTER_CHECK(parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 5U, R"({"area_id":"lr","area_ambient_light":{"pct":101,"lux":"999"}})"),
+        amb_st, amb_hub));
+    LATTER_CHECK(amb_st.area_ambient_pct == -1);
+    // Legacy pipe-delimited string format is strictly rejected
+    LATTER_CHECK(!parse_proto_area_telemetry_payload(
+        build_proto_json_packet(1U, 6U, R"({"area_id":"lr","area_ambient_light":"57|5.6"})"),
+        amb_st, amb_hub));
+  }
 
   PersistedDevicePrefs p{};
   p.auto_brightness_mode = 3;
@@ -1201,7 +1217,7 @@ void test_ambient_light_brightness_d075() {
   p.night_brightness = 20;
   p.bedtime_brightness = 12;
   p.bedtime_active = false;
-  LATTER_CHECK(std::string_view(pref_auto_brightness_mode_cstr(p)) == "Ambient Light");
+  LATTER_CHECK(std::string_view(pref_auto_brightness_mode_cstr(p)) == "ambient_light");
 
   const auto b_dark = resolve_active_brightness_target(p, "below_horizon", true, 22, 0, -1);
   LATTER_CHECK(b_dark.kind == ActiveBrightnessTargetKind::AMBIENT && b_dark.pct == 20U);
@@ -1262,11 +1278,21 @@ void test_ambient_light_brightness_d075() {
   runtime_state().nav.display_power_state = 0;
   runtime_state().nav.ambient_bri_override_pct = 75;
 
-  auto make_area_payload = [](uint32_t rev, std::string_view area_id, std::string_view amb) {
-    return build_proto_kv_packet(1U, rev, {{"area_id", area_id}, {"area_ambient_light", amb}});
+  auto make_area_payload = [](uint32_t rev, std::string_view area_id, int pct_v, std::string_view lux_v) {
+    std::string d;
+    JsonWriter jw(d);
+    jw.begin_object();
+    jw.kv_str("area_id", area_id);
+    jw.key("area_ambient_light");
+    jw.begin_object();
+    jw.kv_int("pct", pct_v);
+    jw.kv_str("lux", lux_v);
+    jw.end_object();
+    jw.end_object();
+    return build_proto_json_packet(1U, rev, d);
   };
 
-  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(1U, "living_room", "58|5.6"),
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(1U, "living_room", 58, "5.6"),
                                                   area_ctx_state(), home_hub_state()));
   LATTER_CHECK(area_ctx_state().area_ambient_pct == 58);
   reset_test_spies();
@@ -1276,13 +1302,13 @@ void test_ambient_light_brightness_d075() {
   LATTER_CHECK(runtime_state().nav.ambient_bri_override_pct == -1);
 
   runtime_state().nav.ambient_bri_ramp_pending = false;
-  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(2U, "living_room", "58|5.6"),
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(2U, "living_room", 58, "5.6"),
                                                   area_ctx_state(), home_hub_state()));
   reset_test_spies();
   proto_domain_reducer().reduce("area_telemetry", 5000U);
   LATTER_CHECK(spy_runtime().sync_display_brightness_calls == 0);
 
-  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(3U, "living_room", "82|18"),
+  LATTER_CHECK(parse_proto_area_telemetry_payload(make_area_payload(3U, "living_room", 82, "18"),
                                                   area_ctx_state(), home_hub_state()));
   reset_test_spies();
   proto_domain_reducer().reduce("area_telemetry", 5000U);
@@ -1310,7 +1336,7 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
         tlv_blob.data(), tlv_blob.size(), restored));
     LATTER_CHECK(restored.do_not_disturb);
     LATTER_CHECK(restored.music_auto_open == 2U);
-    LATTER_CHECK(std::string_view(pref_music_auto_open_cstr(restored)) == "Off");
+    LATTER_CHECK(std::string_view(pref_music_auto_open_cstr(restored)) == "off");
   }
 
   // Round-trip PrefKey::MUSIC_AUTO_OPEN via set_pref_by_key_str
@@ -1318,12 +1344,12 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
     PersistedDevicePrefs p{};
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "Lyrics", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "lyrics", chg, eff));
     LATTER_CHECK(p.music_auto_open == 1U && p.music_auto_open_enum() == MusicAutoOpenMode::Lyrics);
-    LATTER_CHECK(get_pref_value_str(PrefKey::MUSIC_AUTO_OPEN, p) == "Lyrics");
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "Off", chg, eff));
+    LATTER_CHECK(get_pref_value_str(PrefKey::MUSIC_AUTO_OPEN, p) == "lyrics");
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "off", chg, eff));
     LATTER_CHECK(p.music_auto_open == 2U && p.music_auto_open_enum() == MusicAutoOpenMode::Off);
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "Now Playing", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "now_playing", chg, eff));
     LATTER_CHECK(p.music_auto_open == 0U && p.music_auto_open_enum() == MusicAutoOpenMode::NowPlaying);
   }
 
@@ -1575,6 +1601,9 @@ void test_manifest_and_sync_contracts() {
     }
     LATTER_CHECK(total_bytes < 1024U);
     LATTER_CHECK(combined.find("core_rev") != std::string::npos);
+    LATTER_CHECK(combined.find("\"contract\":1") != std::string::npos);
+    LATTER_CHECK(combined.find("\"manifest\":{") != std::string::npos);
+    LATTER_CHECK(combined.find("\"dirty_prefs\":{}") != std::string::npos);
     LATTER_CHECK(combined.find("grid_cols") != std::string::npos);
     LATTER_CHECK(combined.find("grid_rows") != std::string::npos);
     LATTER_CHECK(combined.find("max_payload_bytes") == std::string::npos);
@@ -1583,9 +1612,9 @@ void test_manifest_and_sync_contracts() {
     // Editing a single local pref emits ONLY that key in build_hello_dirty_prefs()
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "Dark", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "dark", chg, eff));
     p.dirty_mask |= chg;
-    LATTER_CHECK(build_hello_dirty_prefs(p) == R"({"glass_style":"Dark"})");
+    LATTER_CHECK(build_hello_dirty_prefs(p) == R"({"glass_style":"dark"})");
   }
 
   // 3. RFC 8259 JsonWriter / JsonCursor round-trip for quotes, backslashes, pipes, semicolons & UTF-8
@@ -1729,25 +1758,25 @@ void test_manifest_and_sync_contracts() {
   {
     PersistedDevicePrefs p{};
     LATTER_CHECK(p.glass_style == 0U && p.glass_style_enum() == GlassStyle::Auto);
-    LATTER_CHECK(std::string_view(pref_glass_style_cstr(p)) == "Auto");
+    LATTER_CHECK(std::string_view(pref_glass_style_cstr(p)) == "auto");
 
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "Clear", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "clear", chg, eff));
     LATTER_CHECK(p.glass_style == 1U && p.glass_style_enum() == GlassStyle::Clear);
     LATTER_CHECK((eff & kPrefEffectRedraw) != 0U);
-    LATTER_CHECK(get_pref_value_str(PrefKey::GLASS_STYLE, p) == "Clear");
+    LATTER_CHECK(get_pref_value_str(PrefKey::GLASS_STYLE, p) == "clear");
 
-    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "Dark", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "dark", chg, eff));
     LATTER_CHECK(p.glass_style == 2U && p.glass_style_enum() == GlassStyle::Dark);
-    LATTER_CHECK(get_pref_value_str(PrefKey::GLASS_STYLE, p) == "Dark");
+    LATTER_CHECK(get_pref_value_str(PrefKey::GLASS_STYLE, p) == "dark");
 
     LATTER_CHECK(!set_pref_by_key_str(p, PrefKey::GLASS_STYLE, "FrostedInvalid", chg, eff));
     LATTER_CHECK(p.glass_style == 2U);
 
     // Out-of-range byte clamps safely via pref_glass_style_cstr
     p.glass_style = 99U;
-    LATTER_CHECK(std::string_view(pref_glass_style_cstr(p)) == "Auto");
+    LATTER_CHECK(std::string_view(pref_glass_style_cstr(p)) == "auto");
 
     // Compact JSON DevicePrefs v1 wire parse sets glass_style and Home screen visibility/tap prefs cleanly
     reset_all_proto_rev_guards();
@@ -1757,25 +1786,25 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(parse_proto_device_prefs_payload(
         build_proto_kv_packet(99, 1,
                               {{"prefs_seq", "88"},
-                               {"glass_style", "Clear"},
-                               {"home_clock_tap_action", "None"},
-                               {"home_date_tap_action", "None"},
+                               {"glass_style", "clear"},
+                               {"home_clock_tap_action", "none"},
+                               {"home_date_tap_action", "none"},
                                {"home_show_date", "0"},
                                {"home_show_time", "0"},
                                {"home_show_weather", "0"},
-                               {"home_weather_tap_action", "5-Day Forecast"},
+                               {"home_weather_tap_action", "forecast_5d"},
                                {"home_show_battery", "0"}}),
         p_eff, 5000U));
     LATTER_CHECK(persisted_prefs().glass_style == 1U);
     LATTER_CHECK(persisted_prefs().home_clock_tap_action == 2U &&
-                 std::string_view(pref_home_clock_tap_cstr(persisted_prefs())) == "None");
+                 std::string_view(pref_home_clock_tap_cstr(persisted_prefs())) == "none");
     LATTER_CHECK(persisted_prefs().home_date_tap_action == 2U &&
-                 std::string_view(pref_home_date_tap_cstr(persisted_prefs())) == "None");
+                 std::string_view(pref_home_date_tap_cstr(persisted_prefs())) == "none");
     LATTER_CHECK(!persisted_prefs().home_show_date && !persisted_prefs().home_show_time &&
                  !persisted_prefs().home_show_weather && !persisted_prefs().home_show_battery);
     LATTER_CHECK(persisted_prefs().home_weather_tap_action == 1U &&
-                 std::string_view(pref_home_weather_tap_cstr(persisted_prefs())) == "5-Day Forecast");
-    LATTER_CHECK(get_pref_value_str(PrefKey::HOME_WEATHER_TAP_ACTION, persisted_prefs()) == "5-Day Forecast");
+                 std::string_view(pref_home_weather_tap_cstr(persisted_prefs())) == "forecast_5d");
+    LATTER_CHECK(get_pref_value_str(PrefKey::HOME_WEATHER_TAP_ACTION, persisted_prefs()) == "forecast_5d");
     LATTER_CHECK((p_eff & kPrefEffectRedraw) != 0U);
   }
 }
@@ -1783,22 +1812,17 @@ void test_manifest_and_sync_contracts() {
 void test_reconnect_dirty_prefs_and_contract_wiring() {
   using namespace latter_core;
 
-  // 1. Pref contract wiring: pref_key_name() covers all 72 PrefKey values and matches kPrefContractSpecs.
+  // 1. Pref contract wiring: pref_key_name() covers all 90 PrefKey values and matches kPrefContractSpecs.
   size_t contract_matched = 0U;
   for (uint8_t k = 0; k < static_cast<uint8_t>(PrefKey::COUNT); ++k) {
     const auto pk = static_cast<PrefKey>(k);
     const std::string_view nm = pref_key_name(pk);
     LATTER_CHECK(!nm.empty());
-    if (pk == PrefKey::BLE_BEACON_ENABLED || pk == PrefKey::TOOLS_ITEMS ||
-        pk == PrefKey::GAMES_ITEMS || pk == PrefKey::THEME_COLOR_HEX) {
-      LATTER_CHECK(find_pref_contract(nm) == nullptr);
-    } else {
-      const PrefContractSpec *spec = find_pref_contract(nm);
-      LATTER_CHECK(spec != nullptr && spec->key == nm);
-      ++contract_matched;
-    }
+    const PrefContractSpec *spec = find_pref_contract(nm);
+    LATTER_CHECK(spec != nullptr && spec->key == nm);
+    ++contract_matched;
   }
-  LATTER_CHECK(contract_matched == 86U);
+  LATTER_CHECK(contract_matched == 90U);
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
@@ -1814,7 +1838,7 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
   LATTER_CHECK(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 87U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 91U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.
@@ -1867,7 +1891,7 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
         build_proto_kv_packet(201, 1,
                               {{"prefs_seq", "12"},
                                {"manual_brightness", "90"},
-                               {"time_format", "12-hour"},
+                               {"time_format", "12h"},
                                {"day_brightness", "60"}}),
         eff, 1000U));
     LATTER_CHECK(p.manual_brightness == 35U);
@@ -1885,7 +1909,7 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
         build_proto_kv_packet(201, 2,
                               {{"prefs_seq", "8"},
                                {"manual_brightness", "95"},
-                               {"time_format", "12-hour"},
+                               {"time_format", "12h"},
                                {"day_brightness", "55"}}),
         eff, 1100U));
     LATTER_CHECK(p.manual_brightness == 35U);
@@ -1904,7 +1928,7 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
         build_proto_kv_packet(201, 3,
                               {{"prefs_seq", "10"},
                                {"manual_brightness", "88"},
-                               {"time_format", "12-hour"},
+                               {"time_format", "12h"},
                                {"day_brightness", "50"}}),
         eff, 1200U));
     LATTER_CHECK(p.manual_brightness == 35U);
@@ -1924,7 +1948,7 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
         build_proto_kv_packet(201, 4,
                               {{"prefs_seq", "12"},
                                {"manual_brightness", "35"},
-                               {"time_format", "24-hour"},
+                               {"time_format", "24h"},
                                {"day_brightness", "65"},
                                {"acked_boot_id", bid},
                                {"acked_client_seq", oseq}}),
@@ -1991,15 +2015,15 @@ void test_settings_audit_prefs_policies_and_ui() {
   PrefMask chg{};
   uint32_t eff = 0U;
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "Require PIN", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "require_pin", chg, eff));
   LATTER_CHECK(p.settings_access_policy_enum() == SettingsAccessPolicy::RequirePin);
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "Studio Only", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SETTINGS_ACCESS_POLICY, "studio_only", chg, eff));
   LATTER_CHECK(p.settings_access_policy_enum() == SettingsAccessPolicy::StudioOnly);
 
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::BEDTIME_MUTE_WAKE_WORD, "true", chg, eff));
   LATTER_CHECK(p.bedtime_mute_wake_word);
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::NOTIFY_WAKE_POLICY, "Critical Only", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::NOTIFY_WAKE_POLICY, "critical_only", chg, eff));
   LATTER_CHECK(p.notify_wake_policy_enum() == NotifyWakePolicy::CriticalOnly);
 
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::DND_ALLOW_CRITICAL, "false", chg, eff));
@@ -2012,16 +2036,16 @@ void test_settings_audit_prefs_policies_and_ui() {
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SCREENSAVER_BRIGHTNESS, "0", chg, eff));
   LATTER_CHECK(p.screensaver_brightness == 0U);
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::WALLPAPER_SCRIM, "Dark", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::WALLPAPER_SCRIM, "dark", chg, eff));
   LATTER_CHECK(p.wallpaper_scrim_enum() == WallpaperScrim::Dark);
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CALENDAR_DEFAULT_TAB, "Week", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CALENDAR_DEFAULT_TAB, "week", chg, eff));
   LATTER_CHECK(p.calendar_default_tab_enum() == CalendarDefaultTab::Week);
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_DEFAULT_TAB, "Queue", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_DEFAULT_TAB, "queue", chg, eff));
   LATTER_CHECK(p.music_default_tab_enum() == MusicDefaultTab::Queue);
 
-  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CAMERA_HUD_TIMEOUT, "Always On", chg, eff));
+  LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CAMERA_HUD_TIMEOUT, "always_on", chg, eff));
   LATTER_CHECK(p.camera_hud_timeout_ms() == 0U);
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::CAMERA_HUD_TIMEOUT, "10s", chg, eff));
   LATTER_CHECK(p.camera_hud_timeout_ms() == 10000U);

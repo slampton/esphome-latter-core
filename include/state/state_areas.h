@@ -142,6 +142,10 @@ struct HomeHubState {
     const int idx = std::clamp(alarm_idx, 0, alarm_count() - 1);
     return &alarms[static_cast<size_t>(idx)];
   }
+  std::string_view primary_alarm_entity() const noexcept {
+    const AlarmPanelItem *ap = active_alarm();
+    return (ap != nullptr) ? std::string_view(ap->entity_id) : std::string_view{};
+  }
   AlarmPanelItem *active_alarm_mut() noexcept {
     if (alarms.empty()) return nullptr;
     const int idx = std::clamp(alarm_idx, 0, alarm_count() - 1);
@@ -207,7 +211,8 @@ struct AreaContextState {
   std::string local_tz_info = "";        // "<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst_0_or_1>"
   std::string world_clocks_summary = ""; // ";"-delimited "<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst_0_or_1>"
   std::string screensaver_photo_url = "";
-  std::string area_ambient_light = "";   // "<norm_pct_0_100>|<formatted_lux>" (empty when unavailable)
+  std::string va_asset_url = "";         // Signed URL for custom voice assistant character/sprite asset
+  std::string area_ambient_light = "";   // Canonical "<pct>:<lux>" change token from {"pct":0..100,"lux":"..."}, empty when null
   int8_t area_ambient_pct = -1;          // 0..100 parsed calibrated ambient light; -1 when unavailable
   bool boot_synced = false;              // True once the first live area_telemetry with a non-empty area_id has hydrated
 };
@@ -840,8 +845,7 @@ inline int collect_home_hub_tabs(int *out_tabs, const HomeHubState &hub = home_h
 
 
 inline constexpr bool is_alarm_entity_target(std::string_view domain_or_entity) noexcept {
-  return domain_or_entity == "home_hub.alarm" ||
-         domain_or_entity == "alarm_control_panel" ||
+  return domain_or_entity == "alarm_control_panel" ||
          domain_or_entity.rfind("alarm_control_panel.", 0) == 0;
 }
 

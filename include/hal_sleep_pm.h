@@ -482,16 +482,16 @@ inline ScreenOffTapState &screen_off_tap_state() noexcept {
 }
 
 inline bool tap_wake_needs_double_tap(std::string_view tw_mode, bool usb_on) {
-  return (tw_mode == "Double Tap") && !usb_on;
+  return (tw_mode == "double_tap") && !usb_on;
 }
 
 inline bool accept_screen_off_tap(std::string_view tw_mode, bool usb_on, uint32_t now_ms) {
   auto &st = screen_off_tap_state();
-  if (tw_mode == "Disabled") {
+  if (tw_mode == "disabled") {
     st.first_tap_ms = 0U;
     return false;
   }
-  if (tw_mode == "Docked Only") {
+  if (tw_mode == "docked_only") {
     st.first_tap_ms = 0U;
     return usb_on;
   }

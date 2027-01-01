@@ -174,7 +174,7 @@ MusicAutoOpenResult try_auto_open_music_on_playback_start(
   if (will_be_awake) {
     res.mark_dirty_full = true;
     if (!ms.art_url.empty() &&
-        std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
+        std::string_view(pref_album_art_style_cstr(prefs)) != "none" &&
         (!ms.is_local || local_album_art_w == 0) &&
         ms.art_url != rs.music.loaded_art_url) {
       res.fetch_remote_art = true;
@@ -220,7 +220,7 @@ LyricsAutoViewResult reconcile_lyrics_auto_view(
     rs.music.sync_carousel_for_view();
     res.view_changed = true;
     if (!ms.art_url.empty() &&
-        std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
+        std::string_view(pref_album_art_style_cstr(prefs)) != "none" &&
         ms.art_url != rs.music.loaded_art_url) {
       res.fetch_remote_art = true;
     }
@@ -294,7 +294,7 @@ void ProtoDomainReducer::reduce_area_telemetry_(uint32_t now_ms) {
   }
 
   if ((ambient_light_changed || area_changed) &&
-      std::string_view(pref_auto_brightness_mode_cstr(prefs)) == "Ambient Light" &&
+      std::string_view(pref_auto_brightness_mode_cstr(prefs)) == "ambient_light" &&
       !prefs.bedtime_active) {
     sync_bri = true;
     sync_bri_smooth = (r.nav.display_power_state == 0);
@@ -439,7 +439,7 @@ void ProtoDomainReducer::reduce_device_media_urls_(uint32_t now_ms) {
       }
     }
   } else if (r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
-             std::string_view(effective_screensaver_style_cstr(prefs, r, now_ms)) == "Photo Frame" &&
+             std::string_view(effective_screensaver_style_cstr(prefs, r, now_ms)) == "photo_frame" &&
              st.screensaver_photo_url != r.music.loaded_screensaver_photo_url) {
     fetch_ss = true;
   }
@@ -564,10 +564,12 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
   }
   const bool cams_changed =
       (live_cams_hash != prev_cameras_catalog_hash_) ||
-      (cs.camera_stream_url != prev_camera_stream_url_);
+      (cs.camera_stream_url != prev_camera_stream_url_) ||
+      (cs.camera_grid_url != prev_camera_grid_url_);
   const bool ss_cams_changed = (cs.screensaver_cameras != prev_screensaver_cameras_);
   prev_cameras_catalog_hash_ = live_cams_hash;
   prev_camera_stream_url_ = cs.camera_stream_url;
+  prev_camera_grid_url_ = cs.camera_grid_url;
   prev_screensaver_cameras_ = cs.screensaver_cameras;
 
   bool mark_full = false;
@@ -606,7 +608,7 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
     mark_full = true;
     sched_disp = true;
   } else if (cams_changed && r.nav.display_power_state == 1 && !r.nav.is_hibernating &&
-             std::string_view(effective_screensaver_style_cstr(prefs, r, now_ms)) == "Camera View" &&
+             std::string_view(effective_screensaver_style_cstr(prefs, r, now_ms)) == "camera_view" &&
              !is_screensaver_camera_active(r, prefs, cs, now_ms)) {
     sync_cam = true;
     mark_full = true;
@@ -895,7 +897,7 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
         rel_rem_art = true;
       }
     } else if (r.nav.display_power_state == 0 && r.nav.gui_page == PageId::MUSIC &&
-               std::string_view(pref_album_art_style_cstr(prefs)) != "None" &&
+               std::string_view(pref_album_art_style_cstr(prefs)) != "none" &&
                (!ms.is_local || loc_art_w == 0) &&
                ms.art_url != r.music.loaded_art_url) {
       if (ms.art_url != prev_art_ || !rt.remote_art_fetch_running()) {
@@ -1059,7 +1061,7 @@ void ProtoDomainReducer::reduce_remote_(uint32_t now_ms) {
   if (!now_has_remote && r.nav.gui_page == PageId::REMOTE) {
     ui.navigate_home(now_ms);
   } else if (now_has_remote &&
-             std::string_view(pref_start_screen_cstr(prefs)) == "Remote" &&
+             std::string_view(pref_start_screen_cstr(prefs)) == "remote" &&
              ui.last_touch_ms() == 0U && r.nav.gui_page != PageId::REMOTE) {
     ui.navigate_to_start_screen(now_ms);
   }

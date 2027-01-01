@@ -470,7 +470,30 @@ std::string build_rpc_json(
   w.begin_object();
   for (const auto &kv : fields) {
     if (!kv.include || kv.key == nullptr) continue;
-    w.kv_str(kv.key, kv.value);
+    switch (kv.value.kind) {
+      case RpcValueKind::STR:
+        w.kv_str(kv.key, kv.value.str_val);
+        break;
+      case RpcValueKind::INT:
+        w.kv_int(kv.key, kv.value.int_val);
+        break;
+      case RpcValueKind::BOOL:
+        w.kv_bool(kv.key, kv.value.bool_val);
+        break;
+      case RpcValueKind::RAW_JSON: {
+        std::string_view raw = kv.value.str_val;
+        while (!raw.empty() &&
+               (raw.front() == ' ' || raw.front() == '\t' || raw.front() == '\r' || raw.front() == '\n')) {
+          raw.remove_prefix(1);
+        }
+        while (!raw.empty() &&
+               (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) {
+          raw.remove_suffix(1);
+        }
+        w.kv_raw(kv.key, raw.empty() ? std::string_view("{}") : raw);
+        break;
+      }
+    }
   }
   w.end_object();
   w.end_object();

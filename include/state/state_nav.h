@@ -391,24 +391,24 @@ static_assert(std::is_trivially_copyable_v<ShowcaseState> &&
 
 
 inline bool is_cameras_start_screen(const PersistedDevicePrefs &p = persisted_prefs()) noexcept {
-  return std::string_view(pref_start_screen_cstr(p)) == "Cameras";
+  return std::string_view(pref_start_screen_cstr(p)) == "cameras";
 }
 
 inline int resolve_anchor_dock_app(const PersistedDevicePrefs &p = persisted_prefs()) {
   const std::string_view opt(pref_start_screen_cstr(p));
-  if (opt == "Home") return p.home_screen_enabled ? PageId::HOME : PageId::TIME;
-  if (opt == "Pinned") return PageId::PINNED;
-  if (opt == "Time App") return PageId::TIME;
-  if (opt == "Calendar") return PageId::CALENDAR;
-  if (opt == "Clock Face") return PageId::CLOCK;
-  if (opt == "Media") return PageId::MUSIC;
-  if (opt == "Home Hub") return PageId::HOME_HUB;
-  if (opt == "Cameras") return PageId::CAMERAS;
-  if (opt == "Area Controls") return PageId::AREA;
-  if (opt == "Remote") return PageId::REMOTE;
-  if (opt == "Weather") return PageId::WEATHER;
-  if (opt == "Games") return PageId::GAMES;
-  if (opt == "Tools") return PageId::TOOLS;
+  if (opt == "home") return p.home_screen_enabled ? PageId::HOME : PageId::TIME;
+  if (opt == "pinned") return PageId::PINNED;
+  if (opt == "time_app") return PageId::TIME;
+  if (opt == "calendar") return PageId::CALENDAR;
+  if (opt == "clock_face") return PageId::CLOCK;
+  if (opt == "media") return PageId::MUSIC;
+  if (opt == "home_hub") return PageId::HOME_HUB;
+  if (opt == "cameras") return PageId::CAMERAS;
+  if (opt == "area_controls") return PageId::AREA;
+  if (opt == "remote") return PageId::REMOTE;
+  if (opt == "weather") return PageId::WEATHER;
+  if (opt == "games") return PageId::GAMES;
+  if (opt == "tools") return PageId::TOOLS;
   return p.home_screen_enabled ? PageId::HOME : PageId::TIME;
 }
 

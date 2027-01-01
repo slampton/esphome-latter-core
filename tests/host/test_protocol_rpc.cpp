@@ -5,18 +5,6 @@ namespace latter_test {
 namespace {
 
 void test_protocol_v1_and_rpc() {
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CATALOG_REV) == 0U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::ACTIVE_SLOT) == 1U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::CONFIGURED_COUNT) == 2U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SLOT_STATES) == 3U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_TARGET_NAME) == 4U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_PCT) == 5U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_MUTED) == 6U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::VOL_CAPS) == 7U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::REMOTE_CAPS) == 8U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::SESSION_ACTIVE) == 9U);
-  static_assert(static_cast<size_t>(latter_core::RemoteLiveField::COUNT) == 10U);
-
   latter_core::reset_all_proto_rev_guards();
   auto &rem = latter_core::remote_state();
   LATTER_CHECK(rem.catalog_epoch == 0 && rem.catalog_rev == 0);
@@ -80,6 +68,11 @@ void test_protocol_v1_and_rpc() {
   LATTER_CHECK(rem.active_slot == 2);
 
   LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(200, 1, rc_data)));
+  // Missing / zero catalog_rev is strictly rejected even after remote_catalog commits
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, R"({"catalog_rev":0,"active_slot":1,"configured_count":2,"slot_states":"10"})")));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, R"({"active_slot":1,"configured_count":2,"slot_states":"10"})")));
   LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
       build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
   LATTER_CHECK(rem.live_epoch == 200 && rem.live_rev == 1 && rem.active_slot == 0);
@@ -90,6 +83,11 @@ void test_protocol_v1_and_rpc() {
   LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
       build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
   LATTER_CHECK(latter_core::parse_proto_remote_catalog_payload(build_proto_json_packet(200, 1, rc_data)));
+  // Missing / zero catalog_rev is strictly rejected even after remote_catalog commits
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, R"({"catalog_rev":0,"active_slot":1,"configured_count":2,"slot_states":"10"})")));
+  LATTER_CHECK(!latter_core::parse_proto_remote_live_payload(
+      build_proto_json_packet(200, 1, R"({"active_slot":1,"configured_count":2,"slot_states":"10"})")));
   LATTER_CHECK(latter_core::parse_proto_remote_live_payload(
       build_proto_json_packet(200, 1, make_rl(1, "135", false, 2, 0, false))));
 
@@ -166,10 +164,6 @@ void test_protocol_v1_and_rpc() {
                              {"is_local", "1"}})));
   LATTER_CHECK(latter_core::media_state().has_volume);
   LATTER_CHECK(std::fabs(latter_core::media_state().volume - 1.00f) < 0.0005f);
-  static_assert(static_cast<size_t>(latter_core::MediaField::IS_DEFAULT_SPEAKER) == 20U);
-  static_assert(static_cast<size_t>(latter_core::MediaField::COUNT) == 21U);
-  static_assert(static_cast<size_t>(latter_core::WeatherField::TEMP_UNIT) == 14U);
-  static_assert(static_cast<size_t>(latter_core::WeatherField::COUNT) == 15U);
 
   LATTER_CHECK(latter_core::parse_proto_weather_payload(
       build_proto_kv_packet(10, 1,
@@ -1093,19 +1087,15 @@ void test_proto_wire_escaping_and_base_fold() {
       latter_rpc::rpc_state().next_seq = 11U;
       bind_test_rpc_outbox(&default_box);
       default_box.published.clear();
-      std::string link_p(240, 'a');
-      latter_rpc::emit("device_telemetry", {
-          {"link_json", link_p},
-          {"int_ram_free_kb", "91"},
-          {"int_ram_min_kb", "54"},
-          {"int_ram_largest_kb", "50"},
-          {"psram_min_kb", "1745"},
-          {"ble_active", "1"},
-          {"profiler_on", "0"},
-      });
+      std::string link_p = "{\"note\":\"" + std::string(240, 'a') + "\"}";
+      emit_device_telemetry(link_p, 91, 54, 50, 1745, true, false);
       LATTER_CHECK(default_box.published.size() == 1U);
       LATTER_CHECK(default_box.published[0].rfind("ec1b416e:11|{", 0) == 0);
       LATTER_CHECK(default_box.published[0].size() > 400U);
+      LATTER_CHECK(default_box.published[0].find("\"link_json\":{\"note\":") != std::string::npos);
+      LATTER_CHECK(default_box.published[0].find("\"int_ram_free_kb\":91") != std::string::npos);
+      LATTER_CHECK(default_box.published[0].find("\"ble_active\":true") != std::string::npos);
+      LATTER_CHECK(default_box.published[0].find("\"profiler_on\":false") != std::string::npos);
 
       latter_rpc::rpc_state().next_seq = 0xFFFFFFFFU;
       default_box.published.clear();
@@ -2096,8 +2086,9 @@ void test_wave5_comm_layer_hardening() {
     box.published.clear();
     LATTER_CHECK(record_local_pref_edit(PrefKey::DAY_BRIGHTNESS, "88", 1100U, eff));
     LATTER_CHECK(box.published.size() == 1U);
-    LATTER_CHECK(box.published[0].find("\\\"night_brightness\\\":\\\"25\\\"") != std::string::npos);
-    LATTER_CHECK(box.published[0].find("\\\"day_brightness\\\":\\\"88\\\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"changes\":{") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"night_brightness\":\"25\"") != std::string::npos);
+    LATTER_CHECK(box.published[0].find("\"day_brightness\":\"88\"") != std::string::npos);
   }
 
   // [A-8], [A-9], [A-12], [B-2], [B-3] Reconnect retention, ping rescue, PIN scrub/relock, early settle release
@@ -2157,28 +2148,29 @@ void test_wave5_comm_layer_hardening() {
     rs.nav.gui_page = PageId::HOME;
     rs.nav.display_power_state = 0;
 
-    // 1. display_state publishes remote_active=0 on Home and re-publishes remote_active=1 on PageId::REMOTE
+    // 1. display_state publishes remote_active=false on Home and re-publishes remote_active=true on PageId::REMOTE
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
     LATTER_CHECK(box.published.size() == 1U);
-    LATTER_CHECK(box.published.back().find("\"remote_active\":\"0\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":false") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("screensaver_active") == std::string::npos);
     LATTER_CHECK(!publish_display_state_if_changed(true, 12));  // deduped
 
     rs.nav.gui_page = PageId::REMOTE;
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
     LATTER_CHECK(box.published.size() == 2U);
-    LATTER_CHECK(box.published.back().find("\"remote_active\":\"1\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":true") != std::string::npos);
 
     // Also publishes remote_active change even while screen is off (power_state == 2)
     rs.nav.display_power_state = 2;
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
-    LATTER_CHECK(box.published.back().find("\"power_state\":\"2\"") != std::string::npos);
-    LATTER_CHECK(box.published.back().find("\"remote_active\":\"1\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"power_state\":2") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":true") != std::string::npos);
     LATTER_CHECK(!publish_display_state_if_changed(true, 12));  // deduped while screen off
 
     rs.nav.gui_page = PageId::HOME;
     LATTER_CHECK(publish_display_state_if_changed(true, 12));
-    LATTER_CHECK(box.published.back().find("\"power_state\":\"2\"") != std::string::npos);
-    LATTER_CHECK(box.published.back().find("\"remote_active\":\"0\"") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"power_state\":2") != std::string::npos);
+    LATTER_CHECK(box.published.back().find("\"remote_active\":false") != std::string::npos);
 
     // 2. Causal session_active guard on PageId::REMOTE
     rs.nav.display_power_state = 0;
@@ -2304,6 +2296,9 @@ void test_domain_split_and_dynamic_caps() {
         jw.kv_int("chunk_count", 6);
         if (ch == 0) {
           jw.kv_str("camera_stream_url", "http://ha.local/stream");
+          jw.kv_str("camera_grid_url", "http://ha.local/grid");
+          jw.key("screensaver_cameras");
+          jw.val_raw(R"({"single":"camera.c2","grid":["camera.c1","camera.c2"]})");
           jw.key("doorbell_reply_phrases");
           jw.begin_array();
           for (int i = 1; i <= 36; ++i) jw.val_str("Reply " + std::to_string(i));
@@ -2332,7 +2327,21 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(count_configured_cameras(cameras_state()) == 64);
     LATTER_CHECK(cameras_state().reply_phrases.size() == 32U);
     LATTER_CHECK(cameras_state().reply_phrases.back() == "Reply 32");
+    LATTER_CHECK(cameras_state().camera_grid_url == "http://ha.local/grid");
+    LATTER_CHECK(cameras_state().screensaver_cameras ==
+                 R"({"single":"camera.c2","grid":["camera.c1","camera.c2"]})");
+    // Legacy pipe-string screensaver_cameras rejected
+    LATTER_CHECK(!parse_proto_cameras_catalog_payload(build_proto_json_packet(
+        50, 2, R"({"chunk_index":0,"chunk_count":1,"screensaver_cameras":"camera.c1|camera.c2"})")));
     LATTER_CHECK(proto_truncated_records() > trunc_before);  // 4 extra reply phrases recorded as truncated
+
+    // device_media_urls parses va_asset_url alongside wallpaper_url & screensaver_photo_url
+    LATTER_CHECK(parse_proto_device_media_urls_payload(build_proto_kv_packet(
+        50, 1,
+        {{"wallpaper_url", "http://ha.local/wp"},
+         {"screensaver_photo_url", "http://ha.local/ss"},
+         {"va_asset_url", "http://ha.local/va.lpk2"}})));
+    LATTER_CHECK(area_ctx_state().va_asset_url == "http://ha.local/va.lpk2");
 
     LATTER_CHECK(parse_proto_intercom_call_payload(
         build_proto_kv_packet(50, 1, {{"call_id", "ic_01"},
@@ -2403,9 +2412,13 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(hub.vacuum_count() == 16);
     LATTER_CHECK(hub.broadcast_phrase_count() == 32);
 
-    // Mismatched catalog_rev in home_hub_live is rejected cleanly
+    // Mismatched or zero/omitted catalog_rev in home_hub_live is rejected cleanly
     LATTER_CHECK(!parse_proto_home_hub_live_payload(
         build_proto_json_packet(50, 1, R"({"catalog_rev":99,"alarms_state":["armed_home"]})")));
+    LATTER_CHECK(!parse_proto_home_hub_live_payload(
+        build_proto_json_packet(50, 1, R"({"catalog_rev":0,"alarms_state":["armed_home"]})")));
+    LATTER_CHECK(!parse_proto_home_hub_live_payload(
+        build_proto_json_packet(50, 1, R"({"alarms_state":["armed_home"]})")));
 
     // Matching catalog_rev updates live states across all 8 alarms & entities
     std::string hl_d;
@@ -2445,11 +2458,14 @@ void test_domain_split_and_dynamic_caps() {
     LATTER_CHECK(hub.alarms[0].state == "disarmed" && hub.alarms[1].state == "armed_away");
     LATTER_CHECK(hub.thermostats[31].target_temp == 70);
 
-    // Per-panel emit_alarm_action binds target entity_id & PIN HMAC to selected panel
+    // Per-panel emit_alarm_action binds target entity_id & PIN HMAC to selected panel, and drops empty entity_id
+    LATTER_CHECK(hub.primary_alarm_entity() == "alarm_control_panel.p1");
     MockRpcOutbox al_box{};
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     bind_test_rpc_outbox(&al_box);
     const std::string al_kid = derive_test_pin_session_key(0x99U, "5005");
+    emit_alarm_action("disarm", "1234", "");
+    LATTER_CHECK(al_box.published.empty());
     emit_alarm_action("disarm", "1234", "alarm_control_panel.p2");
     LATTER_CHECK(al_box.published.size() == 1U);
     LATTER_CHECK(al_box.published[0].find("\"entity_id\":\"alarm_control_panel.p2\"") != std::string::npos);
@@ -2547,11 +2563,11 @@ void test_domain_split_and_dynamic_caps() {
 
     // Incremental patch advances shared rev (1 -> 2), applies 2 changed keys + weather_sim_condition
     const std::string patch_d =
-        R"json({"prefs_seq":2,"changes":{"do_not_disturb":1,"day_brightness":85,"weather_sim_condition":"Rainy (Day)"}})json";
+        R"json({"prefs_seq":2,"changes":{"do_not_disturb":1,"day_brightness":85,"weather_sim_condition":"rainy_day"}})json";
     LATTER_CHECK(parse_proto_device_prefs_patch_payload(build_proto_json_packet(10U, 2U, patch_d), eff_mask, 1200U));
     LATTER_CHECK(dp.rev == 2U && p.prefs_seq == 2U);
     LATTER_CHECK(p.do_not_disturb && p.day_brightness == 85U);
-    LATTER_CHECK(std::string_view(pref_weather_sim_cstr()) == "Rainy (Day)");
+    LATTER_CHECK(std::string_view(pref_weather_sim_cstr()) == "rainy_day");
 
     // Stale patch (rev <= 2) or wrong epoch (epoch != 10) rejected cleanly
     LATTER_CHECK(!parse_proto_device_prefs_patch_payload(build_proto_json_packet(10U, 2U, patch_d), eff_mask, 1300U));

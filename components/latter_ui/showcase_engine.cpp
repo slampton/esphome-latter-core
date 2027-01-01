@@ -91,8 +91,8 @@ inline int match_va_profile_idx(std::string_view sv) noexcept {
   for (size_t i = 0; i < kPrefOptsVaVisualProfile.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsVaVisualProfile[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "rim_aura") || ascii_ieq(sv, "rimaura")) {
-    return find_pref_option_index(kPrefOptsVaVisualProfile, "Rim Aura");
+  if (ascii_ieq(sv, "rimaura")) {
+    return find_pref_option_index(kPrefOptsVaVisualProfile, "rim_aura");
   }
   return -1;
 }
@@ -103,29 +103,29 @@ inline int match_screensaver_style_idx(std::string_view sv) noexcept {
   for (size_t i = 0; i < kPrefOptsScreensaverStyle.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsScreensaverStyle[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "clock_face") || ascii_ieq(sv, "clock")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Clock Face");
+  if (ascii_ieq(sv, "clock")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "clock_face");
   }
-  if (ascii_ieq(sv, "photo_frame") || ascii_ieq(sv, "photo")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame");
+  if (ascii_ieq(sv, "photo")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "photo_frame");
   }
-  if (ascii_ieq(sv, "camera_view") || ascii_ieq(sv, "camera") || ascii_ieq(sv, "cameras")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Camera View");
+  if (ascii_ieq(sv, "camera") || ascii_ieq(sv, "cameras")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "camera_view");
   }
-  if (ascii_ieq(sv, "digital_rain") || ascii_ieq(sv, "matrix")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Digital Rain");
+  if (ascii_ieq(sv, "matrix")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "digital_rain");
   }
-  if (ascii_ieq(sv, "bioluminescent_reef") || ascii_ieq(sv, "reef")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Bioluminescent Reef");
+  if (ascii_ieq(sv, "reef")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "bioluminescent_reef");
   }
-  if (ascii_ieq(sv, "orbital_orrery") || ascii_ieq(sv, "orrery")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Orbital Orrery");
+  if (ascii_ieq(sv, "orrery")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "orbital_orrery");
   }
-  if (ascii_ieq(sv, "prism_silk") || ascii_ieq(sv, "silk")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Prism Silk");
+  if (ascii_ieq(sv, "silk")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "prism_silk");
   }
-  if (ascii_ieq(sv, "rain_on_glass") || ascii_ieq(sv, "glass")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "Rain on Glass");
+  if (ascii_ieq(sv, "glass")) {
+    return find_pref_option_index(kPrefOptsScreensaverStyle, "rain_on_glass");
   }
   return -1;
 }
@@ -136,29 +136,29 @@ inline int match_clock_face_idx(std::string_view sv) noexcept {
   for (size_t i = 0; i < kPrefOptsClockFace.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsClockFace[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "minimal_digital") || ascii_ieq(sv, "minimal") || ascii_ieq(sv, "digital")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Minimal Digital");
+  if (ascii_ieq(sv, "minimal") || ascii_ieq(sv, "digital")) {
+    return find_pref_option_index(kPrefOptsClockFace, "minimal_digital");
   }
-  if (ascii_ieq(sv, "split_flap") || ascii_ieq(sv, "flap")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Split-Flap");
+  if (ascii_ieq(sv, "flap")) {
+    return find_pref_option_index(kPrefOptsClockFace, "split_flap");
   }
-  if (ascii_ieq(sv, "hybrid_ring") || ascii_ieq(sv, "hybrid")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Hybrid Ring");
+  if (ascii_ieq(sv, "hybrid")) {
+    return find_pref_option_index(kPrefOptsClockFace, "hybrid_ring");
   }
   if (ascii_ieq(sv, "chrono") || ascii_ieq(sv, "analog")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Chronograph");
+    return find_pref_option_index(kPrefOptsClockFace, "chronograph");
   }
-  if (ascii_ieq(sv, "poster_stack") || ascii_ieq(sv, "poster")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Poster Stack");
+  if (ascii_ieq(sv, "poster")) {
+    return find_pref_option_index(kPrefOptsClockFace, "poster_stack");
   }
-  if (ascii_ieq(sv, "nixie_tube") || ascii_ieq(sv, "nixie")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Nixie Tube");
+  if (ascii_ieq(sv, "nixie")) {
+    return find_pref_option_index(kPrefOptsClockFace, "nixie_tube");
   }
-  if (ascii_ieq(sv, "word_clock") || ascii_ieq(sv, "words")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Word Clock");
+  if (ascii_ieq(sv, "words")) {
+    return find_pref_option_index(kPrefOptsClockFace, "word_clock");
   }
-  if (ascii_ieq(sv, "live_weather") || ascii_ieq(sv, "weather")) {
-    return find_pref_option_index(kPrefOptsClockFace, "Live Weather");
+  if (ascii_ieq(sv, "weather")) {
+    return find_pref_option_index(kPrefOptsClockFace, "live_weather");
   }
   return -1;
 }
@@ -166,25 +166,23 @@ inline int match_clock_face_idx(std::string_view sv) noexcept {
 inline int match_weather_sim_idx(std::string_view sv) noexcept {
   sv = trim_ascii_ws(sv);
   if (sv.empty()) return -1;
-  if (ascii_ieq(sv, "live")) return 0;
   for (size_t i = 0; i < kPrefOptsWeatherSimCondition.size(); ++i) {
     if (ascii_ieq(sv, kPrefOptsWeatherSimCondition[i])) return static_cast<int>(i);
   }
   auto idx_of = [](std::string_view opt) constexpr -> int {
     return find_pref_option_index(kPrefOptsWeatherSimCondition, opt);
   };
-  if (ascii_ieq(sv, "clear-night") || ascii_ieq(sv, "clear_night")) return idx_of("Clear Night");
-  if (ascii_ieq(sv, "sunny") || ascii_ieq(sv, "clear")) return idx_of("Sunny / Clear Day");
-  if (ascii_ieq(sv, "partlycloudy") || ascii_ieq(sv, "partly_cloudy")) return idx_of("Partly Cloudy (Day)");
-  if (ascii_ieq(sv, "cloudy") || ascii_ieq(sv, "overcast")) return idx_of("Cloudy / Overcast (Day)");
-  if (ascii_ieq(sv, "fog") || ascii_ieq(sv, "mist")) return idx_of("Fog / Mist (Day)");
-  if (ascii_ieq(sv, "rain") || ascii_ieq(sv, "rainy")) return idx_of("Rainy (Day)");
-  if (ascii_ieq(sv, "pouring") || ascii_ieq(sv, "heavy_rain")) return idx_of("Pouring / Heavy Rain (Day)");
-  if (ascii_ieq(sv, "pouring_night") || ascii_ieq(sv, "heavy_rain_night")) return idx_of("Pouring / Heavy Rain (Night)");
-  if (ascii_ieq(sv, "snow") || ascii_ieq(sv, "snowy")) return idx_of("Snow (Day)");
-  if (ascii_ieq(sv, "thunderstorm") || ascii_ieq(sv, "lightning")) return idx_of("Thunderstorm (Day)");
-  if (ascii_ieq(sv, "windy")) return idx_of("Windy (Day)");
-  if (ascii_ieq(sv, "windy_night")) return idx_of("Windy (Night)");
+  if (ascii_ieq(sv, "clear-night")) return idx_of("clear_night");
+  if (ascii_ieq(sv, "sunny") || ascii_ieq(sv, "clear")) return idx_of("sunny_day");
+  if (ascii_ieq(sv, "partlycloudy") || ascii_ieq(sv, "partly_cloudy")) return idx_of("partly_cloudy_day");
+  if (ascii_ieq(sv, "cloudy") || ascii_ieq(sv, "overcast")) return idx_of("cloudy_day");
+  if (ascii_ieq(sv, "fog") || ascii_ieq(sv, "mist")) return idx_of("fog_day");
+  if (ascii_ieq(sv, "rain") || ascii_ieq(sv, "rainy")) return idx_of("rainy_day");
+  if (ascii_ieq(sv, "pouring") || ascii_ieq(sv, "heavy_rain")) return idx_of("pouring_day");
+  if (ascii_ieq(sv, "heavy_rain_night")) return idx_of("pouring_night");
+  if (ascii_ieq(sv, "snow") || ascii_ieq(sv, "snowy")) return idx_of("snow_day");
+  if (ascii_ieq(sv, "thunderstorm") || ascii_ieq(sv, "lightning")) return idx_of("thunderstorm_day");
+  if (ascii_ieq(sv, "windy")) return idx_of("windy_day");
   return -1;
 }
 
@@ -341,10 +339,10 @@ inline bool apply_reel_step(TouchGestureEngine &eng,
       (void)eng.execute_device_ui_command_impl_("nav:weather:forecast", now_ms, true);
       break;
     case 2:
-      (void)eng.execute_device_ui_command_impl_("showcase:clock:Chronograph", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("showcase:clock:chronograph", now_ms, true);
       break;
     case 3:
-      (void)eng.execute_device_ui_command_impl_("showcase:va:cycle:Nebula", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("showcase:va:cycle:nebula", now_ms, true);
       break;
     case 4:
       (void)eng.execute_device_ui_command_impl_("nav:app:music", now_ms, true);
@@ -377,13 +375,13 @@ inline bool apply_reel_step(TouchGestureEngine &eng,
       (void)eng.execute_device_ui_command_impl_("nav:quick_actions", now_ms, true);
       break;
     case 12:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Aurora", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:aurora", now_ms, true);
       break;
     case 13:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Starfield", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:starfield", now_ms, true);
       break;
     case 14:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:Fireworks", now_ms, true);
+      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:fireworks", now_ms, true);
       break;
     default:
       break;
@@ -584,7 +582,7 @@ bool TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on
       wake_disp = true;
     } else {
       refresh_ss = true;
-      if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) == "Photo Frame") {
+      if (std::string_view(effective_screensaver_style_cstr(prefs, rs, now_ms)) == "photo_frame") {
         display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
         if (!area_ctx_state().screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
@@ -795,7 +793,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     rs.nav.clear_quick_actions();
     rs.showcase.screensaver_style_override = static_cast<int8_t>(style_idx);
 
-    const bool is_photo = (style_idx == find_pref_option_index(kPrefOptsScreensaverStyle, "Photo Frame"));
+    const bool is_photo = (style_idx == find_pref_option_index(kPrefOptsScreensaverStyle, "photo_frame"));
     bool enter_ss = false;
     bool refresh_ss = false;
     if (rs.nav.display_power_state == 1) {
@@ -858,7 +856,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
 
     uint8_t mode = 0U;
     uint32_t rgb = rs.showcase.theme_override_rgb;
-    if (ascii_ieq(arg, "steel blue") || ascii_ieq(arg, "steel_blue")) {
+    if (ascii_ieq(arg, "steel_blue")) {
       mode = static_cast<uint8_t>(ShowcaseThemeMode::STEEL_BLUE);
     } else if (ascii_ieq(arg, "pink")) {
       mode = static_cast<uint8_t>(ShowcaseThemeMode::PINK);

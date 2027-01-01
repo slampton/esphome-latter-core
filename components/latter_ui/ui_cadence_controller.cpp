@@ -358,10 +358,10 @@ CadenceScreensaverActions FrameCadenceController::evaluate_screensaver_20ms(
   CadenceScreensaverActions out{};
   bool driving = false;
   if (in.display_power_state == 1 && !in.va_visible && !in.wake_word_verifying && !in.is_hibernating) {
-    const bool is_clock_ss = (in.screensaver_style == "Clock Face");
+    const bool is_clock_ss = (in.screensaver_style == "clock_face");
     if (!in.screensaver_style.empty() &&
-        in.screensaver_style != "Photo Frame" &&
-        in.screensaver_style != "Camera View" &&
+        in.screensaver_style != "photo_frame" &&
+        in.screensaver_style != "camera_view" &&
         (!is_clock_ss || in.clock_face_anim)) {
       driving = true;
       if (!in.weather_step_pending &&
@@ -409,7 +409,7 @@ MusicHudAutoFadeResult step_music_hud_auto_fade(
   }
   const uint32_t hud_last_ms = m.hud_timer;
   const uint32_t elapsed_ms = (now_ms >= hud_last_ms) ? (now_ms - hud_last_ms) : 0U;
-  const bool always_vis = (music_overlay_style_opt == "Always Visible");
+  const bool always_vis = (music_overlay_style_opt == "always_visible");
 
   if (m.view == MusicView::NOW_PLAYING) {
     if (!always_vis && is_playing && elapsed_ms >= 6000U) {
@@ -515,7 +515,7 @@ Cadence20msActions FrameCadenceController::step_20ms(
   in.last_disp_end_ms = last_disp_update_end_ms();
 
   const std::string_view sim_opt(effective_weather_sim_cstr(device_prefs_state(), rs, now_ms));
-  const bool weather_sim_active = (sim_opt != "Live (Home Assistant)");
+  const bool weather_sim_active = (sim_opt != "live");
   const auto &ac = area_ctx_state();
   const bool custom_wall = !ac.wallpaper_url.empty() &&
                            !is_day_night_sky_wallpaper_url(ac.wallpaper_url) &&
@@ -617,7 +617,7 @@ Cadence250msActions FrameCadenceController::step_250ms(
   in.has_act_band = home_activity_band(in.act_y0, in.act_y1);
 
   const std::string_view sim_opt(effective_weather_sim_cstr(device_prefs_state(), rs, now_ms));
-  const bool weather_sim_active = (sim_opt != "Live (Home Assistant)");
+  const bool weather_sim_active = (sim_opt != "live");
   const auto &ac = area_ctx_state();
   const bool custom_wall = !ac.wallpaper_url.empty() &&
                            !is_day_night_sky_wallpaper_url(ac.wallpaper_url) &&

@@ -10,11 +10,13 @@
 // ==============================================================================
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "latter_protocol.h"
 
@@ -85,12 +87,52 @@ bool accept_req_id(SlotChannel ch, int req_id);
 SlotChannel classify_browse_mode(std::string_view mode);
 void append_json_escaped(std::string &out, std::string_view sv);
 
+enum class RpcValueKind : uint8_t {
+  STR = 0,
+  INT = 1,
+  BOOL = 2,
+  RAW_JSON = 3,
+};
+
+struct RpcRawJson {
+  std::string_view json{};
+};
+
+inline constexpr RpcRawJson rpc_raw_json(std::string_view raw) noexcept {
+  return RpcRawJson{raw};
+}
+
+struct RpcValue {
+  RpcValueKind kind = RpcValueKind::STR;
+  std::string_view str_val{};
+  int64_t int_val = 0;
+  bool bool_val = false;
+
+  constexpr RpcValue() noexcept = default;
+  constexpr RpcValue(std::string_view sv) noexcept : kind(RpcValueKind::STR), str_val(sv) {}
+  constexpr RpcValue(const char *s) noexcept
+      : kind(RpcValueKind::STR), str_val(s != nullptr ? std::string_view(s) : std::string_view{}) {}
+  RpcValue(const std::string &s) noexcept : kind(RpcValueKind::STR), str_val(s) {}
+
+  template <typename T>
+    requires std::same_as<std::remove_cvref_t<T>, bool>
+  constexpr RpcValue(T b) noexcept : kind(RpcValueKind::BOOL), bool_val(b) {}
+
+  template <typename T>
+    requires (std::integral<std::remove_cvref_t<T>> &&
+              !std::same_as<std::remove_cvref_t<T>, bool> &&
+              !std::same_as<std::remove_cvref_t<T>, char>)
+  constexpr RpcValue(T n) noexcept : kind(RpcValueKind::INT), int_val(static_cast<int64_t>(n)) {}
+
+  constexpr RpcValue(RpcRawJson raw) noexcept : kind(RpcValueKind::RAW_JSON), str_val(raw.json) {}
+};
+
 struct RpcField {
   const char *key = nullptr;
-  std::string_view value{};
+  RpcValue value{};
   bool include = true;
 
-  constexpr RpcField(const char *k, std::string_view v, bool inc = true) noexcept
+  constexpr RpcField(const char *k, RpcValue v, bool inc = true) noexcept
       : key(k), value(v), include(inc) {}
 };
 

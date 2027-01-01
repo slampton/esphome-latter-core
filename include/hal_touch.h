@@ -429,8 +429,8 @@ struct TouchStuckContactGuard {
 inline constexpr bool is_screen_off_touch_wake_blocked(
     int display_power_state, std::string_view tap_to_wake_opt, bool usb_connected) noexcept {
   if (display_power_state != 2) return false;
-  if (tap_to_wake_opt == "Single Tap" || tap_to_wake_opt == "Double Tap") return false;
-  if (tap_to_wake_opt == "Docked Only" && usb_connected) return false;
+  if (tap_to_wake_opt == "single_tap" || tap_to_wake_opt == "double_tap") return false;
+  if (tap_to_wake_opt == "docked_only" && usb_connected) return false;
   return true;
 }
 

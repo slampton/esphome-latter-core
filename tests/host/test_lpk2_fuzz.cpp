@@ -294,7 +294,7 @@ void test_psram_eviction_and_backdrop_luma_cache() {
   frame_base_begin();
 
   // Exercise VA Bloom, Rim Aura, and Jazzy caches, then run tiered & full eviction.
-  for (const char *prof : {"Bloom", "Rim Aura", "Jazzy"}) {
+  for (const char *prof : {"bloom", "rim_aura", "jazzy"}) {
     fix.fill(0U);
     SystemTakeoverState st{};
     st.cx = SCREEN_CX;
@@ -312,7 +312,7 @@ void test_psram_eviction_and_backdrop_luma_cache() {
   evict_registered_psram_caches();
 
   // Re-render Bloom & Rim Aura cleanly after total PSRAM eviction.
-  for (const char *prof : {"Bloom", "Rim Aura"}) {
+  for (const char *prof : {"bloom", "rim_aura"}) {
     fix.fill(0U);
     SystemTakeoverState st{};
     st.cx = SCREEN_CX;
@@ -571,7 +571,7 @@ int main() {
     st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
     st.col_white = UiColor{255, 255, 255};
     st.col_solaris_gold = UiColor{255, 220, 30};
-    for (const char *prof : {"Rim Aura", "Jazzy"}) {
+    for (const char *prof : {"rim_aura", "jazzy"}) {
       std::fill_n(fb, fb_px, uint16_t{0U});
       st.va_visual_profile_opt = prof;
       render_voice_assistant_overlay(surf, st);

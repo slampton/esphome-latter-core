@@ -258,9 +258,9 @@ void run_page_music_tests() {
     m.takeover_interacted_ms = 1000U;
     m.hud_active = true;
     m.hud_timer = 1000U;
-    LATTER_CHECK(!step_music_hud_auto_fade(m, 5999U, "Art Only").changed);
+    LATTER_CHECK(!step_music_hud_auto_fade(m, 5999U, "art_only").changed);
     LATTER_CHECK(m.takeover == MusicTakeover::VOLUME);
-    LATTER_CHECK(step_music_hud_auto_fade(m, 6000U, "Art Only").changed);
+    LATTER_CHECK(step_music_hud_auto_fade(m, 6000U, "art_only").changed);
     LATTER_CHECK(m.takeover == MusicTakeover::NONE);
 
     for (MusicView v : {MusicView::NOW_PLAYING, MusicView::LYRICS}) {
@@ -268,10 +268,10 @@ void run_page_music_tests() {
       m.view = v;
       m.hud_active = true;
       m.hud_timer = 1000U;
-      LATTER_CHECK(!step_music_hud_auto_fade(m, 60000U, "Art Only", false, /*is_playing=*/false).changed);
+      LATTER_CHECK(!step_music_hud_auto_fade(m, 60000U, "art_only", false, /*is_playing=*/false).changed);
       LATTER_CHECK(m.hud_active);
-      LATTER_CHECK(!step_music_hud_auto_fade(m, 6999U, "Art Only", false, /*is_playing=*/true).changed);
-      LATTER_CHECK(step_music_hud_auto_fade(m, 7000U, "Art Only", false, /*is_playing=*/true).changed);
+      LATTER_CHECK(!step_music_hud_auto_fade(m, 6999U, "art_only", false, /*is_playing=*/true).changed);
+      LATTER_CHECK(step_music_hud_auto_fade(m, 7000U, "art_only", false, /*is_playing=*/true).changed);
       LATTER_CHECK(!m.hud_active);
     }
     for (bool ret_lyr : {false, true}) {
@@ -280,7 +280,7 @@ void run_page_music_tests() {
       m.return_to_lyrics = ret_lyr;
       m.hud_active = true;
       m.hud_timer = 1000U;
-      const auto sp = step_music_hud_auto_fade(m, 11000U, "Art Only", false, /*is_playing=*/false);
+      const auto sp = step_music_hud_auto_fade(m, 11000U, "art_only", false, /*is_playing=*/false);
       LATTER_CHECK(sp.changed && sp.sprung_back_to_now_playing);
       LATTER_CHECK(m.view == (ret_lyr ? MusicView::LYRICS : MusicView::NOW_PLAYING));
       LATTER_CHECK(m.hud_active);

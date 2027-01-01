@@ -1,6 +1,7 @@
 #pragma once
 // AUTO-GENERATED FROM protocol/latter_v1.json BY tools/gen_protocol.py — DO NOT EDIT MANUALLY.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +13,7 @@
 namespace latter_core {
 
 static constexpr uint32_t kNvsPrefsTlvMagic = 0x4C505456U;  // "LPTV"
-static constexpr uint16_t kNvsPrefsTlvFormatVersion = 1U;
+static constexpr uint16_t kNvsPrefsTlvFormatVersion = 2U;
 static constexpr size_t kNvsPrefsMaxBlobBytes = 2048U;
 
 enum class NvsPrefTag : uint16_t {
@@ -21,10 +22,6 @@ enum class NvsPrefTag : uint16_t {
   PREFS_SEQ = 2U,
   DIRTY_MASK = 3U,
   SPEAKER_VOLUME_PCT = 4U,
-  CUSTOM_THEME_RGB = 5U,
-  BLE_BEACON_ENABLED = 6U,
-  TOOLS_ITEMS = 7U,
-  GAMES_ITEMS = 8U,
   WAKE_WORD_MODE = 256U,
   TAP_TO_WAKE = 257U,
   PICKUP_TO_WAKE = 258U,
@@ -111,6 +108,10 @@ enum class NvsPrefTag : uint16_t {
   NAV_BAR_OVERFLOW = 339U,
   SCREENSAVER_CAMERA_LAYOUT = 340U,
   SCREENSAVER_CAMERA_CLOCK = 341U,
+  BLE_BEACON_ENABLED = 342U,
+  TOOLS_ITEMS = 343U,
+  GAMES_ITEMS = 344U,
+  THEME_COLOR_HEX = 345U,
 };
 
 enum class PrefCodecKind : uint8_t {
@@ -130,15 +131,14 @@ enum class PrefTextNorm : uint8_t {
   GAMES_CSV = 4,
 };
 
-static constexpr uint8_t kPrefFlagNone              = 0U;
-static constexpr uint8_t kPrefFlagClampImuPickup    = 1U << 0;
-static constexpr uint8_t kPrefFlagClampBattHibernate = 1U << 1;
-static constexpr uint8_t kPrefFlagCoerceStartScreen = 1U << 2;
-static constexpr uint8_t kPrefFlagClampHwJpegDoorbell = 1U << 3;
-static constexpr uint8_t kPrefFlagSnapLookahead     = 1U << 4;
-static constexpr uint8_t kPrefFlagZeroOr1To100      = 1U << 5;
-static constexpr uint8_t kPrefFlagAllowEmpty        = 1U << 6;
-static constexpr uint8_t kPrefFlagHomeScreenCoerce  = 1U << 7;
+static constexpr uint8_t kPrefFlagNone                 = 0U;
+static constexpr uint8_t kPrefFlagClampImuPickup       = 1U << 0;
+static constexpr uint8_t kPrefFlagClampBattHibernate   = 1U << 1;
+static constexpr uint8_t kPrefFlagCoerceStartScreen    = 1U << 2;
+static constexpr uint8_t kPrefFlagClampHwJpegDoorbell  = 1U << 3;
+static constexpr uint8_t kPrefFlagZeroOr1To100         = 1U << 5;
+static constexpr uint8_t kPrefFlagAllowEmpty           = 1U << 6;
+static constexpr uint8_t kPrefFlagHomeScreenCoerce     = 1U << 7;
 
 struct PrefCodecRow {
   PrefKey key;
@@ -192,7 +192,7 @@ inline constexpr std::array<PrefCodecRow, static_cast<size_t>(PrefKey::COUNT)> k
     {PrefKey::ALERT_VOLUME, NvsPrefTag::ALERT_VOLUME, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, alert_volume)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultAlertVolume, kPrefMinAlertVolume, kPrefMaxAlertVolume, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::VOLUME_STEP_SIZE, NvsPrefTag::VOLUME_STEP_SIZE, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, volume_step_size)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultVolumeStepSize, kPrefMinVolumeStepSize, kPrefMaxVolumeStepSize, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::GAME_SOUND_EFFECTS, NvsPrefTag::GAME_SOUND_EFFECTS, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, game_sound_effects)), 0U, std::span<const std::string_view>{}, 0U, 1, 0, 1, kPrefEffectNone, kPrefFlagNone},
-    {PrefKey::BLE_BEACON_ENABLED, NvsPrefTag::BLE_BEACON_ENABLED, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ble_beacon_enabled)), 0U, std::span<const std::string_view>{}, 0U, 0, 0, 1, kPrefEffectPowerPolicy, kPrefFlagNone},
+    {PrefKey::BLE_BEACON_ENABLED, NvsPrefTag::BLE_BEACON_ENABLED, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ble_beacon_enabled)), 0U, std::span<const std::string_view>{}, 0U, 1, 0, 1, kPrefEffectPowerPolicy, kPrefFlagNone},
     {PrefKey::BLE_BEACON_MODE, NvsPrefTag::BLE_BEACON_MODE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ble_beacon_mode)), 0U, std::span<const std::string_view>{kPrefOptsBleBeaconMode}, kPrefDefaultBleBeaconModeIdx, 0, 0, 0, kPrefEffectPowerPolicy, kPrefFlagNone},
     {PrefKey::HOME_SCREEN_ENABLED, NvsPrefTag::HOME_SCREEN_ENABLED, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, home_screen_enabled)), 0U, std::span<const std::string_view>{}, 0U, 1, 0, 1, kPrefEffectNavPolicy, kPrefFlagHomeScreenCoerce},
     {PrefKey::RETURN_TO_HOME_TIMEOUT, NvsPrefTag::RETURN_TO_HOME_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, return_to_home_timeout)), 0U, std::span<const std::string_view>{kPrefOptsReturnToHomeTimeout}, kPrefDefaultReturnToHomeTimeoutIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
@@ -204,7 +204,7 @@ inline constexpr std::array<PrefCodecRow, static_cast<size_t>(PrefKey::COUNT)> k
     {PrefKey::TOOLS_ITEMS, NvsPrefTag::TOOLS_ITEMS, PrefCodecKind::CSTR, PrefTextNorm::TOOLS_CSV, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, tools_items)), static_cast<uint16_t>(sizeof(PersistedDevicePrefs::tools_items)), std::span<const std::string_view>{}, 0U, 0, 0, 0, kPrefEffectNavPolicy, kPrefFlagAllowEmpty},
     {PrefKey::GAMES_ITEMS, NvsPrefTag::GAMES_ITEMS, PrefCodecKind::CSTR, PrefTextNorm::GAMES_CSV, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, games_items)), static_cast<uint16_t>(sizeof(PersistedDevicePrefs::games_items)), std::span<const std::string_view>{}, 0U, 0, 0, 0, kPrefEffectNavPolicy, kPrefFlagAllowEmpty},
     {PrefKey::HOME_DATE_TAP_ACTION, NvsPrefTag::HOME_DATE_TAP_ACTION, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, home_date_tap_action)), 0U, std::span<const std::string_view>{kPrefOptsHomeDateTapAction}, kPrefDefaultHomeDateTapActionIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
-    {PrefKey::CALENDAR_LOOKAHEAD_DAYS, NvsPrefTag::CALENDAR_LOOKAHEAD_DAYS, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, calendar_lookahead_days)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultCalendarLookaheadDays, kPrefMinCalendarLookaheadDays, kPrefMaxCalendarLookaheadDays, kPrefEffectNone, kPrefFlagSnapLookahead},
+    {PrefKey::CALENDAR_LOOKAHEAD_DAYS, NvsPrefTag::CALENDAR_LOOKAHEAD_DAYS, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, calendar_lookahead_days)), 0U, std::span<const std::string_view>{kPrefOptsCalendarLookaheadDays}, kPrefDefaultCalendarLookaheadDaysIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::CALENDAR_WEEK_START, NvsPrefTag::CALENDAR_WEEK_START, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, calendar_week_start)), 0U, std::span<const std::string_view>{kPrefOptsCalendarWeekStart}, kPrefDefaultCalendarWeekStartIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::BEDTIME_ACTIVE, NvsPrefTag::BEDTIME_ACTIVE, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, bedtime_active)), 0U, std::span<const std::string_view>{}, 0U, 0, 0, 1, kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer, kPrefFlagNone},
     {PrefKey::BEDTIME_DISPLAY, NvsPrefTag::BEDTIME_DISPLAY, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, bedtime_display)), 0U, std::span<const std::string_view>{kPrefOptsBedtimeDisplay}, kPrefDefaultBedtimeDisplayIdx, 0, 0, 0, kPrefEffectBedtime | kPrefEffectBrightness | kPrefEffectSleepTimer, kPrefFlagNone},
@@ -237,7 +237,7 @@ inline constexpr std::array<PrefCodecRow, static_cast<size_t>(PrefKey::COUNT)> k
     {PrefKey::MUSIC_DEFAULT_TAB, NvsPrefTag::MUSIC_DEFAULT_TAB, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, music_default_tab)), 0U, std::span<const std::string_view>{kPrefOptsMusicDefaultTab}, kPrefDefaultMusicDefaultTabIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::CAMERA_HUD_TIMEOUT, NvsPrefTag::CAMERA_HUD_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, camera_hud_timeout)), 0U, std::span<const std::string_view>{kPrefOptsCameraHudTimeout}, kPrefDefaultCameraHudTimeoutIdx, 0, 0, 0, kPrefEffectNone, kPrefFlagNone},
     {PrefKey::SHOW_CLOCK_SECONDS, NvsPrefTag::SHOW_CLOCK_SECONDS, PrefCodecKind::BOOL, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, show_clock_seconds)), 0U, std::span<const std::string_view>{}, 0U, 1, 0, 1, kPrefEffectPowerPolicy, kPrefFlagNone},
-    {PrefKey::THEME_COLOR_HEX, NvsPrefTag::CUSTOM_THEME_RGB, PrefCodecKind::THEME_RGB, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, custom_theme_rgb)), 0U, std::span<const std::string_view>{}, 0U, 0, 0, 0, kPrefEffectThemePreset, kPrefFlagNone},
+    {PrefKey::THEME_COLOR_HEX, NvsPrefTag::THEME_COLOR_HEX, PrefCodecKind::THEME_RGB, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, custom_theme_rgb)), 0U, std::span<const std::string_view>{}, 0U, 0, 0, 0, kPrefEffectThemePreset, kPrefFlagNone},
     {PrefKey::WW_CUTOFF_OKAY_NABU, NvsPrefTag::WW_CUTOFF_OKAY_NABU, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ww_cutoff_okay_nabu)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultWwCutoffOkayNabu, kPrefMinWwCutoffOkayNabu, kPrefMaxWwCutoffOkayNabu, kPrefEffectWakeWordSens, kPrefFlagNone},
     {PrefKey::WW_CUTOFF_HEY_JARVIS, NvsPrefTag::WW_CUTOFF_HEY_JARVIS, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ww_cutoff_hey_jarvis)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultWwCutoffHeyJarvis, kPrefMinWwCutoffHeyJarvis, kPrefMaxWwCutoffHeyJarvis, kPrefEffectWakeWordSens, kPrefFlagNone},
     {PrefKey::WW_CUTOFF_HEY_MYCROFT, NvsPrefTag::WW_CUTOFF_HEY_MYCROFT, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, ww_cutoff_hey_mycroft)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultWwCutoffHeyMycroft, kPrefMinWwCutoffHeyMycroft, kPrefMaxWwCutoffHeyMycroft, kPrefEffectWakeWordSens, kPrefFlagNone},
@@ -268,6 +268,92 @@ inline constexpr const PrefCodecRow *find_pref_codec_by_tag(uint16_t tag) noexce
     if (static_cast<uint16_t>(row.tag) == tag) return &row;
   }
   return nullptr;
+}
+
+inline void clamp_prefs_to_capabilities_from_codec(
+    PersistedDevicePrefs &p,
+    bool has_hw_jpeg,
+    bool has_imu,
+    bool is_stationary,
+    bool has_battery,
+    bool has_games) {
+  auto *base = reinterpret_cast<uint8_t *>(&p);
+  for (const auto &row : kPrefCodecTable) {
+    if (row.kind == PrefCodecKind::ENUM_U8) {
+      uint8_t &slot = *reinterpret_cast<uint8_t *>(base + row.offset);
+      if (slot >= row.options.size()) slot = row.default_idx;
+    } else if (row.kind == PrefCodecKind::NUM_U8) {
+      uint8_t &slot = *reinterpret_cast<uint8_t *>(base + row.offset);
+      if ((row.flags & kPrefFlagZeroOr1To100) != 0U) {
+        if (slot > 100U) slot = 100U;
+      } else if (row.key == PrefKey::BEDTIME_END_HOUR || row.key == PrefKey::BEDTIME_START_HOUR || row.key == PrefKey::DAY_START_HOUR || row.key == PrefKey::NIGHT_START_HOUR) {
+        if (static_cast<int32_t>(slot) > row.max_val) slot = static_cast<uint8_t>(row.default_int);
+      } else {
+        slot = static_cast<uint8_t>(std::clamp<int32_t>(static_cast<int32_t>(slot), row.min_val, row.max_val));
+      }
+    } else if (row.kind == PrefCodecKind::CSTR && row.capacity > 0U) {
+      char *buf = reinterpret_cast<char *>(base + row.offset);
+      buf[row.capacity - 1U] = '\0';
+    }
+  }
+  copy_bounded_cstr(p.tools_items, normalize_tools_items_csv(p.tools_items));
+  copy_bounded_cstr(p.games_items, normalize_games_items_csv(p.games_items));
+  p.speaker_volume_pct = static_cast<uint8_t>(std::clamp<int>(p.speaker_volume_pct, 0, 100));
+  if (!p.home_screen_enabled && p.start_screen == kPrefDefaultStartScreenIdx) {
+    p.start_screen = kStartScreenTimeAppIdx;
+  }
+  if (!has_hw_jpeg) p.camera_doorbell_popup = 0U;
+  if (!has_imu || is_stationary) p.pickup_to_wake = 2U;
+  if (!has_battery || is_stationary) p.battery_hibernate_timeout = 4U;
+  if (!has_games && p.start_screen == 11U) p.start_screen = kPrefDefaultStartScreenIdx;
+}
+
+inline void seed_hardware_sleep_defaults_from_codec(
+    PersistedDevicePrefs &p,
+    bool is_stationary,
+    bool is_wearable,
+    bool is_round_display,
+    bool has_battery) noexcept {
+  p.clock_face = kPrefDefaultClockFaceIdx;
+  if (is_stationary) {
+    p.tap_to_wake = 0U;  // 'single_tap'
+    p.pickup_to_wake = 2U;  // 'disabled'
+    p.battery_screen_timeout = 5U;  // 'never'
+    p.docked_idle_timeout = 6U;  // 'never'
+    p.battery_hibernate_timeout = 4U;  // 'disabled'
+    p.screensaver_mode = 2U;  // 'never'
+    p.wake_word_mode = 1U;  // 'always_on'
+    p.ble_beacon_mode = 0U;  // 'handheld_only'
+  } else if (is_wearable) {
+    p.tap_to_wake = 1U;  // 'double_tap'
+    p.pickup_to_wake = 0U;  // 'always_on'
+    p.battery_screen_timeout = 1U;  // '15s'
+    p.docked_idle_timeout = 3U;  // '1_min'
+    p.battery_hibernate_timeout = 2U;  // '15_min'
+    p.screensaver_mode = 0U;  // 'docked_only'
+    p.wake_word_mode = 0U;  // 'docked_only'
+    p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+    p.day_brightness = 70U;
+    p.night_brightness = 15U;
+  } else if (is_round_display && has_battery) {
+    p.tap_to_wake = 2U;  // 'docked_only'
+    p.pickup_to_wake = 2U;  // 'disabled'
+    p.battery_screen_timeout = 2U;  // '30s'
+    p.docked_idle_timeout = 3U;  // '1_min'
+    p.battery_hibernate_timeout = 2U;  // '15_min'
+    p.screensaver_mode = 0U;  // 'docked_only'
+    p.wake_word_mode = 0U;  // 'docked_only'
+    p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+  } else {
+    p.tap_to_wake = 0U;  // 'single_tap'
+    p.pickup_to_wake = 0U;  // 'always_on'
+    p.battery_screen_timeout = 2U;  // '30s'
+    p.docked_idle_timeout = 3U;  // '1_min'
+    p.battery_hibernate_timeout = 3U;  // '30_min'
+    p.screensaver_mode = 0U;  // 'docked_only'
+    p.wake_word_mode = 0U;  // 'docked_only'
+    p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+  }
 }
 
 }  // namespace latter_core

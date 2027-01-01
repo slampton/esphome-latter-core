@@ -1110,7 +1110,7 @@ void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const std::string music_title = (is_rem_media || ctx.track_title.empty()) ? ms.title : ctx.track_title.str();
   const std::string music_artist = (is_rem_media || ctx.track_artist.empty()) ? ms.artist : ctx.track_artist.str();
 
-  const bool sim_override_on = (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "Live (Home Assistant)");
+  const bool sim_override_on = (!ctx.weather_sim_opt.empty() && ctx.weather_sim_opt != "live");
   const bool has_day_night_sky = is_day_night_sky_wallpaper_url(ac.wallpaper_url);
   const bool has_custom_wallpaper = (!ac.wallpaper_url.empty() && !has_day_night_sky &&
                                      ac.wallpaper_url == rs.music.loaded_wallpaper_url &&

@@ -29,7 +29,7 @@ struct MdiSpanListView {
   uint16_t count{0};
 };
 
-// Canonical 32-bit FNV-1a hash of an MDI slug: strips optional "mdi:" / "mdi-",
+// Canonical 32-bit FNV-1a hash of an MDI slug: strips optional "mdi:",
 // strips '-' / '_' / whitespace, and ASCII-lowercases. Returns 0 when empty.
 constexpr uint32_t mdi_icon_hash(std::string_view name) noexcept {
   while (!name.empty() && (name.front() == ' ' || name.front() == '\t')) name.remove_prefix(1);
@@ -38,7 +38,7 @@ constexpr uint32_t mdi_icon_hash(std::string_view name) noexcept {
       (name[0] == 'm' || name[0] == 'M') &&
       (name[1] == 'd' || name[1] == 'D') &&
       (name[2] == 'i' || name[2] == 'I') &&
-      (name[3] == ':' || name[3] == '-')) {
+      name[3] == ':') {
     name.remove_prefix(4);
   }
   uint32_t h = 0x811C9DC5U;

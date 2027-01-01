@@ -29,20 +29,21 @@
 
 namespace latter_core {
 
-bool parse_area_ambient_light(std::string_view raw, int8_t &out_pct) {
-  out_pct = -1;
-  if (raw.empty()) return false;
-  const size_t sep = raw.find('|');
-  const std::string_view pct_sv = (sep == std::string_view::npos) ? raw : raw.substr(0, sep);
-  if (pct_sv.empty()) return false;
-  int parsed = 0;
-  for (char ch : pct_sv) {
-    if (ch < '0' || ch > '9') return false;
-    parsed = parsed * 10 + (ch - '0');
-    if (parsed > 100) return false;
-  }
-  out_pct = static_cast<int8_t>(parsed);
-  return true;
+void clamp_prefs_to_capabilities_for_traits(PersistedDevicePrefs &p,
+                                            bool has_hw_jpeg,
+                                            bool has_imu,
+                                            bool is_stationary,
+                                            bool has_battery,
+                                            bool has_games) {
+  clamp_prefs_to_capabilities_from_codec(p, has_hw_jpeg, has_imu, is_stationary, has_battery, has_games);
+}
+
+void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p,
+                                             bool is_stationary,
+                                             bool is_wearable,
+                                             bool is_round_display,
+                                             bool has_battery) noexcept {
+  seed_hardware_sleep_defaults_from_codec(p, is_stationary, is_wearable, is_round_display, has_battery);
 }
 
 std::string normalize_tools_items_csv(std::string_view sv) {
@@ -165,9 +166,6 @@ inline std::string normalize_pref_text(PrefTextNorm norm, std::string_view sv) {
 }
 
 inline uint8_t effective_num_value(const PrefCodecRow &row, uint8_t raw) noexcept {
-  if ((row.flags & kPrefFlagSnapLookahead) != 0U) {
-    return snap_calendar_lookahead_days(raw);
-  }
   if ((row.flags & kPrefFlagZeroOr1To100) != 0U) {
     if (raw == 0U) return 0U;
     return (raw <= 100U) ? raw : 100U;
@@ -365,13 +363,6 @@ bool decode_persisted_prefs_tlv(const void *buf, size_t len, PersistedDevicePref
   clamp_prefs_to_capabilities(loaded);
   out = loaded;
   return true;
-}
-
-uint32_t hash_persisted_prefs(const PersistedDevicePrefs &p) noexcept {
-  const std::vector<uint8_t> blob = encode_persisted_prefs_tlv(p);
-  if (blob.size() < kTlvHeaderBytes) return 0U;
-  // Combine deterministic TLV CRC-32 with encoded byte length; completely immune to C++ struct padding.
-  return tlv_read_u32_le(blob.data() + 8) ^ (static_cast<uint32_t>(blob.size()) * 2654435761U);
 }
 
 uint32_t persisted_prefs_write_count() noexcept {
@@ -650,9 +641,7 @@ bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view 
       const int parsed = proto_parse_int(sv, -9999);
       if (parsed == -9999) return false;
       uint8_t cl = 0U;
-      if ((row->flags & kPrefFlagSnapLookahead) != 0U) {
-        cl = snap_calendar_lookahead_days(parsed);
-      } else if ((row->flags & kPrefFlagZeroOr1To100) != 0U) {
+      if ((row->flags & kPrefFlagZeroOr1To100) != 0U) {
         cl = (parsed > 0) ? static_cast<uint8_t>(std::clamp<int32_t>(parsed, 1, 100)) : 0U;
       } else {
         cl = static_cast<uint8_t>(std::clamp<int32_t>(parsed, row->min_val, row->max_val));

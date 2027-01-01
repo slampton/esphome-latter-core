@@ -23,6 +23,9 @@ void test_icon_provider_contract_and_state_resolver() {
   using namespace latter_core;
 
   // Item 5 Foundation: Provider-agnostic dispatch seam in ui_mdi.h
+  static_assert(mdi_icon_hash("mdi:lightbulb") == mdi_icon_hash("lightbulb"));
+  static_assert(mdi_icon_hash("MDI:light-bulb") == mdi_icon_hash("lightbulb"));
+  static_assert(mdi_icon_hash("mdi-lightbulb") != mdi_icon_hash("lightbulb"));
   LATTER_CHECK(has_icon("mdi:lightbulb"));
   LATTER_CHECK(has_icon("mdi:lightbulb-outline"));
   LATTER_CHECK(!has_icon("mdi:definitely-not-a-real-icon-xyz"));

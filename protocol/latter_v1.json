@@ -1,28 +1,20 @@
 {
   "contract_version": 1,
   "wire_encoding": "json",
-  "protocol_rev": 2,
-  "min_protocol_rev": 2,
+  "protocol_rev": 3,
+  "min_protocol_rev": 3,
   "capabilities": {
-    "json_v1": 0,
-    "hkdf_pin": 1,
-    "icon_cache": 2,
-    "multi_touch": 3,
-    "camera_roi": 4,
-    "two_way_audio": 5,
-    "games": 6
+    "icon_cache": 0,
+    "two_way_audio": 1,
+    "games": 2
   },
   "nvs_tlv": {
-    "format_version": 1,
+    "format_version": 2,
     "internal_tags": {
       "defaults_seeded": 1,
       "prefs_seq": 2,
       "dirty_mask": 3,
-      "speaker_volume_pct": 4,
-      "custom_theme_rgb": 5,
-      "ble_beacon_enabled": 6,
-      "tools_items": 7,
-      "games_items": 8
+      "speaker_volume_pct": 4
     }
   },
   "absent_value": "A field with no value is the empty string, never a placeholder (none, NONE, None, unknown, unavailable, Idle, Unassigned) or a made-up number. A state field carries only the values its description lists.",
@@ -113,8 +105,7 @@
     "icon_pack_chunk_size": 16,
     "icon_pack_max_bytes": 1024,
     "intercom_peers_max": 32,
-    "intercom_peer_name_max_bytes": 32,
-    "intercom_call_id_max_bytes": 24
+    "intercom_peer_name_max_bytes": 32
   },
   "wake_word_presets": [
     {
@@ -123,14 +114,14 @@
       "sens_key": "ww_sens_okay_nabu",
       "cutoff_key": "ww_cutoff_okay_nabu",
       "standalone": {
-        "Slightly sensitive": 217,
-        "Moderately sensitive": 176,
-        "Very sensitive": 143
+        "slightly_sensitive": 217,
+        "moderately_sensitive": 176,
+        "very_sensitive": 143
       },
       "verified": {
-        "Slightly sensitive": 128,
-        "Moderately sensitive": 102,
-        "Very sensitive": 77
+        "slightly_sensitive": 128,
+        "moderately_sensitive": 102,
+        "very_sensitive": 77
       }
     },
     {
@@ -139,14 +130,14 @@
       "sens_key": "ww_sens_hey_jarvis",
       "cutoff_key": "ww_cutoff_hey_jarvis",
       "standalone": {
-        "Slightly sensitive": 247,
-        "Moderately sensitive": 235,
-        "Very sensitive": 212
+        "slightly_sensitive": 247,
+        "moderately_sensitive": 235,
+        "very_sensitive": 212
       },
       "verified": {
-        "Slightly sensitive": 128,
-        "Moderately sensitive": 102,
-        "Very sensitive": 77
+        "slightly_sensitive": 128,
+        "moderately_sensitive": 102,
+        "very_sensitive": 77
       }
     },
     {
@@ -155,14 +146,14 @@
       "sens_key": "ww_sens_hey_mycroft",
       "cutoff_key": "ww_cutoff_hey_mycroft",
       "standalone": {
-        "Slightly sensitive": 253,
-        "Moderately sensitive": 242,
-        "Very sensitive": 237
+        "slightly_sensitive": 253,
+        "moderately_sensitive": 242,
+        "very_sensitive": 237
       },
       "verified": {
-        "Slightly sensitive": 128,
-        "Moderately sensitive": 102,
-        "Very sensitive": 77
+        "slightly_sensitive": 128,
+        "moderately_sensitive": 102,
+        "very_sensitive": 77
       }
     }
   ],
@@ -262,8 +253,8 @@
         {
           "name": "area_ambient_light",
           "cpp_enum": "AREA_AMBIENT_LIGHT",
-          "type": "string",
-          "description": "Calibrated active Area ambient light level ('<norm_pct_0_100>|<formatted_lux>', e.g. '57|5.6'); empty when no illuminance sensor is available for the active Area"
+          "type": "object",
+          "description": "Calibrated Area ambient light object {\"pct\": 0..100, \"lux\": \"<formatted>\"}, or null when unavailable"
         }
       ]
     },
@@ -284,6 +275,12 @@
           "cpp_enum": "SCREENSAVER_PHOTO_URL",
           "type": "url",
           "description": "Signed HTTP URL for the active Photo Frame screensaver image (un-dimmed, darken=1.0); empty when screensaver_style is not Photo Frame or the photo pool is empty"
+        },
+        {
+          "name": "va_asset_url",
+          "cpp_enum": "VA_ASSET_URL",
+          "type": "string",
+          "description": "Signed HTTP URL for on-demand VA character LPK2 asset streaming (e.g. va_jazzy.lpk2), or empty"
         }
       ]
     },
@@ -468,6 +465,12 @@
           "description": "Signed device-scoped base URL for live MJPEG single and 2x2 grid camera streaming (sent on chunk_index == 0)"
         },
         {
+          "name": "camera_grid_url",
+          "cpp_enum": "CAMERA_GRID_URL",
+          "type": "string",
+          "description": "Base signed HTTP URL for 2x2 MJPEG camera grid streaming (/api/latter/camera_grid/<slug>), sent on chunk 0"
+        },
+        {
           "name": "cameras_summary",
           "cpp_enum": "CAMERAS_SUMMARY",
           "type": "array",
@@ -482,8 +485,8 @@
         {
           "name": "screensaver_cameras",
           "cpp_enum": "SCREENSAVER_CAMERAS",
-          "type": "string",
-          "description": "Optional screensaver camera selection wire format '<single_entity_id>|<grid_csv_up_to_4>' (sent on chunk_index == 0); empty parts default to Auto"
+          "type": "object",
+          "description": "Configured Camera View screensaver targets {\"single\": \"camera.x\", \"grid\": [\"camera.a\", ...]} (sent on chunk 0)"
         }
       ]
     },
@@ -1135,7 +1138,7 @@
           "name": "theme_color_hex",
           "cpp_enum": "THEME_COLOR_HEX",
           "type": "string",
-          "description": "Custom theme accent color (#RRGGBB) synchronized with device_custom_color"
+          "description": "Custom theme accent color (#RRGGBB)"
         },
         {
           "name": "glass_style",
@@ -1320,8 +1323,8 @@
         {
           "name": "calendar_lookahead_days",
           "cpp_enum": "CALENDAR_LOOKAHEAD_DAYS",
-          "type": "u16",
-          "description": "Calendar Overview upcoming lookahead horizon in days (7|14|30|60)"
+          "type": "string",
+          "description": "Calendar Overview lookahead window in days ('7', '14', '30', '60')"
         },
         {
           "name": "calendar_week_start",
@@ -1495,7 +1498,7 @@
           "name": "ble_beacon_enabled",
           "cpp_enum": "BLE_BEACON_ENABLED",
           "type": "bool",
-          "description": "1 = enable BLE iBeacon presence advertising (derived from native_ble_tracking), else 0"
+          "description": "1 = enable BLE iBeacon presence advertising and Area tracking, else 0"
         },
         {
           "name": "ble_beacon_mode",
@@ -2138,7 +2141,6 @@
       "fields": [
         "power_state",
         "brightness_pct",
-        "screensaver_active",
         "remote_active"
       ]
     },
@@ -2334,8 +2336,13 @@
     {
       "key": "wake_word_mode",
       "domain": "select",
-      "default": "Docked Only",
+      "default": "docked_only",
       "options": [
+        "docked_only",
+        "always_on",
+        "disabled"
+      ],
+      "option_labels": [
         "Docked Only",
         "Always On",
         "Disabled"
@@ -2344,13 +2351,23 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 256
+      "tlv_id": 256,
+      "effects": [
+        "wake_word_sync"
+      ],
+      "flags": []
     },
     {
       "key": "tap_to_wake",
       "domain": "select",
-      "default": "Docked Only",
+      "default": "docked_only",
       "options": [
+        "single_tap",
+        "double_tap",
+        "docked_only",
+        "disabled"
+      ],
+      "option_labels": [
         "Single Tap",
         "Double Tap",
         "Docked Only",
@@ -2360,13 +2377,22 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 257
+      "tlv_id": 257,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": []
     },
     {
       "key": "pickup_to_wake",
       "domain": "select",
-      "default": "Docked Only",
+      "default": "docked_only",
       "options": [
+        "always_on",
+        "docked_only",
+        "disabled"
+      ],
+      "option_labels": [
         "Always On",
         "Docked Only",
         "Disabled"
@@ -2375,13 +2401,27 @@
       "max": null,
       "step": null,
       "capability": "imu",
-      "tlv_id": 258
+      "tlv_id": 258,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": [
+        "clamp_imu_pickup"
+      ]
     },
     {
       "key": "battery_screen_timeout",
       "domain": "select",
       "default": "30s",
       "options": [
+        "10s",
+        "15s",
+        "30s",
+        "1_min",
+        "2_min",
+        "never"
+      ],
+      "option_labels": [
         "10s",
         "15s",
         "30s",
@@ -2393,13 +2433,26 @@
       "max": null,
       "step": null,
       "capability": "battery",
-      "tlv_id": 259
+      "tlv_id": 259,
+      "effects": [
+        "sleep_timer"
+      ],
+      "flags": []
     },
     {
       "key": "docked_idle_timeout",
       "domain": "select",
-      "default": "1 min",
+      "default": "1_min",
       "options": [
+        "10s",
+        "15s",
+        "30s",
+        "1_min",
+        "2_min",
+        "5_min",
+        "never"
+      ],
+      "option_labels": [
         "10s",
         "15s",
         "30s",
@@ -2412,13 +2465,24 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 260
+      "tlv_id": 260,
+      "effects": [
+        "sleep_timer"
+      ],
+      "flags": []
     },
     {
       "key": "battery_hibernate_timeout",
       "domain": "select",
-      "default": "15 min",
+      "default": "15_min",
       "options": [
+        "5_min",
+        "10_min",
+        "15_min",
+        "30_min",
+        "disabled"
+      ],
+      "option_labels": [
         "5 min",
         "10 min",
         "15 min",
@@ -2429,13 +2493,24 @@
       "max": null,
       "step": null,
       "capability": "battery",
-      "tlv_id": 261
+      "tlv_id": 261,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": [
+        "clamp_batt_hibernate"
+      ]
     },
     {
       "key": "screensaver_mode",
       "domain": "select",
-      "default": "Docked Only",
+      "default": "docked_only",
       "options": [
+        "docked_only",
+        "always",
+        "never"
+      ],
+      "option_labels": [
         "Docked Only",
         "Always",
         "Never"
@@ -2444,13 +2519,31 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 262
+      "tlv_id": 262,
+      "effects": [
+        "sleep_timer",
+        "screensaver_change"
+      ],
+      "flags": []
     },
     {
       "key": "screensaver_style",
       "domain": "select",
-      "default": "Clock Face",
+      "default": "clock_face",
       "options": [
+        "clock_face",
+        "photo_frame",
+        "camera_view",
+        "aurora",
+        "starfield",
+        "digital_rain",
+        "fireworks",
+        "bioluminescent_reef",
+        "orbital_orrery",
+        "prism_silk",
+        "rain_on_glass"
+      ],
+      "option_labels": [
         "Clock Face",
         "Photo Frame",
         "Camera View",
@@ -2467,13 +2560,23 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 263
+      "tlv_id": 263,
+      "effects": [
+        "screensaver_change"
+      ],
+      "flags": []
     },
     {
       "key": "auto_brightness_mode",
       "domain": "select",
-      "default": "Sun Synchronized",
+      "default": "sun_synchronized",
       "options": [
+        "disabled",
+        "sun_synchronized",
+        "time_schedule",
+        "ambient_light"
+      ],
+      "option_labels": [
         "Disabled",
         "Sun Synchronized",
         "Time Schedule",
@@ -2483,68 +2586,104 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 264
+      "tlv_id": 264,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "manual_brightness",
       "domain": "number",
       "default": 70,
       "options": [],
+      "option_labels": [],
       "min": 1,
       "max": 100,
       "step": 1,
       "capability": "always",
-      "tlv_id": 265
+      "tlv_id": 265,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "day_brightness",
       "domain": "number",
       "default": 80,
       "options": [],
+      "option_labels": [],
       "min": 1,
       "max": 100,
       "step": 1,
       "capability": "always",
-      "tlv_id": 266
+      "tlv_id": 266,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "night_brightness",
       "domain": "number",
       "default": 20,
       "options": [],
+      "option_labels": [],
       "min": 1,
       "max": 100,
       "step": 1,
       "capability": "always",
-      "tlv_id": 267
+      "tlv_id": 267,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "day_start_hour",
       "domain": "number",
       "default": 7,
       "options": [],
+      "option_labels": [],
       "min": 0,
       "max": 23,
       "step": 1,
       "capability": "always",
-      "tlv_id": 268
+      "tlv_id": 268,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "night_start_hour",
       "domain": "number",
       "default": 20,
       "options": [],
+      "option_labels": [],
       "min": 0,
       "max": 23,
       "step": 1,
       "capability": "always",
-      "tlv_id": 269
+      "tlv_id": 269,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
     },
     {
       "key": "accent_color",
       "domain": "select",
-      "default": "Steel Blue",
+      "default": "steel_blue",
       "options": [
+        "steel_blue",
+        "pink",
+        "blue",
+        "green",
+        "custom"
+      ],
+      "option_labels": [
         "Steel Blue",
         "Pink",
         "Blue",
@@ -2555,13 +2694,28 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 270
+      "tlv_id": 270,
+      "effects": [
+        "theme_preset"
+      ],
+      "flags": []
     },
     {
       "key": "va_visual_profile",
       "domain": "select",
-      "default": "Nebula",
+      "default": "nebula",
       "options": [
+        "nebula",
+        "solaris",
+        "reticle",
+        "filament",
+        "mirage",
+        "ridge",
+        "bloom",
+        "rim_aura",
+        "jazzy"
+      ],
+      "option_labels": [
         "Nebula",
         "Solaris",
         "Reticle",
@@ -2576,24 +2730,30 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 271
-    },
-    {
-      "key": "home_screen_enabled",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 272
+      "tlv_id": 271,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "start_screen",
       "domain": "select",
-      "default": "Home",
+      "default": "home",
       "options": [
+        "home",
+        "pinned",
+        "time_app",
+        "calendar",
+        "clock_face",
+        "media",
+        "home_hub",
+        "area_controls",
+        "remote",
+        "weather",
+        "cameras",
+        "games",
+        "tools"
+      ],
+      "option_labels": [
         "Home",
         "Pinned",
         "Time App",
@@ -2612,32 +2772,29 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 273
-    },
-    {
-      "key": "return_to_home_timeout",
-      "domain": "select",
-      "default": "30s",
-      "options": [
-        "15s",
-        "30s",
-        "1 min",
-        "2 min",
-        "5 min",
-        "10 min",
-        "Never"
+      "tlv_id": 273,
+      "effects": [
+        "nav_policy"
       ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 274
+      "flags": [
+        "coerce_start_screen"
+      ]
     },
     {
       "key": "clock_face",
       "domain": "select",
-      "default": "Minimal Digital",
+      "default": "minimal_digital",
       "options": [
+        "minimal_digital",
+        "split_flap",
+        "hybrid_ring",
+        "chronograph",
+        "poster_stack",
+        "nixie_tube",
+        "word_clock",
+        "live_weather"
+      ],
+      "option_labels": [
         "Minimal Digital",
         "Split-Flap",
         "Hybrid Ring",
@@ -2651,13 +2808,21 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 275
+      "tlv_id": 275,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": []
     },
     {
       "key": "time_format",
       "domain": "select",
-      "default": "12-Hour (AM/PM)",
+      "default": "12h",
       "options": [
+        "12h",
+        "24h"
+      ],
+      "option_labels": [
         "12-Hour (AM/PM)",
         "24-Hour"
       ],
@@ -2665,57 +2830,79 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 276
+      "tlv_id": 276,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "weather_background",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 277
+      "tlv_id": 277,
+      "effects": [
+        "weather_sky"
+      ],
+      "flags": []
     },
     {
       "key": "home_sun",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 278
+      "tlv_id": 278,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "home_moon",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 279
+      "tlv_id": 279,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "wake_greeting",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 280
+      "tlv_id": 280,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "album_art_style",
       "domain": "select",
-      "default": "Full Screen",
+      "default": "full_screen",
       "options": [
+        "full_screen",
+        "letterbox",
+        "standard",
+        "none"
+      ],
+      "option_labels": [
         "Full Screen",
         "Letterbox",
         "Standard",
@@ -2725,13 +2912,20 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 281
+      "tlv_id": 281,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "music_overlay_style",
       "domain": "select",
-      "default": "Art + Metadata",
+      "default": "art_and_metadata",
       "options": [
+        "art_only",
+        "art_and_metadata",
+        "always_visible"
+      ],
+      "option_labels": [
         "Art Only",
         "Art + Metadata",
         "Always Visible"
@@ -2740,28 +2934,20 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 282
-    },
-    {
-      "key": "music_auto_open",
-      "domain": "select",
-      "default": "Now Playing",
-      "options": [
-        "Now Playing",
-        "Lyrics",
-        "Off"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 283
+      "tlv_id": 282,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "album_sort_order",
       "domain": "select",
-      "default": "Alphabetical",
+      "default": "alphabetical",
       "options": [
+        "alphabetical",
+        "newest_on_top",
+        "oldest_on_top"
+      ],
+      "option_labels": [
         "Alphabetical",
         "Newest on Top",
         "Oldest on Top"
@@ -2770,13 +2956,20 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 284
+      "tlv_id": 284,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "artist_album_sort_order",
       "domain": "select",
-      "default": "Oldest on Top",
+      "default": "oldest_on_top",
       "options": [
+        "oldest_on_top",
+        "newest_on_top",
+        "alphabetical"
+      ],
+      "option_labels": [
         "Oldest on Top",
         "Newest on Top",
         "Alphabetical"
@@ -2785,13 +2978,19 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 285
+      "tlv_id": 285,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "podcast_sort_order",
       "domain": "select",
-      "default": "Newest on Top",
+      "default": "newest_on_top",
       "options": [
+        "newest_on_top",
+        "oldest_on_top"
+      ],
+      "option_labels": [
         "Newest on Top",
         "Oldest on Top"
       ],
@@ -2799,13 +2998,21 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 286
+      "tlv_id": 286,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "ww_sens_okay_nabu",
       "domain": "select",
-      "default": "Slightly sensitive",
+      "default": "slightly_sensitive",
       "options": [
+        "slightly_sensitive",
+        "moderately_sensitive",
+        "very_sensitive",
+        "custom"
+      ],
+      "option_labels": [
         "Slightly sensitive",
         "Moderately sensitive",
         "Very sensitive",
@@ -2815,13 +3022,23 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 287
+      "tlv_id": 287,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
     },
     {
       "key": "ww_sens_hey_jarvis",
       "domain": "select",
-      "default": "Slightly sensitive",
+      "default": "slightly_sensitive",
       "options": [
+        "slightly_sensitive",
+        "moderately_sensitive",
+        "very_sensitive",
+        "custom"
+      ],
+      "option_labels": [
         "Slightly sensitive",
         "Moderately sensitive",
         "Very sensitive",
@@ -2831,13 +3048,23 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 288
+      "tlv_id": 288,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
     },
     {
       "key": "ww_sens_hey_mycroft",
       "domain": "select",
-      "default": "Slightly sensitive",
+      "default": "slightly_sensitive",
       "options": [
+        "slightly_sensitive",
+        "moderately_sensitive",
+        "very_sensitive",
+        "custom"
+      ],
+      "option_labels": [
         "Slightly sensitive",
         "Moderately sensitive",
         "Very sensitive",
@@ -2847,57 +3074,94 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 289
+      "tlv_id": 289,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
     },
     {
       "key": "wake_screen_on_assist",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 290
+      "tlv_id": 290,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "alert_volume",
       "domain": "number",
       "default": 80,
       "options": [],
+      "option_labels": [],
       "min": 20,
       "max": 100,
       "step": 5,
       "capability": "always",
-      "tlv_id": 291
+      "tlv_id": 291,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "volume_step_size",
       "domain": "number",
       "default": 5,
       "options": [],
+      "option_labels": [],
       "min": 1,
       "max": 10,
       "step": 1,
       "capability": "always",
-      "tlv_id": 292
+      "tlv_id": 292,
+      "effects": [],
+      "flags": []
     },
     {
       "key": "game_sound_effects",
       "domain": "switch",
       "default": true,
       "options": [],
+      "option_labels": [],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 293
+      "tlv_id": 293,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "ble_beacon_enabled",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 342,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": []
     },
     {
       "key": "ble_beacon_mode",
       "domain": "select",
-      "default": "Handheld Only",
+      "default": "handheld_only",
       "options": [
+        "handheld_only",
+        "handheld_screen_off",
+        "always"
+      ],
+      "option_labels": [
         "Handheld Only",
         "Handheld + Screen Off",
         "Always"
@@ -2906,13 +3170,1052 @@
       "max": null,
       "step": null,
       "capability": "beacon_battery",
-      "tlv_id": 294
+      "tlv_id": 294,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": []
+    },
+    {
+      "key": "home_screen_enabled",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 272,
+      "effects": [
+        "nav_policy"
+      ],
+      "flags": [
+        "home_screen_coerce"
+      ]
+    },
+    {
+      "key": "return_to_home_timeout",
+      "domain": "select",
+      "default": "30s",
+      "options": [
+        "15s",
+        "30s",
+        "1_min",
+        "2_min",
+        "5_min",
+        "10_min",
+        "never"
+      ],
+      "option_labels": [
+        "15s",
+        "30s",
+        "1 min",
+        "2 min",
+        "5 min",
+        "10 min",
+        "Never"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 274,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_clock_tap_action",
+      "domain": "select",
+      "default": "time_app",
+      "options": [
+        "time_app",
+        "clock_face",
+        "none"
+      ],
+      "option_labels": [
+        "Time App",
+        "Clock Face",
+        "None"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 295,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "show_utc_clock",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 298,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "world_clocks",
+      "domain": "text",
+      "default": "",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 299,
+      "effects": [],
+      "flags": [
+        "allow_empty"
+      ]
+    },
+    {
+      "key": "alarms_summary",
+      "domain": "text",
+      "default": "07:00|0|1;08:30|0|2",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 300,
+      "effects": [],
+      "flags": [
+        "allow_empty"
+      ]
+    },
+    {
+      "key": "local_clock_label",
+      "domain": "text",
+      "default": "",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 297,
+      "effects": [],
+      "flags": [
+        "allow_empty"
+      ]
+    },
+    {
+      "key": "tools_items",
+      "domain": "text",
+      "default": "stopwatch,level,flashlight,calculator,dice,coin_flip",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 343,
+      "effects": [
+        "nav_policy"
+      ],
+      "flags": [
+        "allow_empty"
+      ]
+    },
+    {
+      "key": "games_items",
+      "domain": "text",
+      "default": "blocks,drop_four,marbles,archery,bricks",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 344,
+      "effects": [
+        "nav_policy"
+      ],
+      "flags": [
+        "allow_empty"
+      ]
+    },
+    {
+      "key": "home_date_tap_action",
+      "domain": "select",
+      "default": "overview",
+      "options": [
+        "day_view",
+        "overview",
+        "none"
+      ],
+      "option_labels": [
+        "Day View",
+        "Overview",
+        "None"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 296,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "calendar_lookahead_days",
+      "domain": "select",
+      "default": "14",
+      "options": [
+        "7",
+        "14",
+        "30",
+        "60"
+      ],
+      "option_labels": [
+        "7 Days",
+        "14 Days",
+        "30 Days",
+        "60 Days"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 301,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "calendar_week_start",
+      "domain": "select",
+      "default": "sunday",
+      "options": [
+        "sunday",
+        "monday"
+      ],
+      "option_labels": [
+        "Sunday",
+        "Monday"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 302,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "bedtime_active",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 303,
+      "effects": [
+        "bedtime",
+        "brightness",
+        "sleep_timer"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_display",
+      "domain": "select",
+      "default": "ambient_clock",
+      "options": [
+        "screen_off",
+        "ambient_clock"
+      ],
+      "option_labels": [
+        "Screen Off",
+        "Ambient Clock"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 304,
+      "effects": [
+        "bedtime",
+        "brightness",
+        "sleep_timer"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_schedule",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 305,
+      "effects": [
+        "bedtime"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_start_hour",
+      "domain": "number",
+      "default": 22,
+      "options": [],
+      "option_labels": [],
+      "min": 0,
+      "max": 23,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 306,
+      "effects": [
+        "bedtime"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_end_hour",
+      "domain": "number",
+      "default": 7,
+      "options": [],
+      "option_labels": [],
+      "min": 0,
+      "max": 23,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 307,
+      "effects": [
+        "bedtime"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_brightness",
+      "domain": "number",
+      "default": 5,
+      "options": [],
+      "option_labels": [],
+      "min": 1,
+      "max": 100,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 308,
+      "effects": [
+        "brightness"
+      ],
+      "flags": []
+    },
+    {
+      "key": "camera_default_view",
+      "domain": "select",
+      "default": "grid",
+      "options": [
+        "grid",
+        "single",
+        "carousel",
+        "pinned"
+      ],
+      "option_labels": [
+        "Grid",
+        "Single",
+        "Carousel",
+        "Pinned"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 309,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "camera_carousel_interval",
+      "domain": "select",
+      "default": "15s",
+      "options": [
+        "10s",
+        "15s",
+        "30s",
+        "60s"
+      ],
+      "option_labels": [
+        "10s",
+        "15s",
+        "30s",
+        "60s"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 310,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "camera_framing",
+      "domain": "select",
+      "default": "uncropped",
+      "options": [
+        "uncropped",
+        "fill"
+      ],
+      "option_labels": [
+        "Uncropped",
+        "Fill"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 311,
+      "effects": [
+        "redraw"
+      ],
+      "flags": []
+    },
+    {
+      "key": "camera_stream_mode",
+      "domain": "select",
+      "default": "auto",
+      "options": [
+        "auto",
+        "low_bandwidth",
+        "snapshots"
+      ],
+      "option_labels": [
+        "Auto",
+        "Low Bandwidth",
+        "Snapshots"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 312,
+      "effects": [
+        "redraw"
+      ],
+      "flags": []
+    },
+    {
+      "key": "camera_doorbell_popup",
+      "domain": "select",
+      "default": "snapshot",
+      "options": [
+        "snapshot",
+        "live_video"
+      ],
+      "option_labels": [
+        "Snapshot",
+        "Live Video"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "hw_jpeg",
+      "tlv_id": 313,
+      "effects": [],
+      "flags": [
+        "clamp_hw_jpeg_doorbell"
+      ]
+    },
+    {
+      "key": "screensaver_photo_clock",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 314,
+      "effects": [
+        "screensaver_change"
+      ],
+      "flags": []
+    },
+    {
+      "key": "weather_app_background",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 315,
+      "effects": [
+        "weather_sky"
+      ],
+      "flags": []
+    },
+    {
+      "key": "do_not_disturb",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 316,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "music_auto_open",
+      "domain": "select",
+      "default": "now_playing",
+      "options": [
+        "now_playing",
+        "lyrics",
+        "off"
+      ],
+      "option_labels": [
+        "Now Playing",
+        "Lyrics",
+        "Off"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 283,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "glass_style",
+      "domain": "select",
+      "default": "auto",
+      "options": [
+        "auto",
+        "clear",
+        "dark"
+      ],
+      "option_labels": [
+        "Auto",
+        "Clear",
+        "Dark"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 317,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_show_date",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 318,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_show_time",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 319,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_show_weather",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 320,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_weather_tap_action",
+      "domain": "select",
+      "default": "current_weather",
+      "options": [
+        "current_weather",
+        "forecast_5d",
+        "none"
+      ],
+      "option_labels": [
+        "Current Weather",
+        "5-Day Forecast",
+        "None"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 321,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "home_show_battery",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "battery",
+      "tlv_id": 322,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "settings_access_policy",
+      "domain": "select",
+      "default": "open",
+      "options": [
+        "open",
+        "require_pin",
+        "studio_only"
+      ],
+      "option_labels": [
+        "Open",
+        "Require PIN",
+        "Studio Only"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 323,
+      "effects": [
+        "nav_policy"
+      ],
+      "flags": []
+    },
+    {
+      "key": "bedtime_mute_wake_word",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 324,
+      "effects": [
+        "wake_word_sync"
+      ],
+      "flags": []
+    },
+    {
+      "key": "notify_wake_policy",
+      "domain": "select",
+      "default": "always",
+      "options": [
+        "always",
+        "warning_and_critical",
+        "critical_only",
+        "never"
+      ],
+      "option_labels": [
+        "Always",
+        "Warning & Critical",
+        "Critical Only",
+        "Never"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 325,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "dnd_allow_critical",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 326,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "screensaver_brightness",
+      "domain": "number",
+      "default": 0,
+      "options": [],
+      "option_labels": [],
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 327,
+      "effects": [
+        "brightness"
+      ],
+      "flags": [
+        "zero_or_1_to_100"
+      ]
+    },
+    {
+      "key": "wallpaper_scrim",
+      "domain": "select",
+      "default": "medium",
+      "options": [
+        "light",
+        "medium",
+        "dark"
+      ],
+      "option_labels": [
+        "Light",
+        "Medium",
+        "Dark"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 328,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "calendar_default_tab",
+      "domain": "select",
+      "default": "overview",
+      "options": [
+        "overview",
+        "day",
+        "week",
+        "month"
+      ],
+      "option_labels": [
+        "Overview",
+        "Day",
+        "Week",
+        "Month"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 329,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "music_default_tab",
+      "domain": "select",
+      "default": "now_playing",
+      "options": [
+        "now_playing",
+        "library",
+        "queue"
+      ],
+      "option_labels": [
+        "Now Playing",
+        "Library",
+        "Queue"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 330,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "camera_hud_timeout",
+      "domain": "select",
+      "default": "6s",
+      "options": [
+        "3s",
+        "6s",
+        "10s",
+        "always_on"
+      ],
+      "option_labels": [
+        "3s",
+        "6s",
+        "10s",
+        "Always On"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 331,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "show_clock_seconds",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 332,
+      "effects": [
+        "power_policy"
+      ],
+      "flags": []
+    },
+    {
+      "key": "theme_color_hex",
+      "domain": "text",
+      "default": "#3898FF",
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 345,
+      "effects": [
+        "theme_preset"
+      ],
+      "flags": []
+    },
+    {
+      "key": "ww_cutoff_okay_nabu",
+      "domain": "number",
+      "default": 230,
+      "options": [],
+      "option_labels": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 333,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
+    },
+    {
+      "key": "ww_cutoff_hey_jarvis",
+      "domain": "number",
+      "default": 251,
+      "options": [],
+      "option_labels": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 334,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
+    },
+    {
+      "key": "ww_cutoff_hey_mycroft",
+      "domain": "number",
+      "default": 254,
+      "options": [],
+      "option_labels": [],
+      "min": 77,
+      "max": 254,
+      "step": 1,
+      "capability": "always",
+      "tlv_id": 335,
+      "effects": [
+        "wake_word_sens"
+      ],
+      "flags": []
+    },
+    {
+      "key": "screensaver_clock_face",
+      "domain": "select",
+      "default": "match_clock_face",
+      "options": [
+        "match_clock_face",
+        "minimal_digital",
+        "split_flap",
+        "hybrid_ring",
+        "chronograph",
+        "poster_stack",
+        "nixie_tube",
+        "word_clock",
+        "live_weather"
+      ],
+      "option_labels": [
+        "Match Clock Face",
+        "Minimal Digital",
+        "Split-Flap",
+        "Hybrid Ring",
+        "Chronograph",
+        "Poster Stack",
+        "Nixie Tube",
+        "Word Clock",
+        "Live Weather"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 336,
+      "effects": [
+        "screensaver_change"
+      ],
+      "flags": []
+    },
+    {
+      "key": "clock_show_weather",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 337,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "clock_show_alarm",
+      "domain": "switch",
+      "default": true,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 338,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "nav_bar_overflow",
+      "domain": "select",
+      "default": "scrollable",
+      "options": [
+        "scrollable",
+        "more_menu"
+      ],
+      "option_labels": [
+        "Scrollable",
+        "More Menu"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 339,
+      "effects": [],
+      "flags": []
+    },
+    {
+      "key": "screensaver_camera_layout",
+      "domain": "select",
+      "default": "grid",
+      "options": [
+        "grid",
+        "single"
+      ],
+      "option_labels": [
+        "Grid",
+        "Single"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 340,
+      "effects": [
+        "screensaver_change"
+      ],
+      "flags": []
+    },
+    {
+      "key": "screensaver_camera_clock",
+      "domain": "switch",
+      "default": false,
+      "options": [],
+      "option_labels": [],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 341,
+      "effects": [
+        "screensaver_change"
+      ],
+      "flags": []
     },
     {
       "key": "weather_sim_condition",
       "domain": "select",
-      "default": "Live (Home Assistant)",
+      "default": "live",
       "options": [
+        "live",
+        "clear_night",
+        "sunny_day",
+        "partly_cloudy_day",
+        "partly_cloudy_night",
+        "cloudy_day",
+        "cloudy_night",
+        "fog_day",
+        "fog_night",
+        "rainy_day",
+        "rainy_night",
+        "pouring_day",
+        "pouring_night",
+        "snow_day",
+        "snow_night",
+        "thunderstorm_day",
+        "thunderstorm_night",
+        "windy_day",
+        "windy_night"
+      ],
+      "option_labels": [
         "Live (Home Assistant)",
         "Clear Night",
         "Sunny / Clear Day",
@@ -2937,609 +4240,81 @@
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": null
-    },
-    {
-      "key": "home_clock_tap_action",
-      "domain": "select",
-      "default": "Time App",
-      "options": [
-        "Time App",
-        "Clock Face",
-        "None"
+      "tlv_id": null,
+      "effects": [
+        "weather_sky",
+        "redraw"
       ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 295
+      "flags": []
+    }
+  ],
+  "archetype_defaults": [
+    {
+      "id": "pocket_carry",
+      "name": "Pocket Carry",
+      "description": "Compact pocket-carried displays with docked-only tap/wake-word, pickup wake disabled, and 15 min battery hibernate",
+      "prefs": {
+        "tap_to_wake": "docked_only",
+        "pickup_to_wake": "disabled",
+        "battery_screen_timeout": "30s",
+        "docked_idle_timeout": "1_min",
+        "battery_hibernate_timeout": "15_min",
+        "screensaver_mode": "docked_only",
+        "wake_word_mode": "docked_only",
+        "ble_beacon_mode": "handheld_screen_off"
+      },
+      "firmware_seed_prefs": {}
     },
     {
-      "key": "home_date_tap_action",
-      "domain": "select",
-      "default": "Overview",
-      "options": [
-        "Day View",
-        "Overview",
-        "None"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 296
+      "id": "handhelds",
+      "name": "Handhelds",
+      "description": "Battery-powered roaming displays with pickup and single-tap wake",
+      "prefs": {
+        "tap_to_wake": "single_tap",
+        "pickup_to_wake": "always_on",
+        "battery_screen_timeout": "30s",
+        "docked_idle_timeout": "1_min",
+        "battery_hibernate_timeout": "30_min",
+        "screensaver_mode": "docked_only",
+        "wake_word_mode": "docked_only",
+        "ble_beacon_mode": "handheld_screen_off"
+      },
+      "firmware_seed_prefs": {}
     },
     {
-      "key": "local_clock_label",
-      "domain": "text",
-      "default": "",
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 297
+      "id": "wearables",
+      "name": "Wearables",
+      "description": "Compact wearable displays with double-tap wake on battery and 15s screen timeout",
+      "prefs": {
+        "tap_to_wake": "double_tap",
+        "pickup_to_wake": "always_on",
+        "battery_screen_timeout": "15s",
+        "docked_idle_timeout": "1_min",
+        "battery_hibernate_timeout": "15_min",
+        "screensaver_mode": "docked_only",
+        "wake_word_mode": "docked_only",
+        "ble_beacon_mode": "handheld_screen_off"
+      },
+      "firmware_seed_prefs": {
+        "day_brightness": 70,
+        "night_brightness": 15
+      }
     },
     {
-      "key": "show_utc_clock",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 298
-    },
-    {
-      "key": "world_clocks",
-      "domain": "text",
-      "default": "",
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 299
-    },
-    {
-      "key": "alarms_summary",
-      "domain": "text",
-      "default": "07:00|0|1;08:30|0|2",
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 300
-    },
-    {
-      "key": "calendar_lookahead_days",
-      "domain": "number",
-      "default": 30,
-      "options": [],
-      "min": 7,
-      "max": 60,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 301
-    },
-    {
-      "key": "calendar_week_start",
-      "domain": "select",
-      "default": "Sunday",
-      "options": [
-        "Sunday",
-        "Monday"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 302
-    },
-    {
-      "key": "bedtime_active",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 303
-    },
-    {
-      "key": "bedtime_display",
-      "domain": "select",
-      "default": "Ambient Clock",
-      "options": [
-        "Screen Off",
-        "Ambient Clock"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 304
-    },
-    {
-      "key": "bedtime_schedule",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 305
-    },
-    {
-      "key": "bedtime_start_hour",
-      "domain": "number",
-      "default": 22,
-      "options": [],
-      "min": 0,
-      "max": 23,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 306
-    },
-    {
-      "key": "bedtime_end_hour",
-      "domain": "number",
-      "default": 7,
-      "options": [],
-      "min": 0,
-      "max": 23,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 307
-    },
-    {
-      "key": "bedtime_brightness",
-      "domain": "number",
-      "default": 5,
-      "options": [],
-      "min": 1,
-      "max": 100,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 308
-    },
-    {
-      "key": "camera_default_view",
-      "domain": "select",
-      "default": "Grid",
-      "options": [
-        "Grid",
-        "Single",
-        "Carousel",
-        "Pinned"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 309
-    },
-    {
-      "key": "camera_carousel_interval",
-      "domain": "select",
-      "default": "15s",
-      "options": [
-        "10s",
-        "15s",
-        "30s",
-        "60s"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 310
-    },
-    {
-      "key": "camera_framing",
-      "domain": "select",
-      "default": "Uncropped",
-      "options": [
-        "Uncropped",
-        "Fill"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 311
-    },
-    {
-      "key": "camera_stream_mode",
-      "domain": "select",
-      "default": "Auto",
-      "options": [
-        "Auto",
-        "Low Bandwidth",
-        "Snapshots"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 312
-    },
-    {
-      "key": "camera_doorbell_popup",
-      "domain": "select",
-      "default": "Snapshot",
-      "options": [
-        "Snapshot",
-        "Live Video"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "hw_jpeg",
-      "tlv_id": 313
-    },
-    {
-      "key": "screensaver_photo_clock",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 314
-    },
-    {
-      "key": "weather_app_background",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 315
-    },
-    {
-      "key": "do_not_disturb",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 316
-    },
-    {
-      "key": "glass_style",
-      "domain": "select",
-      "default": "Auto",
-      "options": [
-        "Auto",
-        "Clear",
-        "Dark"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 317
-    },
-    {
-      "key": "home_show_date",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 318
-    },
-    {
-      "key": "home_show_time",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 319
-    },
-    {
-      "key": "home_show_weather",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 320
-    },
-    {
-      "key": "home_weather_tap_action",
-      "domain": "select",
-      "default": "Current Weather",
-      "options": [
-        "Current Weather",
-        "5-Day Forecast",
-        "None"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 321
-    },
-    {
-      "key": "home_show_battery",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "battery",
-      "tlv_id": 322
-    },
-    {
-      "key": "settings_access_policy",
-      "domain": "select",
-      "default": "Open",
-      "options": [
-        "Open",
-        "Require PIN",
-        "Studio Only"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 323
-    },
-    {
-      "key": "bedtime_mute_wake_word",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 324
-    },
-    {
-      "key": "notify_wake_policy",
-      "domain": "select",
-      "default": "Always",
-      "options": [
-        "Always",
-        "Warning & Critical",
-        "Critical Only",
-        "Never"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 325
-    },
-    {
-      "key": "dnd_allow_critical",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 326
-    },
-    {
-      "key": "screensaver_brightness",
-      "domain": "number",
-      "default": 0,
-      "options": [],
-      "min": 0,
-      "max": 100,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 327
-    },
-    {
-      "key": "wallpaper_scrim",
-      "domain": "select",
-      "default": "Medium",
-      "options": [
-        "Light",
-        "Medium",
-        "Dark"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 328
-    },
-    {
-      "key": "calendar_default_tab",
-      "domain": "select",
-      "default": "Overview",
-      "options": [
-        "Overview",
-        "Day",
-        "Week",
-        "Month"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 329
-    },
-    {
-      "key": "music_default_tab",
-      "domain": "select",
-      "default": "Now Playing",
-      "options": [
-        "Now Playing",
-        "Library",
-        "Queue"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 330
-    },
-    {
-      "key": "camera_hud_timeout",
-      "domain": "select",
-      "default": "6s",
-      "options": [
-        "3s",
-        "6s",
-        "10s",
-        "Always On"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 331
-    },
-    {
-      "key": "show_clock_seconds",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 332
-    },
-    {
-      "key": "ww_cutoff_okay_nabu",
-      "domain": "number",
-      "default": 230,
-      "options": [],
-      "min": 77,
-      "max": 254,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 333
-    },
-    {
-      "key": "ww_cutoff_hey_jarvis",
-      "domain": "number",
-      "default": 251,
-      "options": [],
-      "min": 77,
-      "max": 254,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 334
-    },
-    {
-      "key": "ww_cutoff_hey_mycroft",
-      "domain": "number",
-      "default": 254,
-      "options": [],
-      "min": 77,
-      "max": 254,
-      "step": 1,
-      "capability": "always",
-      "tlv_id": 335
-    },
-    {
-      "key": "screensaver_clock_face",
-      "domain": "select",
-      "default": "Match Clock Face",
-      "options": [
-        "Match Clock Face",
-        "Minimal Digital",
-        "Split-Flap",
-        "Hybrid Ring",
-        "Chronograph",
-        "Poster Stack",
-        "Nixie Tube",
-        "Word Clock",
-        "Live Weather"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 336
-    },
-    {
-      "key": "clock_show_weather",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 337
-    },
-    {
-      "key": "clock_show_alarm",
-      "domain": "switch",
-      "default": true,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 338
-    },
-    {
-      "key": "nav_bar_overflow",
-      "domain": "select",
-      "default": "Scrollable",
-      "options": [
-        "Scrollable",
-        "More Menu"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 339
-    },
-    {
-      "key": "screensaver_camera_layout",
-      "domain": "select",
-      "default": "Grid",
-      "options": [
-        "Grid",
-        "Single"
-      ],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 340
-    },
-    {
-      "key": "screensaver_camera_clock",
-      "domain": "switch",
-      "default": false,
-      "options": [],
-      "min": null,
-      "max": null,
-      "step": null,
-      "capability": "always",
-      "tlv_id": 341
+      "id": "wall_panels",
+      "name": "Wall & Desk Panels",
+      "description": "Stationary plugged-in panels with screen sleep off, wake word always on, and no hibernate.",
+      "prefs": {
+        "tap_to_wake": "single_tap",
+        "pickup_to_wake": "disabled",
+        "battery_screen_timeout": "never",
+        "docked_idle_timeout": "never",
+        "battery_hibernate_timeout": "disabled",
+        "screensaver_mode": "never",
+        "wake_word_mode": "always_on",
+        "ble_beacon_mode": "handheld_only"
+      },
+      "firmware_seed_prefs": {}
     }
   ]
 }

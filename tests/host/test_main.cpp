@@ -322,6 +322,8 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, ac.site_id);
   out += ",\"ambient_light_pct\":";
   out += std::to_string(static_cast<int>(ac.area_ambient_pct));
+  out += ",\"va_asset_url\":";
+  json_append_escaped(out, ac.va_asset_url);
   out += ",\"security_pin_policy\":";
   json_append_escaped(out, ac.security_pin_policy);
   const auto *active_al = hh.active_alarm();
@@ -407,6 +409,8 @@ std::string build_verify_wire_dump() {
   out += std::to_string(hh.area_climates.size());
   out += ",\"camera_count\":";
   out += std::to_string(cs.records.size());
+  out += ",\"camera_grid_url\":";
+  json_append_escaped(out, cs.camera_grid_url);
   out += ",\"doorbell_reply_count\":";
   out += std::to_string(cs.reply_phrases.size());
   out += ",\"intercom_call_state\":";

@@ -142,12 +142,12 @@ int TouchGestureEngine::fetch_music_browse_for_current_view_(const DeviceRuntime
   }
   const std::string_view alb_opt(pref_album_sort_order_cstr());
   const char *alb_sort =
-      (alb_opt == "Newest on Top") ? "year_desc" : ((alb_opt == "Oldest on Top") ? "year" : "name");
+      (alb_opt == "newest_on_top") ? "year_desc" : ((alb_opt == "oldest_on_top") ? "year" : "name");
   const std::string_view art_opt(pref_artist_album_sort_order_cstr());
   const char *art_sort =
-      (art_opt == "Alphabetical") ? "name" : ((art_opt == "Newest on Top") ? "year_desc" : "year");
+      (art_opt == "alphabetical") ? "name" : ((art_opt == "newest_on_top") ? "year_desc" : "year");
   const std::string_view pod_opt(pref_podcast_sort_order_cstr());
-  const char *pod_sort = (pod_opt == "Oldest on Top") ? "oldest" : "newest";
+  const char *pod_sort = (pod_opt == "oldest_on_top") ? "oldest" : "newest";
   const int psize = music_browse_page_size_for(rs.music.view, rs.music.drilldown, mode_s);
   return latter_core::emit_music_browse(
       mode_s, page, search_sv, rs.music.active_speaker_entity,
@@ -531,7 +531,7 @@ bool TouchGestureEngine::handle_tap_music_(
   auto &m = rs.music;
   auto &ms = media_state();
   const std::string spk = TouchGestureEngine::resolve_music_speaker_entity_(rs);
-  const bool always_vis = (rt_.select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "Always Visible");
+  const bool always_vis = (rt_.select_opt(PrefKey::MUSIC_OVERLAY_STYLE) == "always_visible");
   const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
 
   auto return_now_playing_dirty = [&]() {

@@ -63,14 +63,14 @@ void test_touch_hal_kinematic_gestures_and_d049_d050() {
   }
 
   {
-    (void)accept_screen_off_tap("Disabled", false, 900U);
-    LATTER_CHECK(accept_screen_off_tap("Single Tap", false, 1000U));
-    (void)accept_screen_off_tap("Disabled", false, 1900U);
-    LATTER_CHECK(!accept_screen_off_tap("Double Tap", false, 2000U));
-    LATTER_CHECK(!accept_screen_off_tap("Double Tap", false, 2020U));
-    LATTER_CHECK(accept_screen_off_tap("Double Tap", false, 2240U));
-    LATTER_CHECK(!accept_screen_off_tap("Docked Only", false, 5000U));
-    LATTER_CHECK(accept_screen_off_tap("Docked Only", true, 5100U));
+    (void)accept_screen_off_tap("disabled", false, 900U);
+    LATTER_CHECK(accept_screen_off_tap("single_tap", false, 1000U));
+    (void)accept_screen_off_tap("disabled", false, 1900U);
+    LATTER_CHECK(!accept_screen_off_tap("double_tap", false, 2000U));
+    LATTER_CHECK(!accept_screen_off_tap("double_tap", false, 2020U));
+    LATTER_CHECK(accept_screen_off_tap("double_tap", false, 2240U));
+    LATTER_CHECK(!accept_screen_off_tap("docked_only", false, 5000U));
+    LATTER_CHECK(accept_screen_off_tap("docked_only", true, 5100U));
   }
 }
 
@@ -93,18 +93,18 @@ void test_quick_actions_d074() {
   p.night_start_hour = 20U;
 
   p.bedtime_active = true;
-  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "Sun Synchronized"));
+  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "sun_synchronized"));
   LATTER_CHECK(resolve_active_brightness_target(p, "above_horizon", true, 12).kind == ActiveBrightnessTargetKind::BEDTIME);
 
   p.bedtime_active = false;
-  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "Disabled"));
+  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "disabled"));
   LATTER_CHECK(resolve_active_brightness_target(p, "above_horizon", true, 12).pct == 62U);
 
-  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "Sun Synchronized"));
+  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "sun_synchronized"));
   LATTER_CHECK(resolve_active_brightness_target(p, "above_horizon", true, 22).pct == 84U);
   LATTER_CHECK(resolve_active_brightness_target(p, "below_horizon", true, 13).pct == 28U);
 
-  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "Time Schedule"));
+  p.auto_brightness_mode = static_cast<uint8_t>(find_pref_option_index(kPrefOptsAutoBrightnessMode, "time_schedule"));
   LATTER_CHECK(resolve_active_brightness_target(p, "above_horizon", true, 6).kind == ActiveBrightnessTargetKind::NIGHT);
   LATTER_CHECK(resolve_active_brightness_target(p, "below_horizon", true, 12).kind == ActiveBrightnessTargetKind::DAY);
 
@@ -192,7 +192,7 @@ void test_time_app_world_clocks_alarms_and_horology() {
   auto &p = persisted_prefs();
   p = PersistedDevicePrefs{};
 
-  LATTER_CHECK(std::string_view(pref_home_clock_tap_cstr(p)) == "Time App");
+  LATTER_CHECK(std::string_view(pref_home_clock_tap_cstr(p)) == "time_app");
   LATTER_CHECK(!p.show_utc_clock);
   LATTER_CHECK(resolve_backdrop_mode(10, 0, true, true, false, true) == BackdropMode::CustomWallpaper);
   LATTER_CHECK(resolve_backdrop_mode(0, 0, true, true, false, true) == BackdropMode::SolidBlack);
@@ -1513,13 +1513,16 @@ void test_rotary_navigation_and_glass_style_display_setting() {
   };
   tap_region(glass_row, 6200U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Clear);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Clear")") != std::string::npos);
+  LATTER_CHECK(std::string_view(pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs))) == "Clear");
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"clear")") != std::string::npos);
   tap_region(glass_row, 6800U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Dark);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Dark")") != std::string::npos);
+  LATTER_CHECK(std::string_view(pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs))) == "Dark");
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"dark")") != std::string::npos);
   tap_region(glass_row, 7400U);
   LATTER_CHECK(prefs.glass_style_enum() == GlassStyle::Auto);
-  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"Auto")") != std::string::npos);
+  LATTER_CHECK(std::string_view(pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs))) == "Auto");
+  LATTER_CHECK(build_hello_dirty_prefs(prefs).find(R"("glass_style":"auto")") != std::string::npos);
 
   // Chevron pagination reaches every viewport-solved Display page cleanly (6 rows total when Saver Mode != Never)
   rs.nav.display_menu_page = 1;
@@ -1731,7 +1734,7 @@ void test_home_screen_customizability_and_settings() {
 
   std::vector<uint16_t> fb(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H), 0U);
   Rgb565Surface surf = bind_host_surface(fb.data(), SCREEN_W, SCREEN_H, 1);
-  auto render_home = [&](uint32_t now_ms, const char *sim_opt = "Live (Home Assistant)") {
+  auto render_home = [&](uint32_t now_ms, const char *sim_opt = "live") {
     UiFrameContext ctx{};
     ctx.now_ms = now_ms;
     ctx.cx = SCREEN_CX;
@@ -1826,7 +1829,7 @@ void test_home_screen_customizability_and_settings() {
   prefs.weather_background = true;
   prefs.home_sun = true;
   prefs.home_moon = true;
-  render_home(2300U, "Windy (Day)");
+  render_home(2300U, "windy_day");
   const HitRegion *orb_hit = frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN);
   LATTER_CHECK(orb_hit != nullptr && orb_hit->param == 0);
   eng.on_touch_down(orb_hit->cx(), orb_hit->cy(), 2400U);
@@ -1837,7 +1840,7 @@ void test_home_screen_customizability_and_settings() {
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
   ws.sun_state = "above_horizon";  // Real day
-  render_home(2600U, "Windy (Night)");
+  render_home(2600U, "windy_night");
   orb_hit = frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN);
   LATTER_CHECK(orb_hit != nullptr && orb_hit->param == 1);
   eng.on_touch_down(orb_hit->cx(), orb_hit->cy(), 2700U);
@@ -1848,7 +1851,7 @@ void test_home_screen_customizability_and_settings() {
   // Right-edge tap on Moon orb still routes to Weather -> Moon, never leaking into HOME_TIME_READOUT.
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
-  render_home(3100U, "Windy (Night)");
+  render_home(3100U, "windy_night");
   orb_hit = frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN);
   LATTER_CHECK(orb_hit != nullptr && orb_hit->param == 1);
   eng.on_touch_down(orb_hit->cx() + layout().celestial_r - 3, orb_hit->cy(), 3200U);
@@ -1859,7 +1862,7 @@ void test_home_screen_customizability_and_settings() {
   // Pouring / Heavy Rain (Day & Night) hide celestial orb and omit HOME_QUICK_BTN.
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
-  for (const char *pour_opt : {"Pouring / Heavy Rain (Day)", "Pouring / Heavy Rain (Night)"}) {
+  for (const char *pour_opt : {"pouring_day", "pouring_night"}) {
     render_home(3400U, pour_opt);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::HOME_QUICK_BTN) == nullptr);
   }
@@ -2798,7 +2801,7 @@ void test_music_assistant_audit_behaviors() {
   rs.music.loaded_art_url.clear();
   prefs.album_art_style = 3U;  // "None"
   prefs.music_auto_open = 1U;  // "Lyrics"
-  LATTER_CHECK(std::string_view(pref_album_art_style_cstr(prefs)) == "None");
+  LATTER_CHECK(std::string_view(pref_album_art_style_cstr(prefs)) == "none");
   rs.nav.gui_page = PageId::HOME;
   const auto ao_res = try_auto_open_music_on_playback_start(
       rs, ms, prefs, /*now_ms=*/200U, /*pin_pad_open=*/false,
@@ -3052,7 +3055,7 @@ void test_app_architecture_unification_d101() {
   // AREA unassigned anchor-root picker edge case
   prefs.home_screen_enabled = false;
   prefs.start_screen = static_cast<uint8_t>(
-      find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "Area Controls"));
+      find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "area_controls"));
   rs.nav.gui_page = PageId::AREA;
   rs.area.active_area_id.clear();
   rs.nav.area_subpage = AreaSubpage::PICKER;
@@ -3403,7 +3406,7 @@ void test_security_touch_and_compositor() {
     rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
     uint32_t eff = 0U;
     LATTER_CHECK(parse_proto_device_prefs_payload(
-        build_proto_kv_packet(1U, 1U, {{"prefs_seq", "5"}, {"settings_access_policy", "Studio Only"}}),
+        build_proto_kv_packet(1U, 1U, {{"prefs_seq", "5"}, {"settings_access_policy", "studio_only"}}),
         eff, 1000U));
     LATTER_CHECK(rs.nav.gui_page == PageId::HOME && rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD);
     LATTER_CHECK(rs.nav.ui_dirty_full);
@@ -4212,7 +4215,7 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
   //    across subsequent frames while active_points > 0, and must clear cleanly on release (count == 0).
   {
     auto &prefs = persisted_prefs();
-    prefs.tap_to_wake = static_cast<uint8_t>(find_pref_option_index(kPrefOptsTapToWake, "Disabled"));
+    prefs.tap_to_wake = static_cast<uint8_t>(find_pref_option_index(kPrefOptsTapToWake, "disabled"));
     rs.nav.display_power_state = 2;
     eng.runtime().panel_is_on = false;
     reset_test_spies();

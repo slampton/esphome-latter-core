@@ -266,9 +266,9 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int16_t rparam = static_cast<int16_t>(rid);
         switch (rid) {
           case SysDisplayRowId::AUTO_BRIGHT: {
-            const char *ab_s = (ctx.auto_brightness_opt == "Sun Synchronized") ? "Sun"
-                               : ((ctx.auto_brightness_opt == "Time Schedule") ? "Sched"
-                               : ((ctx.auto_brightness_opt == "Ambient Light") ? "Ambient" : "Off"));
+            const char *ab_s = (ctx.auto_brightness_opt == "sun_synchronized") ? "Sun"
+                               : ((ctx.auto_brightness_opt == "time_schedule") ? "Sched"
+                               : ((ctx.auto_brightness_opt == "ambient_light") ? "Ambient" : "Off"));
             std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
@@ -285,7 +285,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
           case SysDisplayRowId::COLOR: {
-            std::snprintf(buf, sizeof(buf), "Color: %s", ctx.accent_color_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Color: %s",
+                          pref_option_label_cstr(PrefKey::ACCENT_COLOR, ctx.accent_color_opt.c_str()));
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             const int swatch_x = ly.sys_color_swatch_x();
             const int sw_r = dp_px(9);
@@ -299,30 +300,34 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
           case SysDisplayRowId::GLASS_STYLE: {
-            const char *glass_lbl = ctx.glass_style_opt.empty()
-                                        ? pref_glass_style_cstr(prefs)
-                                        : ctx.glass_style_opt.c_str();
+            const char *gs_wire = ctx.glass_style_opt.empty()
+                                      ? pref_glass_style_cstr(prefs)
+                                      : ctx.glass_style_opt.c_str();
+            const char *glass_lbl = pref_option_label_cstr(PrefKey::GLASS_STYLE, gs_wire);
             std::snprintf(buf, sizeof(buf), "Glass Style: %s", glass_lbl);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_MODE: {
-            const char *short_m = (ctx.screensaver_mode_opt == "Docked Only") ? "Docked"
-                                                                              : ctx.screensaver_mode_opt.c_str();
+            const char *short_m = (ctx.screensaver_mode_opt == "docked_only")
+                                      ? "Docked"
+                                      : pref_option_label_cstr(PrefKey::SCREENSAVER_MODE,
+                                                               ctx.screensaver_mode_opt.c_str());
             std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_STYLE: {
-            const char *short_s = ctx.screensaver_style_opt.c_str();
-            if (ctx.screensaver_style_opt == "Clock Face") short_s = "Clock";
-            else if (ctx.screensaver_style_opt == "Photo Frame") short_s = "Photo";
-            else if (ctx.screensaver_style_opt == "Camera View") short_s = "Camera";
-            else if (ctx.screensaver_style_opt == "Digital Rain") short_s = "Matrix";
-            else if (ctx.screensaver_style_opt == "Bioluminescent Reef") short_s = "Reef";
-            else if (ctx.screensaver_style_opt == "Orbital Orrery") short_s = "Orrery";
-            else if (ctx.screensaver_style_opt == "Prism Silk") short_s = "Silk";
-            else if (ctx.screensaver_style_opt == "Rain on Glass") short_s = "Glass";
+            const char *short_s = pref_option_label_cstr(PrefKey::SCREENSAVER_STYLE,
+                                                         ctx.screensaver_style_opt.c_str());
+            if (ctx.screensaver_style_opt == "clock_face") short_s = "Clock";
+            else if (ctx.screensaver_style_opt == "photo_frame") short_s = "Photo";
+            else if (ctx.screensaver_style_opt == "camera_view") short_s = "Camera";
+            else if (ctx.screensaver_style_opt == "digital_rain") short_s = "Matrix";
+            else if (ctx.screensaver_style_opt == "bioluminescent_reef") short_s = "Reef";
+            else if (ctx.screensaver_style_opt == "orbital_orrery") short_s = "Orrery";
+            else if (ctx.screensaver_style_opt == "prism_silk") short_s = "Silk";
+            else if (ctx.screensaver_style_opt == "rain_on_glass") short_s = "Glass";
             std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
@@ -370,13 +375,13 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           case SysInterfaceRowId::CLOCK_FACE: {
             const char *face_lbl = "Minimal";
-            if (ctx.clock_face_style_opt == "Split-Flap") face_lbl = "Flap";
-            else if (ctx.clock_face_style_opt == "Hybrid Ring") face_lbl = "Hybrid";
-            else if (ctx.clock_face_style_opt == "Chronograph") face_lbl = "Chrono";
-            else if (ctx.clock_face_style_opt == "Poster Stack") face_lbl = "Poster";
-            else if (ctx.clock_face_style_opt == "Nixie Tube") face_lbl = "Nixie";
-            else if (ctx.clock_face_style_opt == "Word Clock") face_lbl = "Words";
-            else if (ctx.clock_face_style_opt == "Live Weather") face_lbl = "Weather";
+            if (ctx.clock_face_style_opt == "split_flap") face_lbl = "Flap";
+            else if (ctx.clock_face_style_opt == "hybrid_ring") face_lbl = "Hybrid";
+            else if (ctx.clock_face_style_opt == "chronograph") face_lbl = "Chrono";
+            else if (ctx.clock_face_style_opt == "poster_stack") face_lbl = "Poster";
+            else if (ctx.clock_face_style_opt == "nixie_tube") face_lbl = "Nixie";
+            else if (ctx.clock_face_style_opt == "word_clock") face_lbl = "Words";
+            else if (ctx.clock_face_style_opt == "live_weather") face_lbl = "Weather";
             std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
@@ -385,7 +390,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             draw_toggle_card_y(y, "Weather Sky", ctx.home_weather_bg, row_slot, static_cast<int>(rid));
             break;
           case SysInterfaceRowId::MUSIC_AUTO_OPEN:
-            std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s", ctx.music_auto_open_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s",
+                          pref_option_label_cstr(PrefKey::MUSIC_AUTO_OPEN, ctx.music_auto_open_opt.c_str()));
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
@@ -410,7 +416,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_page_header(it, cx, "AUDIO", font_small);
     SysAudioRowId a_rows[4]{};
     const int row_cnt = collect_system_audio_rows(a_rows);
-    const bool ww_en = (ctx.va_wake_word_mode_opt != "Disabled");
+    const bool ww_en = (ctx.va_wake_word_mode_opt != "disabled");
     for (int i = 0; i < row_cnt; ++i) {
       const int y = ly.list_row_y(i);
       const SysAudioRowId rid = a_rows[i];
@@ -418,7 +424,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       const uint16_t wid = static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + i);
       switch (rid) {
         case SysAudioRowId::WAKE_MODE:
-          std::snprintf(buf, sizeof(buf), "Wake Mode: %s", ctx.va_wake_word_mode_opt.c_str());
+          std::snprintf(buf, sizeof(buf), "Wake Mode: %s",
+                        pref_option_label_cstr(PrefKey::WAKE_WORD_MODE, ctx.va_wake_word_mode_opt.c_str()));
           draw_cycle_card_y(y, buf, true, wid, kHitTap, rparam);
           break;
         case SysAudioRowId::WAKE_WORD:
@@ -464,26 +471,35 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int16_t rparam = static_cast<int16_t>(rid);
         switch (rid) {
           case SysPowerRowId::PICKUP_WAKE:
-            std::snprintf(buf, sizeof(buf), "Pickup Wake: %s", ctx.pickup_wake_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Pickup Wake: %s",
+                          pref_option_label_cstr(PrefKey::PICKUP_TO_WAKE, ctx.pickup_wake_opt.c_str()));
             break;
           case SysPowerRowId::TAP_WAKE:
-            std::snprintf(buf, sizeof(buf), "Tap Wake: %s", ctx.tap_wake_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Tap Wake: %s",
+                          pref_option_label_cstr(PrefKey::TAP_TO_WAKE, ctx.tap_wake_opt.c_str()));
             break;
           case SysPowerRowId::BATTERY_TIMEOUT:
-            std::snprintf(buf, sizeof(buf), "Battery Timeout: %s", ctx.display_off_timeout_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Battery Timeout: %s",
+                          pref_option_label_cstr(PrefKey::BATTERY_SCREEN_TIMEOUT,
+                                                 ctx.display_off_timeout_opt.c_str()));
             break;
-          case SysPowerRowId::DOCKED_TIMEOUT:
+          case SysPowerRowId::DOCKED_TIMEOUT: {
+            const char *dt_lbl = pref_option_label_cstr(PrefKey::DOCKED_IDLE_TIMEOUT,
+                                                        ctx.screensaver_docked_timeout_opt.c_str());
 #if LATTER_IS_STATIONARY
-            std::snprintf(buf, sizeof(buf), "Idle Timeout: %s", ctx.screensaver_docked_timeout_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Idle Timeout: %s", dt_lbl);
 #else
-            std::snprintf(buf, sizeof(buf), "Docked Timeout: %s", ctx.screensaver_docked_timeout_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Docked Timeout: %s", dt_lbl);
 #endif
             break;
+          }
           case SysPowerRowId::HIBERNATE:
-            std::snprintf(buf, sizeof(buf), "Hibernate: %s", ctx.hibernate_timeout_opt.c_str());
+            std::snprintf(buf, sizeof(buf), "Hibernate: %s",
+                          pref_option_label_cstr(PrefKey::BATTERY_HIBERNATE_TIMEOUT,
+                                                 ctx.hibernate_timeout_opt.c_str()));
             break;
           case SysPowerRowId::BEDTIME_SCREEN: {
-            const char *short_bt = (ctx.bedtime_display_opt == "Ambient Clock") ? "Clock" : "Off";
+            const char *short_bt = (ctx.bedtime_display_opt == "ambient_clock") ? "Clock" : "Off";
             std::snprintf(buf, sizeof(buf), "Bedtime Screen: %s", short_bt);
             break;
           }
@@ -504,7 +520,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_page_header(it, cx, "PRESENCE", font_small);
     draw_toggle_card_y(ly.list_row_y(0), "BLE Tracking", ctx.ble_active, 0, 0);
 #if LATTER_HAS_BATTERY
-    std::snprintf(buf, sizeof(buf), "Beacon Mode: %s", pref_ble_beacon_mode_cstr(prefs));
+    std::snprintf(buf, sizeof(buf), "Beacon Mode: %s",
+                  pref_option_label_cstr(PrefKey::BLE_BEACON_MODE, pref_ble_beacon_mode_cstr(prefs)));
     draw_cycle_card_y(ly.list_row_y(1), buf, ctx.ble_active,
                       ctx.ble_active ? static_cast<uint16_t>(WidgetId::SYS_TOGGLE_ROW + 1) : WidgetId::NONE,
                       kHitTap, 1);

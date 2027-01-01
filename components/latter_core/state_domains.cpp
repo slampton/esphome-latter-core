@@ -351,6 +351,7 @@ uint64_t hash_cameras_catalog(const CamerasState &st) noexcept {
   uint64_t h = kFnv1a64Offset;
   h = fnv1a_64_mix(h, st.camera_snapshot_url);
   h = fnv1a_64_mix(h, st.camera_stream_url);
+  h = fnv1a_64_mix(h, st.camera_grid_url);
   h = fnv1a_64_mix(h, st.screensaver_cameras);
   for (const auto &c : st.records) {
     h = fnv1a_64_mix(h, c.entity_id);
@@ -464,6 +465,7 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
 
   const std::string prev_area_id = st.area_id;
   std::string area_id, area_name, ble_proxy, avail_doms, area_icon, area_ambient;
+  int8_t area_ambient_pct = -1;
   float area_temp = NAN, area_hum = NAN;
   int lights_on = 0, covers_open = 0;
   std::string_view climates_raw;
@@ -500,7 +502,41 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
     } else if (key == "area_icon") {
       ok = cur.read_string_or_null(area_icon);
     } else if (key == "area_ambient_light") {
-      ok = cur.read_string_or_null(area_ambient);
+      if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+        area_ambient.clear();
+        area_ambient_pct = -1;
+      } else if (cur.peek_type() == JsonType::Object) {
+        JsonObjectIter amb_obj{};
+        ok = cur.enter_object(amb_obj);
+        int raw_pct = -1;
+        bool has_pct = false;
+        std::string lux_str, amb_key_scratch;
+        std::string_view amb_key;
+        while (ok && cur.next_key(amb_obj, amb_key, amb_key_scratch)) {
+          if (amb_key == "pct") {
+            ok = cur.read_int(raw_pct);
+            has_pct = ok;
+          } else if (amb_key == "lux") {
+            ok = cur.read_string_or_null(lux_str);
+          } else {
+            ok = cur.skip_value();
+          }
+        }
+        if (ok) {
+          if (has_pct && raw_pct >= 0 && raw_pct <= 100) {
+            area_ambient_pct = static_cast<int8_t>(raw_pct);
+            area_ambient = std::to_string(raw_pct);
+            area_ambient.push_back(':');
+            area_ambient.append(lux_str);
+          } else {
+            area_ambient.clear();
+            area_ambient_pct = -1;
+          }
+        }
+      } else {
+        ok = false;
+      }
     } else {
       ok = cur.skip_value();
     }
@@ -563,7 +599,7 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
   }
   st.area_icon = std::move(area_icon);
   st.area_ambient_light = std::move(area_ambient);
-  parse_area_ambient_light(st.area_ambient_light, st.area_ambient_pct);
+  st.area_ambient_pct = area_ambient_pct;
   return true;
 }
 
@@ -576,7 +612,7 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
   }
   if (!is_newer_epoch_rev(st.media_epoch, st.media_rev, epoch, rev)) return false;
 
-  std::string wp_url, ss_url;
+  std::string wp_url, ss_url, va_url;
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return false;
@@ -588,6 +624,8 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
       ok = cur.read_string_or_null(wp_url);
     } else if (key == "screensaver_photo_url") {
       ok = cur.read_string_or_null(ss_url);
+    } else if (key == "va_asset_url") {
+      ok = cur.read_string_or_null(va_url);
     } else {
       ok = cur.skip_value();
     }
@@ -601,6 +639,7 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
   }
   st.wallpaper_url = std::move(wp_url);
   st.screensaver_photo_url = std::move(ss_url);
+  st.va_asset_url = std::move(va_url);
   return true;
 }
 
@@ -880,7 +919,7 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
     if (!cur.ok()) return false;
   }
 
-  if (cat_rev != 0U && (hub.catalog_epoch != epoch || hub.catalog_rev != cat_rev)) {
+  if (cat_rev == 0U || hub.catalog_epoch != epoch || hub.catalog_rev != cat_rev) {
     return false;
   }
   hub.live_epoch = epoch;
@@ -904,9 +943,7 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
 
   if (hub_edit_guard) {
     if (is_alarm_entity_target(hub.local_edit_entity)) {
-      const AlarmPanelItem *ap = (hub.local_edit_entity == "home_hub.alarm")
-                                     ? hub.active_alarm()
-                                     : hub.find_alarm_by_id(hub.local_edit_entity);
+      const AlarmPanelItem *ap = hub.find_alarm_by_id(hub.local_edit_entity);
       if (ap != nullptr && !ap->state.empty()) {
         saved_alarm_opt = true;
         saved_alarm_ent = ap->entity_id;
@@ -1127,7 +1164,7 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   if (epoch == st.catalog_epoch && rev <= st.catalog_rev) return false;
 
   int raw_cidx = -1, raw_ccnt = 0;
-  std::string snap_url, stream_url, ss_cams;
+  std::string snap_url, stream_url, grid_url, ss_cams;
   std::string_view cams_raw, replies_raw;
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
@@ -1144,12 +1181,23 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
       ok = cur.read_string_or_null(snap_url);
     } else if (key == "camera_stream_url") {
       ok = cur.read_string_or_null(stream_url);
+    } else if (key == "camera_grid_url") {
+      ok = cur.read_string_or_null(grid_url);
     } else if (key == "cameras_summary") {
       ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(cams_raw) : cur.skip_value();
     } else if (key == "doorbell_reply_phrases") {
       ok = (cur.peek_type() == JsonType::Array) ? cur.read_raw_value(replies_raw) : cur.skip_value();
     } else if (key == "screensaver_cameras") {
-      ok = cur.read_string_or_null(ss_cams);
+      if (cur.peek_type() == JsonType::Object) {
+        std::string_view ss_cams_raw;
+        ok = cur.read_raw_value(ss_cams_raw);
+        if (ok) ss_cams.assign(ss_cams_raw.data(), ss_cams_raw.size());
+      } else if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+        ss_cams.clear();
+      } else {
+        ok = false;
+      }
     } else {
       ok = cur.skip_value();
     }
@@ -1174,6 +1222,7 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
     st.stage_next_chunk = 1U;
     st.stage_snapshot_url = std::move(snap_url);
     st.stage_stream_url = std::move(stream_url);
+    st.stage_grid_url = std::move(grid_url);
     st.stage_screensaver_cameras = std::move(ss_cams);
     (void)parse_doorbell_reply_phrases(replies_raw, st.stage_reply_phrases, /*include_defaults=*/false);
   } else {
@@ -1195,6 +1244,7 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   st.cold_has_cameras = false;
   st.camera_snapshot_url = std::move(st.stage_snapshot_url);
   st.camera_stream_url = std::move(st.stage_stream_url);
+  st.camera_grid_url = std::move(st.stage_grid_url);
   st.screensaver_cameras = std::move(st.stage_screensaver_cameras);
   st.records = std::move(st.stage_records);
   st.reply_phrases = std::move(st.stage_reply_phrases);
@@ -1664,7 +1714,7 @@ bool parse_proto_remote_live_payload(std::string_view payload, RemoteState &st) 
   }
   if (!cur.ok()) return false;
 
-  if (cat_rev != 0U && (st.catalog_epoch != epoch || st.catalog_rev != cat_rev)) {
+  if (cat_rev == 0U || st.catalog_epoch != epoch || st.catalog_rev != cat_rev) {
     return false;
   }
   st.live_epoch = epoch;

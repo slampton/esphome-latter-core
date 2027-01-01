@@ -817,21 +817,21 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
   }
   s_last_va_profile_hash = prof_h;
 
-  if (profile_opt == "Reticle") {
+  if (profile_opt == "reticle") {
     render_va_reticle(it, vc);
-  } else if (profile_opt == "Filament") {
+  } else if (profile_opt == "filament") {
     render_va_filament(it, vc);
-  } else if (profile_opt == "Mirage") {
+  } else if (profile_opt == "mirage") {
     render_va_mirage(it, vc);
-  } else if (profile_opt == "Ridge") {
+  } else if (profile_opt == "ridge") {
     render_va_ridge(it, vc);
-  } else if (profile_opt == "Rim Aura") {
+  } else if (profile_opt == "rim_aura") {
     render_va_rim_aura(it, vc);
-  } else if (profile_opt == "Solaris") {
+  } else if (profile_opt == "solaris") {
     render_va_solaris(it, vc);
-  } else if (profile_opt == "Bloom") {
+  } else if (profile_opt == "bloom") {
     render_va_bloom(it, vc);
-  } else if (profile_opt == "Jazzy") {
+  } else if (profile_opt == "jazzy") {
     render_va_jazzy(it, vc);
   } else {
     render_va_nebula(it, vc);

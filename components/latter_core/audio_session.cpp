@@ -847,11 +847,11 @@ namespace {
 
 uint8_t map_ww_cutoff(std::string_view opt, uint8_t low_c, uint8_t med_c, uint8_t high_c,
                       uint8_t custom_c) noexcept {
-  if (opt == "Custom") {
+  if (opt == "custom") {
     return std::clamp<uint8_t>(custom_c, kMinWakeWordCutoff, kMaxWakeWordCutoff);
   }
-  if (opt == "Slightly sensitive") return low_c;
-  if (opt == "Very sensitive") return high_c;
+  if (opt == "slightly_sensitive") return low_c;
+  if (opt == "very_sensitive") return high_c;
   return med_c;
 }
 
@@ -936,7 +936,7 @@ bool should_audio_codecs_standby(bool usb_connected, bool local_audio_busy) noex
   const auto &p = persisted_prefs();
   if (p.bedtime_active && p.bedtime_mute_wake_word) return true;
   const std::string_view ww_mode = pref_wake_word_mode_cstr(p);
-  const bool ww_active = (ww_mode == "Always On") || (ww_mode == "Docked Only" && usb_connected);
+  const bool ww_active = (ww_mode == "always_on") || (ww_mode == "docked_only" && usb_connected);
   return !ww_active;
 }
 

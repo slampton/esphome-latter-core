@@ -5,6 +5,7 @@
 // (include/state/state_alerts_intercom.h)
 // ==============================================================================
 
+#include "latter_json.h"
 #include "state/state_common.h"
 #include "state/state_prefs.h"
 #include "state/state_areas.h"
@@ -392,12 +393,14 @@ struct CamerasState {
   uint16_t stage_chunk_count = 0;
   std::string stage_snapshot_url = "";
   std::string stage_stream_url = "";
+  std::string stage_grid_url = "";
   std::string stage_screensaver_cameras = "";
   std::vector<CameraRecord> stage_records{};
   std::vector<std::string> stage_reply_phrases{};
 
   std::string camera_snapshot_url = "";
   std::string camera_stream_url = "";
+  std::string camera_grid_url = "";
   std::string screensaver_cameras = "";
   std::vector<CameraRecord> records{};
   std::vector<std::string> reply_phrases{};
@@ -410,6 +413,7 @@ struct CamerasState {
     stage_chunk_count = 0U;
     stage_snapshot_url.clear();
     stage_stream_url.clear();
+    stage_grid_url.clear();
     stage_screensaver_cameras.clear();
     stage_records.clear();
     stage_reply_phrases.clear();
@@ -776,16 +780,12 @@ inline std::string build_camera_single_stream_url(std::string_view base_stream_u
   return out;
 }
 
-inline std::string build_camera_grid_stream_url(std::string_view base_stream_url,
+inline std::string build_camera_grid_stream_url(std::string_view base_grid_url,
                                                 const std::string *entities, int count,
                                                 uint16_t w, uint16_t h, uint8_t fps,
                                                 bool fill = false) {
-  if (base_stream_url.empty() || entities == nullptr || count <= 0) return "";
-  std::string base = strip_query_param(base_stream_url, "entity_id");
-  const size_t pos = base.find("/camera_stream/");
-  if (pos != std::string::npos) {
-    base.replace(pos, 15U, "/camera_grid/");
-  }
+  if (base_grid_url.empty() || entities == nullptr || count <= 0) return "";
+  std::string base = strip_query_param(base_grid_url, "entity_id");
   std::string cams_csv;
   const int lim = std::min(count, 4);
   for (int i = 0; i < lim; ++i) {
@@ -808,11 +808,11 @@ inline std::string build_camera_grid_stream_url(std::string_view base_stream_url
   return base;
 }
 
-inline std::string build_camera_grid_snapshot_url(std::string_view base_stream_url,
+inline std::string build_camera_grid_snapshot_url(std::string_view base_grid_url,
                                                   const std::string *entities, int count,
                                                   uint16_t w, uint16_t h, bool fill,
                                                   uint32_t ts_ms) {
-  std::string url = build_camera_grid_stream_url(base_stream_url, entities, count, w, h, 1U, fill);
+  std::string url = build_camera_grid_stream_url(base_grid_url, entities, count, w, h, 1U, fill);
   if (url.empty()) return "";
   url.append("&single_frame=1&v=");
   url.append(std::to_string(ts_ms));
@@ -860,40 +860,69 @@ inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
     return out;
   }
 
-  std::string_view single_spec{};
-  std::string_view grid_csv{};
-  const size_t bar = screensaver_cameras_wire.find('|');
-  if (bar == std::string_view::npos) {
-    single_spec = trim_ascii_ws(screensaver_cameras_wire);
-  } else {
-    single_spec = trim_ascii_ws(screensaver_cameras_wire.substr(0, bar));
-    grid_csv = trim_ascii_ws(screensaver_cameras_wire.substr(bar + 1U));
-  }
-
-  if (layout_idx == static_cast<uint8_t>(ScreensaverCameraLayout::Grid)) {
-    if (!grid_csv.empty()) {
-      size_t pos = 0U;
-      while (pos <= grid_csv.size() && out.count < 4) {
-        const size_t comma = grid_csv.find(',', pos);
-        const std::string_view seg = trim_ascii_ws(
-            (comma == std::string_view::npos) ? grid_csv.substr(pos)
-                                              : grid_csv.substr(pos, comma - pos));
-        if (!seg.empty() && find_camera_index_by_entity(cams, cam_cnt, seg) >= 0) {
-          bool dup = false;
-          for (int i = 0; i < out.count; ++i) {
-            if (out.entity_ids[i] == seg) {
-              dup = true;
-              break;
+  const bool want_grid = (layout_idx == static_cast<uint8_t>(ScreensaverCameraLayout::Grid));
+  std::string single_raw;
+  const std::string_view wire_trimmed = trim_ascii_ws(screensaver_cameras_wire);
+  if (!wire_trimmed.empty()) {
+    JsonCursor cur(wire_trimmed);
+    JsonObjectIter obj{};
+    bool parse_ok = cur.enter_object(obj);
+    if (parse_ok) {
+      std::string_view key;
+      std::string key_scratch;
+      while (cur.next_key(obj, key, key_scratch)) {
+        bool ok = true;
+        if (key == "single") {
+          ok = cur.read_string_or_null(single_raw);
+        } else if (key == "grid") {
+          if (cur.peek_type() == JsonType::Array) {
+            JsonArrayIter arr{};
+            ok = cur.enter_array(arr);
+            while (ok && cur.next_elem(arr)) {
+              std::string item;
+              if (!cur.read_string_or_null(item)) {
+                ok = false;
+                break;
+              }
+              if (want_grid && out.count < 4) {
+                const std::string_view seg = trim_ascii_ws(item);
+                if (!seg.empty() && find_camera_index_by_entity(cams, cam_cnt, seg) >= 0) {
+                  bool dup = false;
+                  for (int i = 0; i < out.count; ++i) {
+                    if (out.entity_ids[i] == seg) {
+                      dup = true;
+                      break;
+                    }
+                  }
+                  if (!dup) {
+                    out.entity_ids[out.count++] = std::string(seg);
+                  }
+                }
+              }
             }
+          } else if (cur.peek_type() == JsonType::Null) {
+            ok = cur.read_null();
+          } else {
+            ok = false;
           }
-          if (!dup) {
-            out.entity_ids[out.count++] = std::string(seg);
-          }
+        } else {
+          ok = cur.skip_value();
         }
-        if (comma == std::string_view::npos) break;
-        pos = comma + 1U;
+        if (!ok) {
+          parse_ok = false;
+          break;
+        }
       }
+      if (!cur.ok()) parse_ok = false;
     }
+    if (!parse_ok) {
+      single_raw.clear();
+      out.count = 0;
+    }
+  }
+  const std::string_view single_spec = trim_ascii_ws(single_raw);
+
+  if (want_grid) {
     if (out.count == 0) {
       const int lim = std::min(4, cam_cnt);
       for (int i = 0; i < lim; ++i) {

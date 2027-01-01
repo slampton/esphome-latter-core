@@ -1590,25 +1590,25 @@ bool is_night_meteor_active(uint32_t now_ms) {
 }  // namespace
 
 void resolve_weather_sim_view(std::string_view sim_opt, std::string_view &cond, bool &is_night) noexcept {
-  if (sim_opt.empty() || sim_opt == "Live (Home Assistant)") return;
-  if (sim_opt == "Clear Night") { cond = "clear-night"; is_night = true; }
-  else if (sim_opt == "Sunny / Clear Day") { cond = "sunny"; is_night = false; }
-  else if (sim_opt == "Partly Cloudy (Day)") { cond = "partlycloudy"; is_night = false; }
-  else if (sim_opt == "Partly Cloudy (Night)") { cond = "partlycloudy"; is_night = true; }
-  else if (sim_opt == "Cloudy / Overcast (Day)") { cond = "cloudy"; is_night = false; }
-  else if (sim_opt == "Cloudy / Overcast (Night)") { cond = "cloudy"; is_night = true; }
-  else if (sim_opt == "Fog / Mist (Day)") { cond = "fog"; is_night = false; }
-  else if (sim_opt == "Fog / Mist (Night)") { cond = "fog"; is_night = true; }
-  else if (sim_opt == "Rainy (Day)") { cond = "rainy"; is_night = false; }
-  else if (sim_opt == "Rainy (Night)") { cond = "rainy"; is_night = true; }
-  else if (sim_opt == "Pouring / Heavy Rain (Day)") { cond = "pouring"; is_night = false; }
-  else if (sim_opt == "Pouring / Heavy Rain (Night)") { cond = "pouring"; is_night = true; }
-  else if (sim_opt == "Snow (Day)") { cond = "snowy"; is_night = false; }
-  else if (sim_opt == "Snow (Night)") { cond = "snowy"; is_night = true; }
-  else if (sim_opt == "Thunderstorm (Day)") { cond = "lightning-rainy"; is_night = false; }
-  else if (sim_opt == "Thunderstorm (Night)") { cond = "lightning-rainy"; is_night = true; }
-  else if (sim_opt == "Windy (Day)") { cond = "windy"; is_night = false; }
-  else if (sim_opt == "Windy (Night)") { cond = "windy"; is_night = true; }
+  if (sim_opt.empty() || sim_opt == "live") return;
+  if (sim_opt == "clear_night") { cond = "clear-night"; is_night = true; }
+  else if (sim_opt == "sunny_day") { cond = "sunny"; is_night = false; }
+  else if (sim_opt == "partly_cloudy_day") { cond = "partlycloudy"; is_night = false; }
+  else if (sim_opt == "partly_cloudy_night") { cond = "partlycloudy"; is_night = true; }
+  else if (sim_opt == "cloudy_day") { cond = "cloudy"; is_night = false; }
+  else if (sim_opt == "cloudy_night") { cond = "cloudy"; is_night = true; }
+  else if (sim_opt == "fog_day") { cond = "fog"; is_night = false; }
+  else if (sim_opt == "fog_night") { cond = "fog"; is_night = true; }
+  else if (sim_opt == "rainy_day") { cond = "rainy"; is_night = false; }
+  else if (sim_opt == "rainy_night") { cond = "rainy"; is_night = true; }
+  else if (sim_opt == "pouring_day") { cond = "pouring"; is_night = false; }
+  else if (sim_opt == "pouring_night") { cond = "pouring"; is_night = true; }
+  else if (sim_opt == "snow_day") { cond = "snowy"; is_night = false; }
+  else if (sim_opt == "snow_night") { cond = "snowy"; is_night = true; }
+  else if (sim_opt == "thunderstorm_day") { cond = "lightning-rainy"; is_night = false; }
+  else if (sim_opt == "thunderstorm_night") { cond = "lightning-rainy"; is_night = true; }
+  else if (sim_opt == "windy_day") { cond = "windy"; is_night = false; }
+  else if (sim_opt == "windy_night") { cond = "windy"; is_night = true; }
 }
 
 void apply_weather_sim_override(std::string_view sim_opt, std::string &cond, bool &is_night) {
@@ -3361,7 +3361,7 @@ WeatherCondFlags classify_weather_condition(std::string_view cond, bool is_night
 bool resolve_effective_sky_cond(std::string_view sim_opt, std::string_view raw_cond,
                                 std::string_view sun_state, std::string_view &out_cond,
                                 bool &out_is_night) noexcept {
-  const bool sim_active = (!sim_opt.empty() && sim_opt != "Live (Home Assistant)");
+  const bool sim_active = (!sim_opt.empty() && sim_opt != "live");
   const bool sun_ok = (!sun_state.empty() && sun_state != "unknown" && sun_state != "unavailable");
   if (!sun_ok && !sim_active) return false;
   out_cond = raw_cond;

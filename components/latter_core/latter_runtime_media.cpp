@@ -256,7 +256,7 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
   const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
   const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
   if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
-      (std::string_view(pref_album_art_style_cstr()) == "None") || rs.voice.active ||
+      (std::string_view(pref_album_art_style_cstr()) == "none") || rs.voice.active ||
       !rs.voice.status_text.empty() || (ms.is_local && this->local_album_art_w() > 0) ||
       ms.art_url.empty() || (ms.art_url == rs.music.loaded_art_url)) {
     return;
@@ -290,7 +290,7 @@ void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
       const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
       const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
       if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
-          (std::string_view(pref_album_art_style_cstr()) == "None") || rs.voice.active ||
+          (std::string_view(pref_album_art_style_cstr()) == "none") || rs.voice.active ||
           !rs.voice.status_text.empty() || (ms.is_local && this->local_album_art_w() > 0) ||
           ms.art_url.empty() || (ms.art_url == rs.music.loaded_art_url)) {
         return;
@@ -373,7 +373,7 @@ void LatterRuntime::fetch_screensaver_photo_now() noexcept {
   if (!can_fetch_online_art_now(rs, false) || (rs.nav.display_power_state != 1) ||
       rs.voice.active || !rs.voice.status_text.empty() || this->is_local_mp_playing() ||
       (std::string_view(effective_screensaver_style_cstr(
-           persisted_prefs(), rs, now_ms)) != "Photo Frame") ||
+           persisted_prefs(), rs, now_ms)) != "photo_frame") ||
       ac.screensaver_photo_url.empty() ||
       (ac.screensaver_photo_url == rs.music.loaded_screensaver_photo_url && ss_loaded) ||
       ui_bridge().can_reuse_wallpaper_for_photo_frame(
@@ -460,7 +460,7 @@ void LatterRuntime::fetch_on_demand_camera() noexcept {
       const auto sel = resolve_screensaver_camera_targets(
           cs.records, cs.screensaver_cameras, prefs.screensaver_camera_layout);
       if (sel.count <= 0) return;
-      if (sel.is_grid && !cs.camera_stream_url.empty()) {
+      if (sel.is_grid && !cs.camera_grid_url.empty()) {
         uint16_t req_w = 0, req_h = 0;
         resolve_camera_stream_dims(sw, sh, LATTER_ROUND_DISPLAY != 0, /*is_grid=*/true,
                                    LATTER_HAS_HW_JPEG != 0, /*low_bw=*/false, req_w, req_h,
@@ -470,9 +470,9 @@ void LatterRuntime::fetch_on_demand_camera() noexcept {
         rs.cameras.inflight_snapshot_fill = true;
         rs.cameras.inflight_snapshot_rot90 = false;
         rs.cameras.inflight_snapshot_url = build_camera_grid_snapshot_url(
-            cs.camera_stream_url, sel.entity_ids, sel.count, req_w, req_h, /*fill=*/true,
+            cs.camera_grid_url, sel.entity_ids, sel.count, req_w, req_h, /*fill=*/true,
             now_snap_ms);
-      } else {
+      } else if (!sel.is_grid) {
         const bool eff_fill = (prefs.camera_framing == 1U);
         rs.cameras.inflight_snapshot_is_grid = false;
         rs.cameras.inflight_snapshot_entity = sel.entity_ids[0];
@@ -484,7 +484,7 @@ void LatterRuntime::fetch_on_demand_camera() noexcept {
     } else {
       const auto &cams = resolved_camera_records(cs);
       const int cam_cnt = static_cast<int>(cams.size());
-      if (rs.cameras.tab == CamerasTab::GRID && cam_cnt > 1 && !cs.camera_stream_url.empty()) {
+      if (rs.cameras.tab == CamerasTab::GRID && cam_cnt > 1 && !cs.camera_grid_url.empty()) {
         const int total_pg = std::max(1, (cam_cnt + 3) / 4);
         rs.cameras.grid_page = std::clamp(rs.cameras.grid_page, 0, total_pg - 1);
         int fw = sw, fh = sh;
@@ -504,7 +504,7 @@ void LatterRuntime::fetch_on_demand_camera() noexcept {
         rs.cameras.inflight_snapshot_fill = true;
         rs.cameras.inflight_snapshot_rot90 = false;
         rs.cameras.inflight_snapshot_url = build_camera_grid_snapshot_url(
-            cs.camera_stream_url, ents, vis_cnt, req_w, req_h, /*fill=*/true, now_snap_ms);
+            cs.camera_grid_url, ents, vis_cnt, req_w, req_h, /*fill=*/true, now_snap_ms);
       } else {
         const bool eff_rot90 =
             (rs.cameras.tab == CamerasTab::CAROUSEL) ? false : cam_landscape_mode();
@@ -567,7 +567,8 @@ void LatterRuntime::sync_camera_stream() noexcept {
                         (prefs.camera_stream_mode != 2U);
   const bool ss_live = is_screensaver_camera_active(rs, prefs, cs, now_sync_ms) &&
                        !screensaver_camera_uses_snapshots(rs, prefs, cs);
-  if (!stream_vis || (!live_popup && !app_live && !ss_live) || cs.camera_stream_url.empty()) {
+  if (!stream_vis || (!live_popup && !app_live && !ss_live) ||
+      (cs.camera_stream_url.empty() && cs.camera_grid_url.empty())) {
     video_client().stop();
     return;
   }
@@ -599,7 +600,7 @@ void LatterRuntime::sync_camera_stream() noexcept {
                                    true, sw, sh);
         const uint8_t fps =
             resolve_camera_stream_fps(is_hw_jpeg, true, low_bw, audio_busy, on_battery);
-        url = build_camera_grid_stream_url(cs.camera_stream_url, sel.entity_ids, sel.count, req_w,
+        url = build_camera_grid_stream_url(cs.camera_grid_url, sel.entity_ids, sel.count, req_w,
                                            req_h, fps, true);
       } else {
         const bool eff_fill = (prefs.camera_framing == 1U);
@@ -629,7 +630,7 @@ void LatterRuntime::sync_camera_stream() noexcept {
       for (int q = 0; q < 4 && (pg_start + q) < cam_cnt; ++q) {
         ents[vis_cnt++] = cams[static_cast<size_t>(pg_start + q)].entity_id;
       }
-      url = build_camera_grid_stream_url(cs.camera_stream_url, ents, vis_cnt, req_w, req_h, fps,
+      url = build_camera_grid_stream_url(cs.camera_grid_url, ents, vis_cnt, req_w, req_h, fps,
                                          true);
     }
   } else {

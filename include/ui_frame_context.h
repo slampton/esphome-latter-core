@@ -162,7 +162,7 @@ inline bool is_photo_frame_initial_load_pending(
     bool photo_fetch_failed, uint32_t standby_entered_ms,
     uint32_t now_ms) noexcept {
   if (takeover_sig != (1U << 3)) return false;
-  if (screensaver_style_opt != "Photo Frame") return false;
+  if (screensaver_style_opt != "photo_frame") return false;
   if (screensaver_photo_url.empty()) return false;
   if (has_photo_art || photo_fetch_failed) return false;
   if (standby_entered_ms == 0U) return false;

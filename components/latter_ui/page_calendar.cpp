@@ -804,7 +804,7 @@ LATTER_NOINLINE void render_overview_tab(Rgb565Surface &it, const UiFrameContext
                          bool can_add, const CalendarAddFabGeom *fab) {
   const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
                                ? rs.nav.session_calendar_lookahead_days
-                               : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+                               : prefs.calendar_lookahead_days_val();
   const int lookahead = static_cast<int>(eff_days);
   char period_buf[32];
   std::snprintf(period_buf, sizeof(period_buf), "Next %d Days", lookahead);
@@ -1405,7 +1405,7 @@ class CalendarAppModule final : public IApp {
       if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
         const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
                                      ? rs.nav.session_calendar_lookahead_days
-                                     : snap_calendar_lookahead_days(prefs.calendar_lookahead_days);
+                                     : prefs.calendar_lookahead_days_val();
         return step_cal_pg(rs.cal.overview_page, collect_calendar_overview_events(
             today_ymd, now_min, eff_days, idxs, kMaxCalendarWindowEvents, store));
       }

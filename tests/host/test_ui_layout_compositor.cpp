@@ -439,7 +439,7 @@ void test_frame_cadence_and_typed_prefs() {
     UiFrameContext ctx_ww{};
     ctx_ww.now_ms = 5200U;
     ctx_ww.home_weather_bg = true;
-    ctx_ww.weather_sim_opt = "Live (Home Assistant)";
+    ctx_ww.weather_sim_opt = "live";
     FrameRenderPlan plan_ww{};
     LATTER_CHECK(prepare_frame_plan(ctx_ww, plan_ww));
     LATTER_CHECK(!plan_ww.weather_sky_stepping);
@@ -449,7 +449,7 @@ void test_frame_cadence_and_typed_prefs() {
     // Screensaver Live Weather also pauses during wake-word verification.
     FrameRenderPlan plan_ss_ww{};
     plan_ss_ww.takeover_sig = (1U << 3);
-    plan_ss_ww.takeover_st.screensaver_style_opt = "Rain on Glass";
+    plan_ss_ww.takeover_st.screensaver_style_opt = "rain_on_glass";
     rs_qa.nav.display_power_state = 1;
     const auto sched_ss_ww = compute_post_frame_schedule(ctx_ww, plan_ss_ww);
     LATTER_CHECK(!sched_ss_ww.weather_full && !sched_ss_ww.anim_full);
@@ -478,7 +478,7 @@ void test_frame_cadence_and_typed_prefs() {
     ws_clk.sun_state = "above_horizon";
     UiFrameContext ctx_clk{};
     ctx_clk.now_ms = 5000U;
-    ctx_clk.weather_sim_opt = "Live (Home Assistant)";
+    ctx_clk.weather_sim_opt = "live";
     FrameRenderPlan plan_clk{};
 
     ws_clk.condition = "cloudy";
@@ -493,7 +493,7 @@ void test_frame_cadence_and_typed_prefs() {
 
     FrameRenderPlan plan_ss{};
     plan_ss.takeover_sig = (1U << 3);
-    plan_ss.takeover_st.screensaver_style_opt = "Clock Face";
+    plan_ss.takeover_st.screensaver_style_opt = "clock_face";
     rs_clk.nav.display_power_state = 1;
     const auto sched_ss_fast = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_fast.anim_full && sched_ss_fast.weather_full &&
@@ -506,20 +506,20 @@ void test_frame_cadence_and_typed_prefs() {
                  sched_ss_calm.weather_gap_ms == kCalmSkyFrameGapMs);
 
     // Non-Clock animated screensavers route through post-frame weather_full pacing; Photo Frame stays static.
-    plan_ss.takeover_st.screensaver_style_opt = "Rain on Glass";
+    plan_ss.takeover_st.screensaver_style_opt = "rain_on_glass";
     const auto sched_ss_rain = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_rain.anim_full && sched_ss_rain.weather_full &&
                  sched_ss_rain.record_ambient_ms &&
                  sched_ss_rain.weather_gap_ms ==
                      FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
 
-    plan_ss.takeover_st.screensaver_style_opt = "Aurora";
+    plan_ss.takeover_st.screensaver_style_opt = "aurora";
     const auto sched_ss_aurora = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_aurora.anim_full && sched_ss_aurora.weather_full &&
                  sched_ss_aurora.weather_gap_ms ==
                      FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
 
-    plan_ss.takeover_st.screensaver_style_opt = "Photo Frame";
+    plan_ss.takeover_st.screensaver_style_opt = "photo_frame";
     const auto sched_ss_photo = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_photo.anim_full && !sched_ss_photo.weather_full);
 
@@ -727,7 +727,7 @@ void test_photo_frame_screensaver_day_night_sky_d067() {
   CadenceScreensaverInputs in{};
   in.now_ms = 5000U;
   in.display_power_state = 1;
-  in.screensaver_style = "Photo Frame";
+  in.screensaver_style = "photo_frame";
   const auto pf_act = fc.evaluate_screensaver_20ms(in);
   LATTER_CHECK(!pf_act.schedule_anim_full && pf_act.sync_disp_poller && !pf_act.sync_disp_poller_val);
 
@@ -743,8 +743,8 @@ void test_photo_frame_screensaver_day_night_sky_d067() {
 
   const uint32_t kSsSig = (1U << 3);
   const std::string url = "http://ha.local/api/latter/wallpaper/p1?mode=screensaver";
-  LATTER_CHECK(is_photo_frame_initial_load_pending(kSsSig, "Photo Frame", url, false, false, 10000U, 12499U));
-  LATTER_CHECK(!is_photo_frame_initial_load_pending(kSsSig, "Photo Frame", url, true, false, 10000U, 10150U));
+  LATTER_CHECK(is_photo_frame_initial_load_pending(kSsSig, "photo_frame", url, false, false, 10000U, 12499U));
+  LATTER_CHECK(!is_photo_frame_initial_load_pending(kSsSig, "photo_frame", url, true, false, 10000U, 10150U));
   LATTER_CHECK(can_reuse_wallpaper_for_photo_frame(url, url, true));
 }
 
@@ -964,22 +964,22 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
 
   // 1. Calm vs fast weather motion classification
   for (const char *calm : {"sunny", "clear-day", "clear", "partlycloudy", "cloudy", "overcast", "fog", "mist", "haze"}) {
-    LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", calm, "above_horizon", 10000U));
-    LATTER_CHECK(!evaluate_sky_has_fast_motion("Live (Home Assistant)", calm, "above_horizon", 10000U));
+    LATTER_CHECK(evaluate_sky_has_motion("live", calm, "above_horizon", 10000U));
+    LATTER_CHECK(!evaluate_sky_has_fast_motion("live", calm, "above_horizon", 10000U));
   }
   for (const char *calm_night : {"cloudy", "overcast", "fog", "mist", "haze"}) {
-    LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", calm_night, "below_horizon", 10000U));
-    LATTER_CHECK(!evaluate_sky_has_fast_motion("Live (Home Assistant)", calm_night, "below_horizon", 10000U));
+    LATTER_CHECK(evaluate_sky_has_motion("live", calm_night, "below_horizon", 10000U));
+    LATTER_CHECK(!evaluate_sky_has_fast_motion("live", calm_night, "below_horizon", 10000U));
   }
   for (const char *fast : {"rainy", "pouring", "drizzle", "snowy", "sleet", "hail", "lightning", "thunderstorm", "windy"}) {
-    LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", fast, "above_horizon", 10000U));
-    LATTER_CHECK(evaluate_sky_has_fast_motion("Live (Home Assistant)", fast, "above_horizon", 10000U));
+    LATTER_CHECK(evaluate_sky_has_motion("live", fast, "above_horizon", 10000U));
+    LATTER_CHECK(evaluate_sky_has_fast_motion("live", fast, "above_horizon", 10000U));
   }
-  LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", "partlycloudy", "below_horizon", 10000U));
-  LATTER_CHECK(evaluate_sky_has_fast_motion("Live (Home Assistant)", "partlycloudy", "below_horizon", 10000U) ==
-               evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U));
-  LATTER_CHECK(evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U) ==
-               evaluate_sky_has_motion("Live (Home Assistant)", "clear-night", "below_horizon", 10000U));
+  LATTER_CHECK(evaluate_sky_has_motion("live", "partlycloudy", "below_horizon", 10000U));
+  LATTER_CHECK(evaluate_sky_has_fast_motion("live", "partlycloudy", "below_horizon", 10000U) ==
+               evaluate_sky_has_fast_motion("live", "clear-night", "below_horizon", 10000U));
+  LATTER_CHECK(evaluate_sky_has_fast_motion("live", "clear-night", "below_horizon", 10000U) ==
+               evaluate_sky_has_motion("live", "clear-night", "below_horizon", 10000U));
 
   // 1b. Canonical astronomical sun.sun phase reconciliation (stale weather provider polling lag guard)
   LATTER_CHECK(resolve_weather_is_night("sunny", "below_horizon"));
@@ -995,8 +995,8 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   LATTER_CHECK(format_weather_title("rainy", true) == "Rainy");
   LATTER_CHECK(weather_condition_shows_celestial("clear-night", false));
   LATTER_CHECK(weather_condition_shows_celestial("sunny", true));
-  LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", "clear-night", "above_horizon", 10000U));
-  LATTER_CHECK(!evaluate_sky_has_fast_motion("Live (Home Assistant)", "clear-night", "above_horizon", 10000U));
+  LATTER_CHECK(evaluate_sky_has_motion("live", "clear-night", "above_horizon", 10000U));
+  LATTER_CHECK(!evaluate_sky_has_fast_motion("live", "clear-night", "above_horizon", 10000U));
   {
     HostSurfaceFixture fx_night{};
     const bool prev_usb = runtime_state().hw_usb_connected;
@@ -1006,9 +1006,9 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
                                     "partlycloudy", true, 0.5, SCREEN_CX, SCREEN_CY / 2, 0.0f, 0.0f, true);
     render_weather_motion_wallpaper(fx_night.surf, SCREEN_CX, SCREEN_CY, kMeteorT0 + 180U,
                                     "partlycloudy", true, 0.5, SCREEN_CX, SCREEN_CY / 2, 0.0f, 0.0f, true);
-    LATTER_CHECK(evaluate_sky_has_fast_motion("Live (Home Assistant)", "partlycloudy", "below_horizon", kMeteorT0 + 1400U));
-    LATTER_CHECK(evaluate_sky_has_motion("Live (Home Assistant)", "partlycloudy", "below_horizon", kMeteorT0 + 4000U));
-    LATTER_CHECK(!evaluate_sky_has_fast_motion("Live (Home Assistant)", "partlycloudy", "below_horizon", kMeteorT0 + 4000U));
+    LATTER_CHECK(evaluate_sky_has_fast_motion("live", "partlycloudy", "below_horizon", kMeteorT0 + 1400U));
+    LATTER_CHECK(evaluate_sky_has_motion("live", "partlycloudy", "below_horizon", kMeteorT0 + 4000U));
+    LATTER_CHECK(!evaluate_sky_has_fast_motion("live", "partlycloudy", "below_horizon", kMeteorT0 + 4000U));
     runtime_state().hw_usb_connected = prev_usb;
     evict_registered_psram_caches();
   }
@@ -1060,10 +1060,10 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
 
   // Calm non-fog Home sky caps its animated band above a static Activity Card, while fog/no-card use calm_y1.
   for (const char *fog_c : {"fog", "mist", "haze"}) {
-    LATTER_CHECK(evaluate_sky_is_fog("Live (Home Assistant)", fog_c, "above_horizon"));
+    LATTER_CHECK(evaluate_sky_is_fog("live", fog_c, "above_horizon"));
   }
   for (const char *non_fog_c : {"sunny", "clear-day", "partlycloudy", "cloudy", "overcast"}) {
-    LATTER_CHECK(!evaluate_sky_is_fog("Live (Home Assistant)", non_fog_c, "above_horizon"));
+    LATTER_CHECK(!evaluate_sky_is_fog("live", non_fog_c, "above_horizon"));
   }
   {
     const auto &ly_c = layout();
@@ -1170,7 +1170,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     ws.condition = "sunny";
     ws.sun_state = "above_horizon";
     fx.ctx.home_weather_bg = true;
-    fx.ctx.weather_sim_opt = "Live (Home Assistant)";
+    fx.ctx.weather_sim_opt = "live";
 
     frame_hits().clear();
     set_clip_y_band(0, calm_y1);
@@ -3199,7 +3199,8 @@ void test_screensaver_and_clock_minute_rollover() {
       };
       cs.camera_stream_url = "http://ha.local/api/latter/camera_stream/dev?sig=1";
       cs.camera_snapshot_url = "http://ha.local/api/latter/camera/dev?sig=1";
-      cs.screensaver_cameras = "camera.back|camera.front,camera.back";
+      cs.camera_grid_url = "http://ha.local/api/latter/camera_grid/dev?sig=1";
+      cs.screensaver_cameras = R"({"single":"camera.back","grid":["camera.front","camera.back"]})";
       prefs = PersistedDevicePrefs{};
       prefs.screensaver_style = static_cast<uint8_t>(ScreensaverStyle::CameraView);
       prefs.screensaver_camera_layout = static_cast<uint8_t>(ScreensaverCameraLayout::Grid);

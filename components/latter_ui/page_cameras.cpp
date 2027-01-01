@@ -997,9 +997,9 @@ class CamerasAppModule final : public IApp {
     const auto &prefs = persisted_prefs();
     const char *next_opt = nullptr;
     if (ev.scale >= 1.25f && prefs.camera_framing == 0U) {
-      next_opt = "Fill";
+      next_opt = "fill";
     } else if (ev.scale <= 0.78f && prefs.camera_framing == 1U) {
-      next_opt = "Uncropped";
+      next_opt = "uncropped";
     }
     if (next_opt == nullptr) {
       return false;

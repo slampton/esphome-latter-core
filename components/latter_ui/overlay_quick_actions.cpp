@@ -28,9 +28,9 @@ int qa_required_hit_pad(int w, int h, int min_hit_w, int min_hit_h) noexcept {
 #if !LATTER_HAS_BATTERY
 const char *resolve_qa_screensaver_mdi(const PersistedDevicePrefs &prefs) noexcept {
   const std::string_view sv(pref_screensaver_style_cstr(prefs));
-  if (sv == "Clock Face") return "mdi:clock-outline";
-  if (sv == "Photo Frame") return "mdi:image-multiple-outline";
-  if (sv == "Camera View") return "mdi:cctv";
+  if (sv == "clock_face") return "mdi:clock-outline";
+  if (sv == "photo_frame") return "mdi:image-multiple-outline";
+  if (sv == "camera_view") return "mdi:cctv";
   return "mdi:shimmer";
 }
 #endif

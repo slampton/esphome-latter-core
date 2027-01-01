@@ -191,7 +191,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
   if (eff & kPrefEffectWakeWordSync) {
     did_sync_ww = true;
     rt.sync_audio_hw(kHwHintNone);
-    if (std::string_view(pref_wake_word_mode_cstr(p)) == "Disabled" &&
+    if (std::string_view(pref_wake_word_mode_cstr(p)) == "disabled" &&
         !rt.is_local_mp_playing() && !rs.voice.active) {
       rt.media_idle_finish();
     }
@@ -230,7 +230,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
         const auto &ac = area_ctx_state();
         const auto &cs = cameras_state();
         const std::string_view eff_ss_style(effective_screensaver_style_cstr(p, rs, now_ms));
-        if (eff_ss_style == "Photo Frame" && !ac.screensaver_photo_url.empty()) {
+        if (eff_ss_style == "photo_frame" && !ac.screensaver_photo_url.empty()) {
           rs.music.screensaver_photo_failed = false;
           did_fetch_ss_photo = true;
         }
@@ -260,7 +260,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
       if (rs.nav.display_power_state == 1) {
         const bool bt_clock_allowed =
             ((LATTER_IS_STATIONARY != 0) || rs.hw_usb_connected) &&
-            (std::string_view(pref_bedtime_display_cstr(p)) == "Ambient Clock");
+            (std::string_view(pref_bedtime_display_cstr(p)) == "ambient_clock");
         if (!bt_clock_allowed) {
           want_turn_off = true;
         } else {
@@ -310,7 +310,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
           const auto &ac = area_ctx_state();
           const auto &cs = cameras_state();
           if (rs.nav.display_power_state == 1 &&
-              std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "Photo Frame" &&
+              std::string_view(effective_screensaver_style_cstr(p, rs, now_ms)) == "photo_frame" &&
               !ac.screensaver_photo_url.empty()) {
             rs.music.screensaver_photo_failed = false;
             did_fetch_ss_photo = true;
@@ -504,7 +504,7 @@ bool publish_display_state_if_changed(bool time_valid, int hour) {
   rs.nav.last_pub_display_power_state = pwr;
   rs.nav.last_pub_display_bri_pct = bri_pct;
   rs.nav.last_pub_remote_active = rem_act;
-  emit_display_state(pwr, bri_pct, pwr == 1, rem_act != 0);
+  emit_display_state(pwr, bri_pct, rem_act != 0);
   return true;
 }
 

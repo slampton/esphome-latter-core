@@ -796,7 +796,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123008L);
+  LATTER_CHECK(LATTER_CORE_REV == 2026123101L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1005,30 +1005,30 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   {
     latter_core::PersistedDevicePrefs p_wall{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_wall, true, false, false, false);
-    LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr(p_wall)) == "Always On");
-    LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_wall)) == "Never");
-    LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(p_wall)) == "Handheld Only");
-    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wall)) == "Minimal Digital");
+    LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr(p_wall)) == "always_on");
+    LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_wall)) == "never");
+    LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(p_wall)) == "handheld_only");
+    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wall)) == "minimal_digital");
     LATTER_CHECK(p_wall.day_brightness_pct() == 80U && p_wall.night_brightness_pct() == 20U &&
                  p_wall.manual_brightness_pct() == 70U && p_wall.bedtime_brightness_pct() == 5U);
 
     latter_core::PersistedDevicePrefs p_pocket{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_pocket, false, false, true, true);
-    LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr(p_pocket)) == "Docked Only");
-    LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_pocket)) == "Docked Only");
-    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_pocket)) == "Minimal Digital");
+    LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr(p_pocket)) == "docked_only");
+    LATTER_CHECK(std::string_view(latter_core::pref_screensaver_mode_cstr(p_pocket)) == "docked_only");
+    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_pocket)) == "minimal_digital");
 
     latter_core::PersistedDevicePrefs p_wear{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_wear, false, true, false, true);
-    LATTER_CHECK(std::string_view(latter_core::pref_tap_to_wake_cstr(p_wear)) == "Double Tap");
+    LATTER_CHECK(std::string_view(latter_core::pref_tap_to_wake_cstr(p_wear)) == "double_tap");
     LATTER_CHECK(p_wear.day_brightness_pct() == 70U && p_wear.night_brightness_pct() == 15U &&
                  p_wear.bedtime_brightness_pct() == 5U);
-    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wear)) == "Minimal Digital");
+    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_wear)) == "minimal_digital");
 
     latter_core::PersistedDevicePrefs p_hand{};
     latter_core::seed_hardware_sleep_defaults_for_traits(p_hand, false, false, false, true);
-    LATTER_CHECK(std::string_view(latter_core::pref_battery_hibernate_timeout_cstr(p_hand)) == "30 min");
-    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_hand)) == "Minimal Digital");
+    LATTER_CHECK(std::string_view(latter_core::pref_battery_hibernate_timeout_cstr(p_hand)) == "30_min");
+    LATTER_CHECK(std::string_view(latter_core::pref_clock_face_cstr(p_hand)) == "minimal_digital");
   }
 
   auto &prefs = latter_core::persisted_prefs();
@@ -1036,17 +1036,17 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   latter_core::seed_hardware_sleep_defaults(prefs);
 #if LATTER_HAS_BATTERY && !LATTER_IS_STATIONARY
   LATTER_CHECK(prefs.ble_beacon_mode == 1U);
-  LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(prefs)) == "Handheld + Screen Off");
+  LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(prefs)) == "handheld_screen_off");
 #else
   LATTER_CHECK(prefs.ble_beacon_mode == 0U);
-  LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(prefs)) == "Handheld Only");
+  LATTER_CHECK(std::string_view(latter_core::pref_ble_beacon_mode_cstr(prefs)) == "handheld_only");
 #endif
 
   prefs.ble_beacon_mode = 1U;
   latter_core::PrefMask chg{};
   uint32_t eff = 0U;
   LATTER_CHECK(latter_core::set_pref_by_key_str(
-      prefs, latter_core::PrefKey::BLE_BEACON_MODE, "Handheld Only", chg, eff));
+      prefs, latter_core::PrefKey::BLE_BEACON_MODE, "handheld_only", chg, eff));
   LATTER_CHECK(prefs.ble_beacon_mode == 0U);
   LATTER_CHECK((chg & latter_core::pref_key_bit(latter_core::PrefKey::BLE_BEACON_MODE)).any());
   LATTER_CHECK((eff & latter_core::kPrefEffectPowerPolicy) != 0U);
@@ -1058,11 +1058,11 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   prefs.dirty_mask = 0ULL;
   eff = 0U;
   LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::BLE_BEACON_MODE, "Handheld + Screen Off", 3000U, eff));
+      latter_core::PrefKey::BLE_BEACON_MODE, "handheld_screen_off", 3000U, eff));
   reset_test_rpc_outbox();
   std::string combined_rpc;
   for (const auto &chunk : roam_outbox.published) combined_rpc += chunk;
-  LATTER_CHECK(combined_rpc.find(R"(\"ble_beacon_mode\":\"Handheld + Screen Off\")") != std::string::npos);
+  LATTER_CHECK(combined_rpc.find(R"("ble_beacon_mode":"handheld_screen_off")") != std::string::npos);
 
   MockBleCtrl ble{};
   MockWifiCtrl wifi{};
@@ -1384,66 +1384,66 @@ void test_display_lifecycle_controller() {
     // D-096: Stationary + screensaver_mode=Never + Daytime Idle -> TurnScreenOff
     constexpr auto p_stat_idle = plan_standby_transition(
         StandbyTrigger::Idle, /*is_stationary=*/true, /*usb_connected=*/true,
-        /*screensaver_mode=*/2U, /*bedtime_active=*/false, "Screen Off", "Ambient Clock");
+        /*screensaver_mode=*/2U, /*bedtime_active=*/false, "screen_off", "ambient_clock");
     static_assert(p_stat_idle.outcome == StandbyOutcome::TurnScreenOff);
 
     // Stationary + DockedOnly + Daytime Idle -> EnterScreensaver
     constexpr auto p_stat_docked = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 0U, false, "Screen Off", "Photo Frame");
+        StandbyTrigger::Idle, true, true, 0U, false, "screen_off", "photo_frame");
     static_assert(p_stat_docked.outcome == StandbyOutcome::EnterScreensaver && !p_stat_docked.clear_non_photo_art);
 
     // D-067: Portable battery + screensaver_mode=Always + Daytime UsbUnplug -> KeepCurrent
     constexpr auto p_usb_always = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 1U, false, "Screen Off", "Aurora");
+        StandbyTrigger::UsbUnplug, false, false, 1U, false, "screen_off", "aurora");
     static_assert(p_usb_always.outcome == StandbyOutcome::KeepCurrent);
 
     // Portable battery + DockedOnly + UsbUnplug -> TurnScreenOff
     constexpr auto p_usb_docked = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 0U, false, "Screen Off", "Aurora");
+        StandbyTrigger::UsbUnplug, false, false, 0U, false, "screen_off", "aurora");
     static_assert(p_usb_docked.outcome == StandbyOutcome::TurnScreenOff);
 
     // Portable battery + Always + Bedtime (Ambient Clock) + UsbUnplug -> TurnScreenOff
     constexpr auto p_usb_bt = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 1U, true, "Ambient Clock", "Ambient Clock");
+        StandbyTrigger::UsbUnplug, false, false, 1U, true, "ambient_clock", "ambient_clock");
     static_assert(p_usb_bt.outcome == StandbyOutcome::TurnScreenOff);
 
     // Portable battery + Bedtime (Ambient Clock) + Idle -> TurnScreenOff (unplugged battery stays Screen Off)
     constexpr auto p_idle_bt_batt = plan_standby_transition(
-        StandbyTrigger::Idle, false, false, 1U, true, "Ambient Clock", "Clock Face");
+        StandbyTrigger::Idle, false, false, 1U, true, "ambient_clock", "clock_face");
     static_assert(p_idle_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
 
     // Stationary + Bedtime (Screen Off) + Idle -> TurnScreenOff
     constexpr auto p_idle_bt_off = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 1U, true, "Screen Off", "Aurora");
+        StandbyTrigger::Idle, true, true, 1U, true, "screen_off", "aurora");
     static_assert(p_idle_bt_off.outcome == StandbyOutcome::TurnScreenOff);
 
     // Manual preview during Bedtime (even Screen Off or portable battery) enters configured Screensaver
     constexpr auto p_man_bt_batt = plan_standby_transition(
-        StandbyTrigger::Manual, false, false, 1U, true, "Screen Off", "Aurora");
+        StandbyTrigger::Manual, false, false, 1U, true, "screen_off", "aurora");
     static_assert(p_man_bt_batt.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_batt.clear_non_photo_art);
     constexpr auto p_man_bt_pf = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 1U, true, "Screen Off", "Photo Frame");
+        StandbyTrigger::Manual, true, true, 1U, true, "screen_off", "photo_frame");
     static_assert(p_man_bt_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_bt_pf.clear_non_photo_art);
 
     // Docked / Stationary + Bedtime (Ambient Clock) + Manual/Idle -> EnterScreensaver & clear non-photo art
     constexpr auto p_man_bt_dock = plan_standby_transition(
-        StandbyTrigger::Manual, false, true, 0U, true, "Ambient Clock", "Ambient Clock");
+        StandbyTrigger::Manual, false, true, 0U, true, "ambient_clock", "ambient_clock");
     static_assert(p_man_bt_dock.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_dock.clear_non_photo_art);
     constexpr auto p_idle_bt_stat = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 2U, true, "Ambient Clock", "Ambient Clock");
+        StandbyTrigger::Idle, true, true, 2U, true, "ambient_clock", "ambient_clock");
     static_assert(p_idle_bt_stat.outcome == StandbyOutcome::EnterScreensaver && p_idle_bt_stat.clear_non_photo_art);
 
     // D-077: Showcase filming override enters screensaver even during Bedtime Screen Off on battery
     constexpr auto p_sc_bt = plan_standby_transition(
-        StandbyTrigger::Showcase, false, false, 2U, true, "Screen Off", "Aurora");
+        StandbyTrigger::Showcase, false, false, 2U, true, "screen_off", "aurora");
     static_assert(p_sc_bt.outcome == StandbyOutcome::EnterScreensaver && p_sc_bt.clear_non_photo_art);
 
     // Photo Frame vs non-Photo Frame clear_non_photo_art accuracy
     constexpr auto p_man_pf = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 2U, false, "Screen Off", "Photo Frame");
+        StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "photo_frame");
     static_assert(p_man_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_pf.clear_non_photo_art);
     constexpr auto p_man_clk = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 2U, false, "Screen Off", "Ambient Clock");
+        StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "ambient_clock");
     static_assert(p_man_clk.outcome == StandbyOutcome::EnterScreensaver && p_man_clk.clear_non_photo_art);
   }
 
@@ -2007,7 +2007,7 @@ void test_compiled_camera_and_power_supervisors() {
   {
     uint32_t eff = 0U;
     PrefMask cm{};
-    (void)set_pref_by_key_str(p_au, PrefKey::WAKE_WORD_MODE, "Docked Only", cm, eff);
+    (void)set_pref_by_key_str(p_au, PrefKey::WAKE_WORD_MODE, "docked_only", cm, eff);
     LATTER_CHECK(!should_audio_codecs_standby(true, false));
     LATTER_CHECK(should_audio_codecs_standby(false, false));
     LATTER_CHECK(!should_audio_codecs_standby(false, true));
@@ -2161,7 +2161,7 @@ void test_compiled_camera_and_power_supervisors() {
     PrefMask cm{};
 
     // 1. Battery idle: Docked Only unplugged -> codecs standby, MWW off; plugged -> MWW on, codecs awake
-    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Docked Only", cm, eff);
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "docked_only", cm, eff);
     AudioHwSnapshot hw{};
     hw.wifi_connected = true;
     rs_hw.hw_usb_connected = false;
@@ -2172,7 +2172,7 @@ void test_compiled_camera_and_power_supervisors() {
     LATTER_CHECK(!d.speaker_path_on && d.dac_muted && d.mww_should_run && !d.codecs_standby);
 
     // 2. Bedtime + bedtime_mute_wake_word on battery with Always On -> MWW paused AND codecs standby!
-    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "always_on", cm, eff);
     rs_hw.hw_usb_connected = false;
     p_hw.bedtime_active = true;
     p_hw.bedtime_mute_wake_word = true;
@@ -2207,7 +2207,7 @@ void test_compiled_camera_and_power_supervisors() {
 
     // 4. BUG-1 regression: screen-off while announcement or sound is active keeps speaker ON & codecs awake
     rs_hw.nav.display_power_state = 2;
-    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Disabled", cm, eff);
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "disabled", cm, eff);
     hw.mp_announcing = true;
     d = resolve_audio_hw_state(24000U, hw);
     LATTER_CHECK(d.speaker_path_on && !d.dac_muted && !d.codecs_standby && d.media_ducked);
@@ -2238,7 +2238,7 @@ void test_compiled_camera_and_power_supervisors() {
 
     // 5b. Idle I2S MCLK gate protection: active physical_speaker DMA tail or buffered audio holds
     // codecs awake, and Audio1sSupervisorController::step_1s triggers re-sync on DMA stop edge.
-    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "Docked Only", cm, eff);
+    (void)set_pref_by_key_str(p_hw, PrefKey::WAKE_WORD_MODE, "docked_only", cm, eff);
     rs_hw.hw_usb_connected = false;
     hw.phys_spk_running = true;
     d = resolve_audio_hw_state(25100U, hw);
@@ -2624,8 +2624,9 @@ void test_video_fetchers_and_intercom() {
 
     // build_camera_grid_snapshot_url
     const std::string ents[2] = {"camera.front", "camera.driveway"};
+    LATTER_CHECK(build_camera_grid_snapshot_url("", ents, 2, 320, 320, false, 12345U).empty());
     const std::string grid_url = build_camera_grid_snapshot_url(
-        "http://192.168.1.5:8123/api/latter/camera_stream/dev?sig=abc", ents, 2, 320, 320, false, 12345U);
+        "http://192.168.1.5:8123/api/latter/camera_grid/dev?sig=abc", ents, 2, 320, 320, false, 12345U);
     LATTER_CHECK(grid_url.find("/camera_grid/dev") != std::string::npos);
     LATTER_CHECK(grid_url.find("cameras=camera.front,camera.driveway") != std::string::npos);
     LATTER_CHECK(grid_url.find("single_frame=1") != std::string::npos);
@@ -2717,7 +2718,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   {
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Digital Rain", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "digital_rain", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2731,7 +2732,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   {
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Clock Face", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "clock_face", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2743,7 +2744,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
 
     chg = PrefMask{};
     eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_CLOCK_FACE, "Hybrid Ring", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_CLOCK_FACE, "hybrid_ring", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2755,11 +2756,11 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
                  spy_ui_bridge().schedule_disp_calls > 0);
   }
 
-  // 2. Explicitly setting screensaver_mode to "Never" exits preview cleanly on all boards
+  // 2. Explicitly setting screensaver_mode to "never" exits preview cleanly on all boards
   {
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_MODE, "Never", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_MODE, "never", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2781,7 +2782,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   {
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Orbital Orrery", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "orbital_orrery", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2791,11 +2792,11 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   }
 #endif
 
-  // 5. Default bedtime_display is "Ambient Clock"; manual screensaver preview during Bedtime
+  // 5. Default bedtime_display is "ambient_clock"; manual screensaver preview during Bedtime
   //    renders the configured style & screensaver_brightness and updates live on pref changes.
   {
     PersistedDevicePrefs def_prefs{};
-    LATTER_CHECK(std::string_view(pref_bedtime_display_cstr(def_prefs)) == "Ambient Clock");
+    LATTER_CHECK(std::string_view(pref_bedtime_display_cstr(def_prefs)) == "ambient_clock");
 
     prefs = PersistedDevicePrefs{};
     display_lifecycle().reset();
@@ -2816,7 +2817,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
 
     // Manual Preview enters configured Aurora at 76% brightness even while Bedtime is active
     const std::string_view manual_style = effective_screensaver_style_cstr(prefs, rs, 20000U, true);
-    LATTER_CHECK(manual_style == "Aurora");
+    LATTER_CHECK(manual_style == "aurora");
     const auto manual_plan = plan_standby_transition(
         StandbyTrigger::Manual, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected,
         prefs.screensaver_mode, prefs.bedtime_active,
@@ -2824,14 +2825,14 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     LATTER_CHECK(manual_plan.outcome == StandbyOutcome::EnterScreensaver);
     display_lifecycle().on_enter_screensaver(
         20000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
-    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 20000U)) == "Aurora");
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 20000U)) == "aurora");
     const float manual_bri = resolve_effective_panel_brightness(rs, prefs, 0.05f, false, 20000U);
     LATTER_CHECK(std::fabs(manual_bri - 0.76f) < 0.001f);
 
     // Editing screensaver style during manual preview under Bedtime updates live without turning off
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "Starfield", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "starfield", chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
@@ -2850,7 +2851,7 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
     prefs.bedtime_display = 1U;  // "Ambient Clock"
     display_lifecycle().on_enter_screensaver(
         23000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
-    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 23000U)) == "Clock Face");
+    LATTER_CHECK(std::string_view(effective_screensaver_style_cstr(prefs, rs, 23000U)) == "clock_face");
     LATTER_CHECK(effective_screensaver_clock_face(prefs, rs, 23000U) ==
                  static_cast<uint8_t>(ClockFaceStyle::MinimalDigital));
     const float bt_bri = resolve_effective_panel_brightness(rs, prefs, 0.05f, false, 23000U);
@@ -2871,7 +2872,7 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
   p = PersistedDevicePrefs{};
   PrefMask cm{};
   uint32_t eff = 0U;
-  (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+  (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "always_on", cm, eff);
 
   AudioHwSnapshot hw{};
   hw.wifi_connected = true;
@@ -2937,7 +2938,7 @@ void test_hibernate_wake_boot_sync_gate_and_timing() {
   // 4. Fallback caps when unsettled (off-site / HA dedup): BLE expires at 3 s, wake word arms after 12 s.
   reset_runtime_state();
   audio_1s_supervisor().reset();
-  (void)set_pref_by_key_str(persisted_prefs(), PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+  (void)set_pref_by_key_str(persisted_prefs(), PrefKey::WAKE_WORD_MODE, "always_on", cm, eff);
   LATTER_CHECK(!boot_timing_state().recorded[static_cast<size_t>(BootMilestone::API_HA)]);
   LATTER_CHECK(beacon_yield_for_ha_sync(true, true, true, 1000U, 0U, false, 0U, 2000U, 4999U, false));
   LATTER_CHECK(!beacon_yield_for_ha_sync(true, true, true, 1000U, 0U, false, 0U, 2000U, 5000U, false));
@@ -3011,10 +3012,10 @@ void test_wave3_audio_intercom_and_screenoff_hardening() {
     auto &p = persisted_prefs();
     PrefMask cm{};
     uint32_t eff = 0U;
-    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Disabled", cm, eff);
+    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "disabled", cm, eff);
     LATTER_CHECK(should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/false));
     LATTER_CHECK(!should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/true));
-    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "Always On", cm, eff);
+    (void)set_pref_by_key_str(p, PrefKey::WAKE_WORD_MODE, "always_on", cm, eff);
     p.bedtime_active = true;
     p.bedtime_mute_wake_word = true;
     LATTER_CHECK(should_audio_codecs_standby(/*usb_connected=*/true, /*local_audio_busy=*/false));
@@ -3108,14 +3109,14 @@ void test_wave4_touch_hal_stuck_and_wake_gate() {
 
   // 2. A7: is_screen_off_touch_wake_blocked() matrix
   {
-    LATTER_CHECK(!is_screen_off_touch_wake_blocked(0, "Disabled", false));
-    LATTER_CHECK(!is_screen_off_touch_wake_blocked(1, "Disabled", false));
-    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Disabled", false));
-    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Disabled", true));
-    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "Docked Only", false));
-    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Docked Only", true));
-    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Single Tap", false));
-    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "Double Tap", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(0, "disabled", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(1, "disabled", false));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "disabled", false));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "disabled", true));
+    LATTER_CHECK(is_screen_off_touch_wake_blocked(2, "docked_only", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "docked_only", true));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "single_tap", false));
+    LATTER_CHECK(!is_screen_off_touch_wake_blocked(2, "double_tap", false));
   }
 }
 

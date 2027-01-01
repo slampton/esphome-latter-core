@@ -19,7 +19,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026123008L
+#define LATTER_CORE_REV 2026123101L
 #endif
 
 #ifndef LATTER_NOINLINE
@@ -81,13 +81,7 @@ inline uint16_t manifest_beacon_minor() noexcept {
 }
 
 inline constexpr uint32_t effective_firmware_proto_caps() noexcept {
-#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
-  // Strip kProtoCapMultiTouch until multi-touch UI gesture tracking lands in Wave 3.
-  return (kFirmwareProtoCapsMask & ~kProtoCapMultiTouch) |
-         (LATTER_HAS_GAMES ? kProtoCapGames : 0U);
-#else
   return kFirmwareProtoCapsMask | (LATTER_HAS_GAMES ? kProtoCapGames : 0U);
-#endif
 }
 
 inline constexpr const char *detect_chip_name() noexcept {
