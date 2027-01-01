@@ -724,7 +724,9 @@ int main(int argc, char **argv) {
 #else
   static constexpr latter_test::NamedTestSuite kSuites[] = {
       {"ui_layout_compositor", latter_test::run_ui_layout_compositor_tests},
-      {"ui_rgb565", latter_test::run_ui_rgb565_5geom_tests},
+      {"ui_pages_9geom", latter_test::run_ui_pages_9geom_tests},
+      {"ui_weather_sky", latter_test::run_ui_weather_sky_tests},
+      {"ui_clocks_and_va", latter_test::run_ui_clocks_and_va_tests},
       {"touch_engine", latter_test::run_touch_engine_tests},
       {"pages_apps", latter_test::run_pages_apps_tests},
       {"showcase_nav", latter_test::run_showcase_nav_tests},

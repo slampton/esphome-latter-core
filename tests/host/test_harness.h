@@ -674,6 +674,18 @@ inline bool is_valid_utf8(std::string_view sv) {
   return true;
 }
 
+inline latter_core::TouchFrame make_touch_frame(
+    uint32_t ts_ms, std::initializer_list<latter_core::TouchPointState> pts) noexcept {
+  latter_core::TouchFrame f{};
+  f.ts_ms = ts_ms;
+  for (const auto &pt : pts) {
+    if (f.count < latter_core::TouchFrame::kMaxPoints) {
+      f.points[f.count++] = pt;
+    }
+  }
+  return f;
+}
+
 #ifndef LATTER_HOST_CORE_ONLY
 struct HostSurfaceFixture {
   std::vector<uint16_t> pixels;
@@ -728,7 +740,36 @@ struct HostSurfaceFixture {
     std::fill(pixels.begin(), pixels.end(), val);
     latter_ui::frame_base_begin();
   }
+
+  void prime_full_frame(int page_id, uint32_t takeover_sig = 0U, uint16_t clear_val = 0U) {
+    fill(clear_val);
+    latter_ui::reset_clip_y_band();
+    latter_ui::dirty_band() = latter_ui::DirtyBandTracker{};
+    (void)latter_ui::dirty_band().begin_frame(
+        page_id, latter_ui::compute_active_subpage_id(), takeover_sig, true);
+    latter_ui::frame_hits().clear();
+  }
+
+  void render_page_full(int page_id, uint16_t clear_val = 0U) {
+    latter_core::runtime_state().nav.gui_page = page_id;
+    prime_full_frame(page_id, 0U, clear_val);
+    latter_ui::render_active_page(surf, ctx);
+  }
+
+  size_t count_nonzero() const noexcept {
+    size_t nz = 0U;
+    for (uint16_t px : pixels) {
+      if (px != 0U) ++nz;
+    }
+    return nz;
+  }
 };
+
+void populate_rich_host_state(latter_ui::UiFrameContext &ctx);
+void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char *label);
+void render_page_full_and_check(HostSurfaceFixture &fix, int page_id, const char *label);
+void verify_scissor_band_isolation(HostSurfaceFixture &fix, int page_id, int y0, int y1);
+const std::vector<uint8_t> &synthetic_jazzy_lpk2_pack();
 #endif
 
 // Core Host Binary suites
@@ -742,7 +783,9 @@ void run_beacon_vhci_tests();
 
 // 9-Geometry UI Host Binary suites
 void run_ui_layout_compositor_tests();
-void run_ui_rgb565_5geom_tests();
+void run_ui_pages_9geom_tests();
+void run_ui_weather_sky_tests();
+void run_ui_clocks_and_va_tests();
 void run_touch_engine_tests();
 void run_pages_apps_tests();
 void run_showcase_nav_tests();

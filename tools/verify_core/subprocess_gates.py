@@ -63,7 +63,9 @@ CORE_HOST_SUITES: Final[tuple[tuple[str, str], ...]] = (
 
 UI_HOST_SUITES: Final[tuple[tuple[str, str], ...]] = (
     ("ui_layout_compositor", "tests/host/test_ui_layout_compositor.cpp"),
-    ("ui_rgb565", "tests/host/test_ui_rgb565_5geom.cpp"),
+    ("ui_pages_9geom", "tests/host/test_ui_pages_9geom.cpp"),
+    ("ui_weather_sky", "tests/host/test_ui_weather_sky.cpp"),
+    ("ui_clocks_and_va", "tests/host/test_ui_clocks_and_va.cpp"),
     ("touch_engine", "tests/host/test_touch_engine.cpp"),
     ("pages_apps", "tests/host/test_pages_apps.cpp"),
     ("showcase_nav", "tests/host/test_showcase_nav.cpp"),

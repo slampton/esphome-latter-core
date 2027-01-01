@@ -1102,10 +1102,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     LATTER_CHECK(compute_idle_state_signature(fx.ctx) != sig_idle);
 
     // Render Home Main once so home_activity_band() is populated, then advance timer by 1s.
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
-    frame_hits().clear();
-    render_home_page(fx.surf, fx.ctx);
+    fx.render_page_full(PageId::HOME);
     int act_y0 = 0, act_y1 = 0;
     LATTER_CHECK(home_activity_band(act_y0, act_y1));
 
@@ -1307,10 +1304,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   {
     HostSurfaceFixture fx{};
     constexpr uint16_t kSentinel = 0xA55AU;
-    fx.fill(kSentinel);
-    dirty_band().mark_full();
-    dirty_band().begin_frame(4, 0, 0U, true);
-    frame_base_begin();
+    fx.prime_full_frame(4, 0U, kSentinel);
     LATTER_CHECK(frame_base(fx.surf, UiColor{0, 0, 0}));
     // Center pixel and inner visible chord are cleared to pure black across all geometries.
     LATTER_CHECK(fx.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)] == 0U);
@@ -1327,10 +1321,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     const int half_h = std::max(16, SCREEN_H / 2);
     const uint16_t src_fill = encode_hw_rgb565(UiColor{200, 120, 64});
     std::vector<uint16_t> half_art(static_cast<size_t>(half_w) * static_cast<size_t>(half_h), src_fill);
-    fx.fill(0U);
-    dirty_band().mark_full();
-    dirty_band().begin_frame(2, 0, 0U, true);
-    frame_base_begin();
+    fx.prime_full_frame(2, 0U, 0U);
     art_canvas_drop_all();
     LATTER_CHECK(render_album_art_canvas_view(
         fx.surf, ArtImageView{half_art.data(), half_w, half_h}, SCREEN_CX,
@@ -1351,7 +1342,6 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   // 6. Weather Moon subpage renders shaded lunar disc cleanly without integer division or limb sqrt regressions
   {
     HostSurfaceFixture fx{};
-    fx.fill(0U);
     reset_runtime_state();
     auto &rs = runtime_state();
     rs.nav.gui_page = PageId::WEATHER;
@@ -1362,9 +1352,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     ws.sun_state = "below_horizon";
     ws.moon_phase = "full_moon";
     persisted_prefs().weather_app_background = false;
-    dirty_band().mark_full();
-    dirty_band().begin_frame(5, 3, 0U, true);
-    frame_base_begin();
+    fx.prime_full_frame(PageId::WEATHER, 0U, 0U);
     frame_base(fx.surf, UiColor{0, 0, 0});
     render_weather_page(fx.surf, fx.ctx);
     // Count illuminated lunar disc pixels in the upper-middle region where the moon disc sits.
@@ -1379,10 +1367,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     // Re-rendering after Music-style PSRAM eviction keeps the cached lunar disc intact and pixel-identical.
     const std::vector<uint16_t> first_moon_fb = fx.pixels;
     evict_registered_psram_caches();
-    fx.fill(0U);
-    dirty_band().mark_full();
-    dirty_band().begin_frame(5, 3, 1U, true);
-    frame_base_begin();
+    fx.prime_full_frame(PageId::WEATHER, 1U, 0U);
     frame_base(fx.surf, UiColor{0, 0, 0});
     render_weather_page(fx.surf, fx.ctx);
     LATTER_CHECK(fx.pixels == first_moon_fb);
@@ -3035,21 +3020,25 @@ void test_screensaver_and_clock_minute_rollover() {
     ws.condition = "rainy";
     ws.sun_state = "below_horizon";
 
+    auto seed_ss_nov30_time = [](HostSurfaceFixture &f, uint8_t minute, int64_t ts, uint32_t now_ms) {
+      f.ctx.panel_is_on = true;
+      f.ctx.now.year = 2026;
+      f.ctx.now.month = 11;
+      f.ctx.now.day_of_month = 30;
+      f.ctx.now.day_of_week = 2;
+      f.ctx.now.day_of_year = 334;
+      f.ctx.now.hour = 21;
+      f.ctx.now.minute = minute;
+      f.ctx.now.second = 0;
+      f.ctx.now.timestamp = ts;
+      f.ctx.now_ms = now_ms;
+    };
+
     std::vector<uint16_t> rolled_pixels;
     {
       HostSurfaceFixture fx{};
       fx.fill(0U);
-      fx.ctx.panel_is_on = true;
-      fx.ctx.now.year = 2026;
-      fx.ctx.now.month = 11;
-      fx.ctx.now.day_of_month = 30;
-      fx.ctx.now.day_of_week = 2;
-      fx.ctx.now.day_of_year = 334;
-      fx.ctx.now.hour = 21;
-      fx.ctx.now.minute = 55;
-      fx.ctx.now.second = 0;
-      fx.ctx.now.timestamp = 1796104500LL;
-      fx.ctx.now_ms = 100000U;
+      seed_ss_nov30_time(fx, 55, 1796104500LL, 100000U);
       populate_frame_context_state(fx.ctx);
 
       FrameRenderPlan plan{};
@@ -3099,17 +3088,7 @@ void test_screensaver_and_clock_minute_rollover() {
     {
       HostSurfaceFixture ref{};
       ref.fill(0U);
-      ref.ctx.panel_is_on = true;
-      ref.ctx.now.year = 2026;
-      ref.ctx.now.month = 11;
-      ref.ctx.now.day_of_month = 30;
-      ref.ctx.now.day_of_week = 2;
-      ref.ctx.now.day_of_year = 334;
-      ref.ctx.now.hour = 21;
-      ref.ctx.now.minute = 56;
-      ref.ctx.now.second = 0;
-      ref.ctx.now.timestamp = 1796104560LL;
-      ref.ctx.now_ms = 160000U;
+      seed_ss_nov30_time(ref, 56, 1796104560LL, 160000U);
       populate_frame_context_state(ref.ctx);
       dirty_band() = DirtyBandTracker{};
       FrameRenderPlan ref_plan{};
@@ -3134,17 +3113,7 @@ void test_screensaver_and_clock_minute_rollover() {
       display_lifecycle().on_enter_screensaver(
           170000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
       rs.nav.subfloor_gain_q8 = 42U;
-      bt.ctx.panel_is_on = true;
-      bt.ctx.now.year = 2026;
-      bt.ctx.now.month = 11;
-      bt.ctx.now.day_of_month = 30;
-      bt.ctx.now.day_of_week = 2;
-      bt.ctx.now.day_of_year = 334;
-      bt.ctx.now.hour = 21;
-      bt.ctx.now.minute = 56;
-      bt.ctx.now.second = 0;
-      bt.ctx.now.timestamp = 1796104560LL;
-      bt.ctx.now_ms = 170000U;
+      seed_ss_nov30_time(bt, 56, 1796104560LL, 170000U);
       populate_frame_context_state(bt.ctx);
       dirty_band() = DirtyBandTracker{};
       FrameRenderPlan bt_plan{};
@@ -3153,11 +3122,7 @@ void test_screensaver_and_clock_minute_rollover() {
       frame_base_begin();
       render_composed_frame(bt.surf, bt.ctx, bt_plan);
       reset_clip_y_band();
-      size_t lit_px = 0U;
-      for (uint16_t px : bt.pixels) {
-        if (px != 0U) ++lit_px;
-      }
-      LATTER_CHECK(lit_px > 50U);
+      LATTER_CHECK(bt.count_nonzero() > 50U);
       rs.nav.subfloor_gain_q8 = 256U;
       prefs.bedtime_active = false;
       display_lifecycle().reset();
@@ -3171,18 +3136,8 @@ void test_screensaver_and_clock_minute_rollover() {
       prefs.screensaver_style = 1U;  // "Photo Frame"
       prefs.screensaver_photo_clock = true;
       area_ctx_state().screensaver_photo_url = "http://ha.local/p.jpg";
-      pf.ctx.panel_is_on = true;
       pf.ctx.screensaver_photo_art = ArtImageView{photo_art.data(), 16, 16};
-      pf.ctx.now.year = 2026;
-      pf.ctx.now.month = 11;
-      pf.ctx.now.day_of_month = 30;
-      pf.ctx.now.day_of_week = 2;
-      pf.ctx.now.day_of_year = 334;
-      pf.ctx.now.hour = 21;
-      pf.ctx.now.minute = 55;
-      pf.ctx.now.second = 0;
-      pf.ctx.now.timestamp = 1796104500LL;
-      pf.ctx.now_ms = 200000U;
+      seed_ss_nov30_time(pf, 55, 1796104500LL, 200000U);
       populate_frame_context_state(pf.ctx);
       dirty_band() = DirtyBandTracker{};
 

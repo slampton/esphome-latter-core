@@ -291,10 +291,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   rs.nav.gui_page = PageId::HOME;
   rs.nav.home_subpage = HomeSubpage::MAIN;
   rs.nav.quick_actions_open = false;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::HOME);
 
   const int top_y = std::max(2, layout().top_edge_zone_y() / 2);
   const int swipe_dy = KinematicMetrics::for_ppi(LATTER_PANEL_PPI).swipe_live_px + 12;
@@ -312,9 +309,7 @@ void test_live_touch_engine_end_to_end_5geom() {
   eng.runtime().local_mp_volume = 0.50f;
   fix.ctx.spk_vol_pct = 50;
 
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 11), true);
-  frame_hits().clear();
+  fix.prime_full_frame(PageId::HOME, (1U << 11));
   SystemTakeoverState qa_st = SystemTakeoverState::from_context(fix.ctx);
   qa_st.quick_actions_open = true;
   LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, qa_st));
@@ -4174,34 +4169,20 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
   rs.music.hud_timer = 25000U;
 
   fix.ctx.now_ms = 25000U;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::MUSIC, compute_active_subpage_id(), 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::MUSIC);
 
   const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
   const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
   LATTER_CHECK(next_r != nullptr && play_r != nullptr);
 
-  auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
-    TouchFrame f{};
-    f.ts_ms = ts;
-    for (const auto &pt : pts) {
-      if (f.count < TouchFrame::kMaxPoints) {
-        f.points[f.count++] = pt;
-      }
-    }
-    return f;
-  };
-
   // 1. Single-finger TouchFrame press -> slight move -> release routes identically to on_touch_down/move/up.
   {
     box.published.clear();
-    eng.on_touch_frame(make_frame(26000U, {{0U, static_cast<int16_t>(next_r->cx()), static_cast<int16_t>(next_r->cy()), true}}));
+    eng.on_touch_frame(make_touch_frame(26000U, {{0U, static_cast<int16_t>(next_r->cx()), static_cast<int16_t>(next_r->cy()), true}}));
     LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U && !touch_gesture().pinch_active);
-    eng.on_touch_frame(make_frame(26020U, {{0U, static_cast<int16_t>(next_r->cx() + 1), static_cast<int16_t>(next_r->cy()), true}}));
+    eng.on_touch_frame(make_touch_frame(26020U, {{0U, static_cast<int16_t>(next_r->cx() + 1), static_cast<int16_t>(next_r->cy()), true}}));
     LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U);
-    eng.on_touch_frame(make_frame(26040U, {}));
+    eng.on_touch_frame(make_touch_frame(26040U, {}));
     LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
     std::string wire;
     for (const auto &f : box.published) wire += f;
@@ -4220,7 +4201,7 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     reset_test_spies();
     spy_runtime().panel_on = false;
 
-    eng.on_touch_frame(make_frame(30000U, {{0U, static_cast<int16_t>(SCREEN_CX), static_cast<int16_t>(SCREEN_CY), true}}));
+    eng.on_touch_frame(make_touch_frame(30000U, {{0U, static_cast<int16_t>(SCREEN_CX), static_cast<int16_t>(SCREEN_CY), true}}));
     LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 1U);
     LATTER_CHECK(spy_runtime().wake_to_active_calls == 0);
 
@@ -4229,16 +4210,16 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     eng.runtime().panel_is_on = true;
     spy_runtime().panel_on = true;
     for (uint32_t t = 30020U; t <= 30060U; t += 20U) {
-      eng.on_touch_frame(make_frame(t, {{0U, static_cast<int16_t>(SCREEN_CX + 2), static_cast<int16_t>(SCREEN_CY), true}}));
+      eng.on_touch_frame(make_touch_frame(t, {{0U, static_cast<int16_t>(SCREEN_CX + 2), static_cast<int16_t>(SCREEN_CY), true}}));
       LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 1U);
     }
 
     // Release clears physical contact; the next fresh touch-down is accepted cleanly.
-    eng.on_touch_frame(make_frame(30080U, {}));
+    eng.on_touch_frame(make_touch_frame(30080U, {}));
     LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
-    eng.on_touch_frame(make_frame(30200U, {{0U, static_cast<int16_t>(play_r->cx()), static_cast<int16_t>(play_r->cy()), true}}));
+    eng.on_touch_frame(make_touch_frame(30200U, {{0U, static_cast<int16_t>(play_r->cx()), static_cast<int16_t>(play_r->cy()), true}}));
     LATTER_CHECK(touch_gesture().active && touch_gesture().active_points == 1U);
-    eng.on_touch_frame(make_frame(30220U, {}));
+    eng.on_touch_frame(make_touch_frame(30220U, {}));
     LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U);
   }
 
@@ -4250,11 +4231,11 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     const int16_t pcy = static_cast<int16_t>(play_r->cy());
 
     // Finger 0 touches down on Play/Pause button
-    eng.on_touch_frame(make_frame(32000U, {{0U, pcx, pcy, true}}));
+    eng.on_touch_frame(make_touch_frame(32000U, {{0U, pcx, pcy, true}}));
     LATTER_CHECK(touch_gesture().active && !touch_gesture().pinch_active);
 
     // Finger 1 joins: 2-finger pinch starts at dist=60, centroid=(pcx, pcy), tap immediately cancelled
-    eng.on_touch_frame(make_frame(32020U, {
+    eng.on_touch_frame(make_touch_frame(32020U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
@@ -4264,7 +4245,7 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     LATTER_CHECK(touch_gesture().tap_cancelled && !touch_gesture().long_press_armed);
 
     // Spread fingers to dist=120 -> pinch_scale ~= 2.0, centroid shifted +10 on Y
-    eng.on_touch_frame(make_frame(32060U, {
+    eng.on_touch_frame(make_touch_frame(32060U, {
         {0U, static_cast<int16_t>(pcx - 60), static_cast<int16_t>(pcy + 10), true},
         {1U, static_cast<int16_t>(pcx + 60), static_cast<int16_t>(pcy + 10), true},
     }));
@@ -4273,7 +4254,7 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     LATTER_CHECK(touch_gesture().pinch_cx == pcx && touch_gesture().pinch_cy == pcy + 10);
 
     // Drop back to 1 finger without full lift -> continues multitouch pan session (no spurious swipe or tap)
-    eng.on_touch_frame(make_frame(32100U, {
+    eng.on_touch_frame(make_touch_frame(32100U, {
         {0U, static_cast<int16_t>(pcx - 60), static_cast<int16_t>(pcy + 10), true},
     }));
     LATTER_CHECK(!touch_gesture().pinch_active && touch_gesture().active_points == 1U);
@@ -4281,7 +4262,7 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
                  !touch_gesture().swipe_committed);
 
     // Lift last finger -> clean idle, ZERO Play/Pause or RPC side effects
-    eng.on_touch_frame(make_frame(32140U, {}));
+    eng.on_touch_frame(make_touch_frame(32140U, {}));
     LATTER_CHECK(!touch_gesture().active && touch_gesture().active_points == 0U && !touch_gesture().pinch_active);
     LATTER_CHECK(spy_runtime().toggle_ha_music_calls == 0);
     LATTER_CHECK(box.published.empty());
@@ -4329,41 +4310,33 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
     cameras_state().camera_stream_url = "http://10.0.0.1/api/latter/camera_stream";
     reset_test_spies();
 
-    auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
-      TouchFrame f{};
-      f.ts_ms = ts;
-      for (const auto &pt : pts) {
-        if (f.count < TouchFrame::kMaxPoints) f.points[f.count++] = pt;
-      }
-      return f;
-    };
     const int16_t pcx = static_cast<int16_t>(SCREEN_W / 2);
     const int16_t pcy = static_cast<int16_t>(SCREEN_H / 2);
 
     // Spread from dist=60 -> dist=90 (scale=1.5 >= 1.25) -> Fill (1) + immediate sync_camera_stream()
-    eng.on_touch_frame(make_frame(50000U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
-    eng.on_touch_frame(make_frame(50020U, {
+    eng.on_touch_frame(make_touch_frame(50000U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
+    eng.on_touch_frame(make_touch_frame(50020U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
-    eng.on_touch_frame(make_frame(50060U, {
+    eng.on_touch_frame(make_touch_frame(50060U, {
         {0U, static_cast<int16_t>(pcx - 45), pcy, true},
         {1U, static_cast<int16_t>(pcx + 45), pcy, true},
     }));
     LATTER_CHECK(prefs.camera_framing == 1U);
     LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 1);
     LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 0);
-    eng.on_touch_frame(make_frame(50100U, {}));
+    eng.on_touch_frame(make_touch_frame(50100U, {}));
 
     // Squeeze in snapshot-only mode (stream_mode=2) -> Uncropped (0) + stream sync + snapshot refresh
     prefs.camera_stream_mode = 2U;
     rs.cameras.loaded_snapshot_entity = "camera.front_door";
-    eng.on_touch_frame(make_frame(50200U, {{0U, static_cast<int16_t>(pcx - 50), pcy, true}}));
-    eng.on_touch_frame(make_frame(50220U, {
+    eng.on_touch_frame(make_touch_frame(50200U, {{0U, static_cast<int16_t>(pcx - 50), pcy, true}}));
+    eng.on_touch_frame(make_touch_frame(50220U, {
         {0U, static_cast<int16_t>(pcx - 50), pcy, true},
         {1U, static_cast<int16_t>(pcx + 50), pcy, true},
     }));
-    eng.on_touch_frame(make_frame(50260U, {
+    eng.on_touch_frame(make_touch_frame(50260U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
@@ -4372,23 +4345,23 @@ void test_phase4_iapp_polymorphism_pinch_and_buttons() {
     LATTER_CHECK(spy_ui_bridge().release_camera_snapshot_art_calls == 1);
     LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 1);
     LATTER_CHECK(rs.cameras.loaded_snapshot_entity.empty());
-    eng.on_touch_frame(make_frame(50300U, {}));
+    eng.on_touch_frame(make_touch_frame(50300U, {}));
 
     // GRID tab ignores pinch with zero stream or snapshot calls
     rs.cameras.tab = CamerasTab::GRID;
-    eng.on_touch_frame(make_frame(50400U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
-    eng.on_touch_frame(make_frame(50420U, {
+    eng.on_touch_frame(make_touch_frame(50400U, {{0U, static_cast<int16_t>(pcx - 30), pcy, true}}));
+    eng.on_touch_frame(make_touch_frame(50420U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
-    eng.on_touch_frame(make_frame(50460U, {
+    eng.on_touch_frame(make_touch_frame(50460U, {
         {0U, static_cast<int16_t>(pcx - 60), pcy, true},
         {1U, static_cast<int16_t>(pcx + 60), pcy, true},
     }));
     LATTER_CHECK(prefs.camera_framing == 0U);
     LATTER_CHECK(spy_runtime().sync_camera_stream_calls == 2);
     LATTER_CHECK(spy_runtime().fetch_on_demand_camera_calls == 1);
-    eng.on_touch_frame(make_frame(50500U, {}));
+    eng.on_touch_frame(make_touch_frame(50500U, {}));
   }
 
   // 3. Hardware button dispatch through IUiBridge -> active_app_module().on_hardware_button()
@@ -4783,22 +4756,14 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
 
     // (b) Persistent touch-ID 2->1 finger pan continuation (zero midpoint jump on finger lift!)
     rs.nav.gui_page = PageId::HOME;
-    auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
-      TouchFrame f{};
-      f.ts_ms = ts;
-      for (const auto &pt : pts) {
-        if (f.count < TouchFrame::kMaxPoints) f.points[f.count++] = pt;
-      }
-      return f;
-    };
     const int16_t pcx = static_cast<int16_t>(SCREEN_CX);
     const int16_t pcy = static_cast<int16_t>(SCREEN_CY);
-    eng.on_touch_frame(make_frame(80000U, {
+    eng.on_touch_frame(make_touch_frame(80000U, {
         {0U, static_cast<int16_t>(pcx - 30), pcy, true},
         {1U, static_cast<int16_t>(pcx + 30), pcy, true},
     }));
     // Spread 2x (dist 60 -> 120) + shift centroid (+10, +6)
-    eng.on_touch_frame(make_frame(80030U, {
+    eng.on_touch_frame(make_touch_frame(80030U, {
         {0U, static_cast<int16_t>(pcx - 50), static_cast<int16_t>(pcy + 6), true},
         {1U, static_cast<int16_t>(pcx + 70), static_cast<int16_t>(pcy + 6), true},
     }));
@@ -4806,7 +4771,7 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
     LATTER_CHECK(touch_gesture().pinch_pan_dx == 10 && touch_gesture().pinch_pan_dy == 6);
 
     // Lift finger 1 (2 -> 1 drop): zero midpoint jump on drop frame, scale & pan preserved!
-    eng.on_touch_frame(make_frame(80060U, {
+    eng.on_touch_frame(make_touch_frame(80060U, {
         {0U, static_cast<int16_t>(pcx - 50), static_cast<int16_t>(pcy + 6), true},
     }));
     LATTER_CHECK(touch_gesture().multitouch_session && touch_gesture().active_points == 1U);
@@ -4814,7 +4779,7 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
     LATTER_CHECK(touch_gesture().pinch_pan_dx == 10 && touch_gesture().pinch_pan_dy == 6);
 
     // Drag remaining finger 0 by (-24, +14) -> 1-finger pan shifts smoothly without resetting scale!
-    eng.on_touch_frame(make_frame(80090U, {
+    eng.on_touch_frame(make_touch_frame(80090U, {
         {0U, static_cast<int16_t>(pcx - 74), static_cast<int16_t>(pcy + 20), true},
     }));
     LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
@@ -4822,7 +4787,7 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
     LATTER_CHECK(!touch_gesture().swipe_committed);
 
     // Lift last finger (1 -> 0) -> ends multitouch session cleanly
-    eng.on_touch_frame(make_frame(80120U, {}));
+    eng.on_touch_frame(make_touch_frame(80120U, {}));
     LATTER_CHECK(!touch_gesture().multitouch_session && !touch_gesture().active);
 
     touch_gesture() = TouchGestureState{};
