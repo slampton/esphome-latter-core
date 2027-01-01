@@ -42,9 +42,14 @@ void LatterRuntime::panel_prepare_power_down_(bool update_lifecycle, bool wait_d
   } else {
     disp_poller_held() = true;
   }
-  if (this->disp_.sync_poller_fn != nullptr) this->disp_.sync_poller_fn(this->disp_.ctx, true);
-  if (this->disp_.cut_off_fn != nullptr) this->disp_.cut_off_fn(this->disp_.ctx, wait_dcs_sleep);
-  if (this->light_.turn_off_fn != nullptr) this->light_.turn_off_fn(this->light_.ctx);
+  if (this->disp_ != nullptr) {
+    sync_display_poller(this->disp_, true);
+    if (this->disp_panel_op_ != nullptr) {
+      (void)this->disp_panel_op_(
+          this->disp_, wait_dcs_sleep ? DispPanelOp::CutOffWait : DispPanelOp::CutOffNoWait, 0.0f);
+    }
+  }
+  this->light_.turn_off();
 }
 
 void LatterRuntime::wake_to_active() noexcept {
@@ -72,7 +77,7 @@ void LatterRuntime::wake_to_active() noexcept {
       persisted_prefs().wake_greeting && !persisted_prefs().bedtime_active,
       rs.nav.wake_greeting_pending);
   raise_to_wake().reset();
-  if (this->disp_.sync_poller_fn != nullptr) this->disp_.sync_poller_fn(this->disp_.ctx, true);
+  if (this->disp_ != nullptr) sync_display_poller(this->disp_, true);
   this->ensure_ui_anim_poller();
 
   // Pixel wake runs BEFORE radio/IMU I2C work in apply_power_policy so Frame #1 lights up immediately.
@@ -146,6 +151,7 @@ void LatterRuntime::turn_screen_off() noexcept {
     intercom_session().stop_call_with_hw(now_off_ms);
   }
   video_client().stop();
+  evict_calendar_window_store();
   ui.release_screensaver_heavy_buffers();
   const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   const size_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
@@ -205,7 +211,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
     display_lifecycle().on_enter_screensaver(
         now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms,
         manual || sc_ss_override);
-    if (this->disp_.sync_poller_fn != nullptr) this->disp_.sync_poller_fn(this->disp_.ctx, true);
+    if (this->disp_ != nullptr) sync_display_poller(this->disp_, true);
     ui.record_ambient_frame_ms(now_ss_ms);
     this->apply_power_policy();
   } else {
@@ -315,15 +321,16 @@ void LatterRuntime::apply_power_policy() noexcept {
       this->is_announcement_running() || this->is_local_mp_playing() ||
       this->is_local_mp_announcing() || intercom_call_busy();
 
-  const bool ble_sw = (this->ble_.ctx != nullptr) && prefs.ble_beacon_enabled;
+#if LATTER_HAS_BEACON_HDR
+  const bool ble_sw = (this->ble_ != nullptr) && prefs.ble_beacon_enabled;
   evaluate_radio_policy(
-      &this->ble_, wifi_ptr, wifi_up, ble_sw,
+      this->ble_, wifi_ptr, wifi_up, ble_sw,
       beacon_mode_index(pref_ble_beacon_mode_cstr(prefs)), rs.hw_usb_connected,
       rs.nav.is_hibernating || rs.nav.is_restarting, rs.nav.ota_in_progress || ota_hs_wake,
       rs.nav.display_power_state, high_tput_needed, now_p, link.ha_connected, va_radio_priority,
       ble_link_yield, weak_link);
-  if (this->ble_.ctx != nullptr) {
-    const bool ble_on = this->ble_.is_active();
+  if (this->ble_ != nullptr) {
+    const bool ble_on = this->ble_->is_active();
     if (ble_on) {
       boot_timing_note(BootMilestone::BLE_STARTED, now_p);
     }
@@ -333,6 +340,11 @@ void LatterRuntime::apply_power_policy() noexcept {
       this->publish_device_telemetry();
     }
   }
+#else
+  (void)wifi_ptr;
+  (void)high_tput_needed;
+  (void)ble_link_yield;
+#endif
 
   // IMU mode via pluggable IImuDriver
 #if LATTER_HAS_IMU
@@ -452,8 +464,8 @@ void LatterRuntime::sync_display_brightness(bool preview_skip_publish) noexcept 
       now_ms, now.valid, now.valid ? now.hour : 12, art_active,
       this->panel_is_on(), this->panel_brightness());
 
-  if (plan.apply_call && this->light_.turn_on_fn != nullptr) {
-    this->light_.turn_on_fn(this->light_.ctx, plan.target_bri, plan.transition_ms);
+  if (plan.apply_call) {
+    this->light_.turn_on(plan.target_bri, plan.transition_ms);
   } else if (plan.apply_hal_direct) {
     this->apply_panel_brightness_output(plan.target_bri);
   }
@@ -463,7 +475,8 @@ void LatterRuntime::sync_display_brightness(bool preview_skip_publish) noexcept 
 }
 
 void LatterRuntime::apply_panel_brightness_output(float state) noexcept {
-  if (this->disp_.set_bri_f_fn != nullptr && this->disp_.set_bri_f_fn(this->disp_.ctx, state)) {
+  if (this->disp_ != nullptr && this->disp_panel_op_ != nullptr &&
+      this->disp_panel_op_(this->disp_, DispPanelOp::SetBri, state)) {
     ui_bridge().schedule_disp_update();
   }
 }
@@ -485,8 +498,12 @@ void LatterRuntime::publish_device_telemetry() noexcept {
       static_cast<int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) / 1024U);
   const int psram_min_kb =
       static_cast<int>(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM) / 1024U);
-  const bool ble_on = (this->ble_.ctx != nullptr) &&
-                      ble_beacon_logically_active(this->ble_.is_active());
+#if LATTER_HAS_BEACON_HDR
+  const bool ble_on = (this->ble_ != nullptr) &&
+                      ble_beacon_logically_active(this->ble_->is_active());
+#else
+  const bool ble_on = false;
+#endif
   emit_device_telemetry(link_j, int_free_kb, int_min_kb, int_largest_kb, psram_min_kb, ble_on,
                         profiler_enabled());
 }
@@ -499,10 +516,12 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   ui.teardown_active_app_for_sleep();
   display_lifecycle().on_prepare_hibernate(rs.nav.display_power_state, rs.nav.sleep_start_time);
   this->set_ui_anim_poller(false);
-  if (this->disp_.sync_poller_fn != nullptr) this->disp_.sync_poller_fn(this->disp_.ctx, true);
+  if (this->disp_ != nullptr) sync_display_poller(this->disp_, true);
   rs.nav.hibernate_countdown_val = countdown_sec;
   rs.nav.is_hibernating = true;
   (void)video_client().stop_and_wait();
+  evict_calendar_window_store();
+  va_asset_loader().evict();
   ui.release_screensaver_heavy_buffers();
   ui.art_canvas_drop_all();
   ui.evict_registered_psram_caches();
@@ -525,20 +544,17 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   (void)handle_device_cmd_dismiss_ringing(::esphome::millis());
   audio_arbitrator().clear_dma_drain_mute();
   cancel_va_session_state(true);
-  auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-  if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
+  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)].command(kMpCmdStop, false);
   auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  if (mp.command_fn != nullptr) {
-    mp.command_fn(mp.ctx, kMpCmdStop, true);
-    mp.command_fn(mp.ctx, kMpCmdPause, false);
-  }
+  mp.command(kMpCmdStop, true);
+  mp.command(kMpCmdPause, false);
   this->sync_audio_hw(kHwHintForceMute);
 
   this->sync_display_brightness(false);
   if (countdown_sec > 0) {
     ui.schedule_disp_update();
-  } else if (this->disp_.update_fn != nullptr) {
-    this->disp_.update_fn(this->disp_.ctx);
+  } else if (this->disp_ != nullptr) {
+    this->disp_->update();
   }
 }
 
@@ -629,18 +645,20 @@ void LatterRuntime::factory_reset_device() noexcept {
   this->power_stage_ms_ = ::esphome::millis();
 }
 
-void LatterRuntime::check_firmware_update() noexcept {
-  if (this->fw_upd_.check_fn != nullptr) this->fw_upd_.check_fn(this->fw_upd_.ctx);
-}
+void LatterRuntime::check_firmware_update() noexcept { this->fw_upd_.check(); }
 
 void LatterRuntime::trigger_firmware_update() noexcept {
-  if (this->fw_upd_.perform_fn != nullptr) this->fw_upd_.perform_fn(this->fw_upd_.ctx);
+  this->fw_upd_.perform();
   runtime_state().nav.system_menu_mode = 5;
   ui_bridge().schedule_disp_update();
 }
 
 void LatterRuntime::set_ble_profile_logging(bool enabled) noexcept {
-  if (this->ble_.set_prof_fn != nullptr) this->ble_.set_prof_fn(this->ble_.ctx, enabled);
+#if LATTER_HAS_BEACON_HDR
+  if (this->ble_ != nullptr) this->ble_->set_profile_logging(enabled);
+#else
+  (void)enabled;
+#endif
 }
 
 void LatterRuntime::apply_device_prefs_effects(uint32_t now_ms) noexcept {
@@ -790,12 +808,8 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
 
 void LatterRuntime::on_usb_power_changed(bool vbus, uint32_t now_ms) noexcept {
   auto &s = runtime_state();
-  auto &usb = this->batt_bs_[0];
-  if (usb.publish_fn != nullptr) {
-    const bool has_st = usb.has_state_fn != nullptr && usb.has_state_fn(usb.ctx);
-    const bool cur = usb.state_fn != nullptr && usb.state_fn(usb.ctx);
-    if (!has_st || cur != vbus) usb.publish_fn(usb.ctx, vbus);
-  }
+  const auto &usb = this->batt_bs_[0];
+  if (!usb.has_state() || usb.state() != vbus) usb.publish(vbus);
   if (s.nav.display_power_state == 0) {
     display_lifecycle().note_activity(now_ms);
   }
@@ -833,17 +847,11 @@ void LatterRuntime::on_usb_power_changed(bool vbus, uint32_t now_ms) noexcept {
 
 void LatterRuntime::on_battery_status_updated(bool charging, const char *charge_state_text,
                                               uint32_t now_ms) noexcept {
-  auto &chg = this->batt_bs_[1];
-  if (chg.publish_fn != nullptr) {
-    const bool has_st = chg.has_state_fn != nullptr && chg.has_state_fn(chg.ctx);
-    const bool cur = chg.state_fn != nullptr && chg.state_fn(chg.ctx);
-    if (!has_st || cur != charging) chg.publish_fn(chg.ctx, charging);
-  }
+  const auto &chg = this->batt_bs_[1];
+  if (!chg.has_state() || chg.state() != charging) chg.publish(charging);
   if (charge_state_text != nullptr && std::strcmp(charge_state_text, this->last_chg_text_) != 0) {
     std::snprintf(this->last_chg_text_, sizeof(this->last_chg_text_), "%s", charge_state_text);
-    if (this->batt_chg_text_.publish_fn != nullptr) {
-      this->batt_chg_text_.publish_fn(this->batt_chg_text_.ctx, charge_state_text);
-    }
+    this->batt_chg_text_.publish(charge_state_text);
   }
   auto &s = runtime_state();
   auto &bm = battery_model();
@@ -868,15 +876,10 @@ void LatterRuntime::on_battery_sample_updated(bool cutoff, uint32_t /*now_ms*/) 
   if (bm.vraw_mv > 0) {
     const float volts = static_cast<float>(bm.vraw_mv) / 1000.0f;
     s.hw_batt_voltage = volts;
-    auto &bv = this->batt_fs_[1];
-    if (bv.publish_fn != nullptr) bv.publish_fn(bv.ctx, volts);
+    this->batt_fs_[1].publish(volts);
   }
-  auto &bl = this->batt_bs_[2];
-  if (bl.publish_fn != nullptr) {
-    const bool has_st = bl.has_state_fn != nullptr && bl.has_state_fn(bl.ctx);
-    const bool cur = bl.state_fn != nullptr && bl.state_fn(bl.ctx);
-    if (!has_st || cur != bm.low) bl.publish_fn(bl.ctx, bm.low);
-  }
+  const auto &bl = this->batt_bs_[2];
+  if (!bl.has_state() || bl.state() != bm.low) bl.publish(bm.low);
   if (bm.low && !this->low_batt_logged_) {
     ESP_LOGW("PROF", "[PROF:POWER] trig=LOW_BATT vraw=%dmV vrest=%dmV soc=%.0f%%", bm.vraw_mv,
              bm.vrest_mv, bm.soc_display);
@@ -892,16 +895,15 @@ void LatterRuntime::on_battery_sample_updated(bool cutoff, uint32_t /*now_ms*/) 
 
 void LatterRuntime::update_battery_level_sensor() noexcept {
   const auto &bm = battery_model();
-  auto &bl = this->batt_fs_[0];
+  const auto &bl = this->batt_fs_[0];
   if (!std::isnan(bm.soc_display)) {
     const float lvl = std::round(bm.soc_display);
     runtime_state().hw_batt_level = lvl;
-    if (bl.publish_fn != nullptr) bl.publish_fn(bl.ctx, lvl);
+    bl.publish(lvl);
   } else {
     runtime_state().hw_batt_level = NAN;
-    if (bl.publish_fn != nullptr && bl.has_state_fn != nullptr && bl.has_state_fn(bl.ctx) &&
-        bl.state_fn != nullptr && !std::isnan(bl.state_fn(bl.ctx))) {
-      bl.publish_fn(bl.ctx, NAN);
+    if (bl.has_state() && !std::isnan(bl.state())) {
+      bl.publish(NAN);
     }
   }
 }
@@ -945,9 +947,10 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->power_stage_ms_ = now_ms;
       return;
     case PowerStage::HibWaitPwrKeyRelease: {
-      const auto &pk = this->batt_bs_[3];
-      const bool pk_pressed = pk.state_fn != nullptr && pk.state_fn(pk.ctx);
-      if (pk_pressed && (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 3000U)) return;
+      if (this->batt_bs_[3].state() &&
+          (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 3000U)) {
+        return;
+      }
       rs.nav.is_hibernating = true;
       this->panel_prepare_power_down_(true, true);
       flush_persisted_prefs_if_dirty();
@@ -970,9 +973,12 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
     }
     case PowerStage::HibPreDisconnectDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 60U) return;
-      if (this->va_.clean_disconnect_fn != nullptr) {
-        this->va_.clean_disconnect_fn(this->va_.ctx);
-      } else {
+#if LATTER_HAS_VA_HDR
+      if (this->va_ != nullptr) {
+        clean_disconnect_api_before_hibernate(this->va_);
+      } else
+#endif
+      {
 #ifdef USE_API
         if (::esphome::api::global_api_server != nullptr) {
           ESP_LOGD("power", "Sending clean API DisconnectRequest to Home Assistant before Hibernate rail cut");
@@ -986,22 +992,18 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
     case PowerStage::HibPostDisconnectDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 200U) return;
       this->power_stage_ = PowerStage::Idle;
-      if (this->safe_mode_mark_ok_fn_ != nullptr) {
-        this->safe_mode_mark_ok_fn_(this->safe_mode_ctx_);
-      }
+      this->safe_mode_.run();
       this->enter_hardware_hibernate_();
       return;
     case PowerStage::RestartDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
-      if (this->btn_restart_.press_fn != nullptr) this->btn_restart_.press_fn(this->btn_restart_.ctx);
+      this->btn_restart_.run();
       return;
     case PowerStage::FactoryResetDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
-      if (this->btn_factory_reset_.press_fn != nullptr) {
-        this->btn_factory_reset_.press_fn(this->btn_factory_reset_.ctx);
-      }
+      this->btn_factory_reset_.run();
       return;
   }
 }

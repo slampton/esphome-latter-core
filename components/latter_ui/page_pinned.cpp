@@ -142,6 +142,15 @@ class PinnedAppModule final : public IApp {
   bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
     return rs.nav.pinned_return_page < 0;
   }
+  void on_enter(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    rs.nav.pinned_menu_page = 0;
+    rs.nav.pinned_return_page = -1;
+    rs.nav.menu_scroll_active = false;
+  }
+  void on_exit(uint32_t) noexcept override {
+    runtime_state().nav.pinned_return_page = -1;
+  }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     uint32_t sig = (shortcuts_state().rev * 0xBF58476DU) ^ (compute_shortcuts_ui_sig() | 1U);
@@ -172,9 +181,60 @@ class PinnedAppModule final : public IApp {
     out_sub = rs.nav.pinned_menu_page;
     out_drill = (rs.nav.pinned_return_page >= 0) ? 1 : 0;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    const uint32_t tkey = make_tap_target_key(PageId::PINNED, ev.widget_id, ev.param);
+    if (rs.nav.pinned_return_page >= 0 && ev.widget_id == WidgetId::BACK_BUTTON) {
+      if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int total_pages = pinned_total_pages();
+        rs.nav.pinned_menu_page = std::clamp(rs.nav.pinned_return_page, 0, std::max(0, total_pages - 1));
+        rs.nav.pinned_return_page = -1;
+        rs.nav.menu_scroll_active = false;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+    if (!rs.nav.menu_scroll_active && ev.hit != nullptr &&
+        (ev.hit->flags & kHitLongPress) != 0U &&
+        ev.widget_id >= WidgetId::PINNED_CARD_BASE &&
+        ev.widget_id < WidgetId::PINNED_CARD_BASE + 16) {
+      touch_gesture().arm_long_press(ev.widget_id, ev.param);
+      schedule_core_timeout(kTimeoutTouchLongPressId, kinematics::kLongPressHoldMs, []() {
+        touch_engine().tick(touch_detail::now_or_hal_ms(last_user_touch_ms()));
+      });
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    if (!rs.nav.menu_scroll_active) {
+      const int total_pages = pinned_total_pages();
+      if (touch_detail::handle_tile_grid_chevron_tap(
+              ev.widget_id, ev.hit, ev.now_ms, PageId::PINNED,
+              rs.nav.pinned_menu_page, total_pages, rs, rt)) {
+        if (rs.nav.menu_scroll_active) {
+          rs.nav.pinned_return_page = -1;
+        }
+        return true;
+      }
+      const uint32_t tkey = make_tap_target_key(PageId::PINNED, ev.widget_id, ev.param);
+      if (ev.widget_id >= WidgetId::PINNED_CARD_BASE &&
+          ev.widget_id < WidgetId::PINNED_CARD_BASE + 16 &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto &sc = shortcuts_state();
+        const int idx = static_cast<int>(ev.param);
+        if (idx >= 0 && static_cast<size_t>(idx) < sc.pinned_items.size()) {
+          const ShortcutItem item_copy = sc.pinned_items[static_cast<size_t>(idx)];
+          ev.engine->activate_shortcut_item(item_copy, ShortcutOrigin::PINNED_APP, ev.now_ms);
+        }
+      }
+    }
+    return true;
   }
   bool on_long_press(const HitEvent &ev) override {
     if (ev.engine == nullptr) return false;

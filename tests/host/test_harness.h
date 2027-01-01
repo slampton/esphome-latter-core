@@ -37,7 +37,7 @@
 #include "../../include/latter_runtime_iface.h"
 #include "../../include/latter_tlv.h"
 #include "../../include/latter_touch_types.h"
-#include "../../include/hal/hal_registry.h"
+#include "../../include/hal/hal_drivers.h"
 #include "../../include/state/device_runtime_state.h"
 #include "../../include/state/state_nvs_snapshot.h"
 
@@ -244,22 +244,16 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   std::string fw_latest_version() const override { return fw_latest; }
   latter_core::RuntimeTimeSnapshot current_time() const noexcept override { return now_snap; }
   bool panel_is_on() const noexcept override { return panel_on; }
-  float panel_brightness() const noexcept override { return panel_bri; }
-  bool wifi_connected() const noexcept override { return wifi_up; }
   bool is_mww_running() const noexcept override { return mww_running; }
   bool is_va_running() const noexcept override { return va_running; }
   bool is_local_mp_playing() const noexcept override { return local_mp_playing; }
   bool is_local_mp_paused() const noexcept override { return local_mp_paused; }
-  bool is_local_mp_announcing() const noexcept override { return local_mp_announcing; }
-  bool is_local_mp_not_idle() const noexcept override { return local_mp_not_idle; }
   float local_mp_volume() const noexcept override { return local_mp_vol; }
   bool is_speaker_enabled() const noexcept override { return spk_enabled; }
   bool is_speaker_busy() const noexcept override { return spk_busy; }
   bool is_tts_active() const noexcept override { return tts_active; }
   bool is_announcement_running() const noexcept override { return ann_running; }
   bool home_wallpaper_loaded() const noexcept override { return home_wp_loaded; }
-  bool screensaver_photo_loaded() const noexcept override { return ss_photo_loaded; }
-  bool camera_snapshot_loaded() const noexcept override { return cam_snap_loaded; }
   void fill_audio_hw_snapshot(latter_core::AudioHwSnapshot &out) const noexcept override { out = hw_snap; }
 
   void note_wake_reason(latter_core::WakeReason r) noexcept override {
@@ -317,19 +311,13 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   void schedule_throttled_disp_update() noexcept override { ++schedule_throttled_disp_update_calls; }
   void on_boot_sync_settled(uint32_t) noexcept override { ++on_boot_sync_settled_calls; }
 
-  void sync_output_volume(int mode_hint) noexcept override {
-    ++sync_output_volume_calls;
-    last_output_vol_mode = mode_hint;
-  }
   void sync_audio_hw(int hint_flags) noexcept override {
     ++sync_audio_hw_calls;
     last_audio_hw_hint = hint_flags;
   }
   void apply_wake_word_sensitivities() noexcept override { ++apply_wake_word_sensitivities_calls; }
-  void stop_mww() noexcept override { ++stop_mww_calls; }
   void cycle_primary_wake_word() noexcept override { ++cycle_primary_wake_word_calls; }
   void start_va() noexcept override { ++start_va_calls; }
-  void toggle_va() noexcept override { ++toggle_va_calls; }
   void cancel_va() noexcept override { ++cancel_va_calls; }
   void abort_va() noexcept override { ++abort_va_calls; }
   void preempt_va_for_alert() noexcept override { ++preempt_va_for_alert_calls; }
@@ -349,8 +337,6 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   void set_local_volume(float, bool, bool) noexcept override { ++set_local_volume_calls; }
   void set_local_speaker_vol_pct(int) noexcept override { ++set_local_speaker_vol_pct_calls; }
   void pause_local_mp() noexcept override { ++pause_local_mp_calls; }
-  void stop_local_mp() noexcept override { ++stop_local_mp_calls; }
-  void clear_local_track_meta() noexcept override { ++clear_local_track_meta_calls; }
   void toggle_ha_music(uint32_t) noexcept override { ++toggle_ha_music_calls; }
   void clear_ha_music_queue(uint32_t) noexcept override { ++clear_ha_music_queue_calls; }
   void step_music_local_volume_pct(int vol_pct) noexcept override {
@@ -368,7 +354,6 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   }
   void speaker_join_target(uint32_t) noexcept override { ++speaker_join_target_calls; }
   void speaker_unjoin_target(uint32_t) noexcept override { ++speaker_unjoin_target_calls; }
-  void stop_doorbell_audio() noexcept override { ++stop_doorbell_audio_calls; }
   void intercom_call_device(std::string_view target_slug, uint32_t) noexcept override {
     ++intercom_call_device_calls;
     last_intercom_target = std::string(target_slug);
@@ -410,11 +395,6 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   void release_hidden_camera() noexcept override { ++release_hidden_camera_calls; }
   void sync_camera_stream() noexcept override { ++sync_camera_stream_calls; }
   void stop_camera_stream() noexcept override { ++stop_camera_stream_calls; }
-  int stop_and_release_all_fetchers_last_keep{0};
-  void stop_and_release_all_fetchers(bool keep) noexcept override {
-    ++stop_and_release_all_fetchers_calls;
-    stop_and_release_all_fetchers_last_keep = keep ? 1 : 0;
-  }
 };
 
 struct SpyUiBridge final : public latter_core::NullUiBridge {

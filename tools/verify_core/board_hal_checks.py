@@ -466,13 +466,12 @@ def _verify_ota_and_api_security(failures: list[str]) -> None:
         )
     rt_h = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.h")
     rt_cpp = read_text_cached(ROOT / "components" / "latter_core" / "latter_runtime.cpp")
+    rt_combined = rt_h + "\n" + rt_cpp
     if (
         len(re.findall(r"\bon_ota_begin\s*\(\s*\)", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
         or len(re.findall(r"\bon_ota_progress\s*\(\s*x\s*\)", sys_uncommented)) != EXPECTED_OTA_HOOK_CALLS
-        or "handle_ota_begin" not in rt_h
-        or "handle_ota_progress" not in rt_h
-        or "ota_begin_fn" not in rt_cpp
-        or "ota_progress_fn" not in rt_cpp
+        or "handle_ota_begin" not in rt_combined
+        or "handle_ota_progress" not in rt_combined
     ):
         failures.append(
             "[OTA SECURITY] modules/system_*.yaml must wire on_ota_begin()/on_ota_progress(x) "

@@ -65,7 +65,9 @@ void LatterTouchscreen::setup() {
   this->focaltech_id_verified_ = false;
   this->last_frame_ = TouchFrame{};
 
-  hal::hal_registry().set_touch(this);
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+  hal::hal_touch().bind(this);
+#endif
 
   if (this->reset_pin_ != nullptr) {
     this->reset_pin_->setup();
@@ -208,7 +210,9 @@ void LatterTouchscreen::complete_setup_ready_() {
     this->stop_poller();
   }
 
-  hal::hal_registry().set_touch(this);
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+  hal::hal_touch().bind(this);
+#endif
   this->setup_complete_ = true;
 
   ESP_LOGD(TAG, "Touch HAL ready: proto=%s chip=0x%04X addr=0x%02X mode=%s poll=%ums max_pts=%u raw=%dx%d",
@@ -708,6 +712,49 @@ void LatterTouchscreen::update_touches() {
     this->add_raw_touch_position_(0, cx, cy);
   }
 }
+
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+namespace hal {
+
+const char *Esp32TouchDriver::name() const noexcept {
+  return (dev_ != nullptr) ? dev_->name() : "none";
+}
+
+uint8_t Esp32TouchDriver::max_points() const noexcept {
+  return (dev_ != nullptr) ? dev_->max_points() : 0U;
+}
+
+bool Esp32TouchDriver::is_ready() const noexcept {
+  return (dev_ != nullptr) && dev_->is_ready();
+}
+
+void Esp32TouchDriver::pump() noexcept {
+  if (dev_ != nullptr) dev_->pump();
+}
+
+void Esp32TouchDriver::set_sleep_mode(bool sleep) noexcept {
+  if (dev_ != nullptr) dev_->set_sleep_mode(sleep);
+}
+
+void Esp32TouchDriver::recover_if_failed(uint32_t now_ms) noexcept {
+  if (dev_ != nullptr) dev_->recover_if_failed(now_ms);
+}
+
+void Esp32TouchDriver::prepare_for_restart() noexcept {
+  if (dev_ != nullptr) dev_->prepare_for_restart();
+}
+
+TouchFrame Esp32TouchDriver::last_frame() const noexcept {
+  return (dev_ != nullptr) ? dev_->last_frame() : TouchFrame{};
+}
+
+ActiveTouch &hal_touch() noexcept {
+  static ActiveTouch s_touch{};
+  return s_touch;
+}
+
+}  // namespace hal
+#endif  // USE_ESP32 && !LATTER_HOST_TEST
 
 }  // namespace latter_core
 

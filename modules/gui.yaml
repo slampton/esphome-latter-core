@@ -124,7 +124,7 @@ display:
       ctx.ip_addr = ip_sv.empty() ? latter_ui::UiStrView{} : latter_ui::UiStrView(ip_sv.data(), ip_sv.size());
       ctx.ble_active = rt.ble_active();
       std::string sys_fw_ver, sys_fw_sum, sys_wake_word;
-      if (rs.nav.gui_page == 4) {
+      if (rs.nav.gui_page == latter_core::PageId::SYSTEM) {
         sys_fw_ver = rt.fw_latest_version();
         sys_fw_sum = rt.fw_release_summary();
         sys_wake_word = rt.primary_wake_word();

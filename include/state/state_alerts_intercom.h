@@ -259,11 +259,17 @@ struct IntercomRuntimeState {
 };
 
 struct IntercomPeerRecord {
-  std::string id{};
-  std::string name{};
-  std::string area{};
+  PsramString id{};
+  PsramString name{};
+  PsramString area{};
   char kind{'d'};    // 'd' = Device, 'a' = Area
   char status{'r'};  // 'r' = ready, 'b' = busy, 'd' = dnd/bedtime, 'o' = offline
+
+  IntercomPeerRecord() = default;
+  IntercomPeerRecord(std::string_view peer_id, std::string_view peer_name,
+                     std::string_view peer_area = "", char peer_kind = 'd',
+                     char peer_status = 'r')
+      : id(peer_id), name(peer_name), area(peer_area), kind(peer_kind), status(peer_status) {}
 
   constexpr bool is_area() const noexcept { return kind == 'a'; }
   constexpr bool is_callable() const noexcept { return status == 'r'; }
@@ -273,7 +279,7 @@ struct IntercomPeersState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
   uint32_t state_rev = 0;
-  std::vector<IntercomPeerRecord> peers{};
+  PsramVector<IntercomPeerRecord> peers{};
 };
 
 struct IntercomCallState {
@@ -283,7 +289,6 @@ struct IntercomCallState {
   std::string call_id{};
   std::string state = "idle";  // idle | ringing_in | ringing_out | active
   std::string kind{};          // "" | device | area | doorbell
-  std::string peer_id{};
   std::string peer_name{};
   std::string peer_area{};
   std::string camera_entity{};
@@ -291,7 +296,6 @@ struct IntercomCallState {
   bool muted = false;
   bool talking = false;
   std::string ws_url{};
-  uint32_t started_at = 0;
   uint32_t local_active_since_ms = 0;
 
   bool is_idle() const noexcept { return state.empty() || state == "idle"; }
@@ -364,11 +368,16 @@ inline constexpr int MAX_CAMERA_SLOTS = kLimitCamerasMaxRecords;
 inline constexpr int kMaxDoorbellReplyPhrases = kLimitDoorbellReplyPhrasesMaxRecords;
 
 struct CameraRecord {
-  std::string entity_id = "";
-  std::string name = "";
-  std::string area_id = "";
+  PsramString entity_id = "";
+  PsramString name = "";
+  PsramString area_id = "";
   uint16_t caps = 0;
-  std::string unlock_entity = "";
+  PsramString unlock_entity = "";
+
+  CameraRecord() = default;
+  CameraRecord(std::string_view eid, std::string_view nm, std::string_view aid = "",
+               uint16_t cp = 0U, std::string_view unl = "")
+      : entity_id(eid), name(nm), area_id(aid), caps(cp), unlock_entity(unl) {}
 
   constexpr bool has_audio() const noexcept { return (caps & kCamCapAudio) != 0U; }
   constexpr bool has_talkback() const noexcept { return (caps & kCamCapTalkback) != 0U; }
@@ -377,7 +386,7 @@ struct CameraRecord {
   constexpr bool show_reply() const noexcept { return (caps & kCamCapReply) != 0U; }
   constexpr bool is_pinned() const noexcept { return (caps & kCamCapPinned) != 0U; }
   bool has_unlock() const noexcept { return ((caps & kCamCapUnlock) != 0U) && !unlock_entity.empty(); }
-  bool unlock_is_lock() const noexcept { return unlock_entity.rfind("lock.", 0) == 0; }
+  bool unlock_is_lock() const noexcept { return unlock_entity.starts_with("lock."); }
 };
 
 struct CamerasState {
@@ -395,15 +404,15 @@ struct CamerasState {
   std::string stage_stream_url = "";
   std::string stage_grid_url = "";
   std::string stage_screensaver_cameras = "";
-  std::vector<CameraRecord> stage_records{};
-  std::vector<std::string> stage_reply_phrases{};
+  PsramVector<CameraRecord> stage_records{};
+  PsramVector<PsramString> stage_reply_phrases{};
 
   std::string camera_snapshot_url = "";
   std::string camera_stream_url = "";
   std::string camera_grid_url = "";
   std::string screensaver_cameras = "";
-  std::vector<CameraRecord> records{};
-  std::vector<std::string> reply_phrases{};
+  PsramVector<CameraRecord> records{};
+  PsramVector<PsramString> reply_phrases{};
   bool cold_has_cameras = false;  // Cold-boot structural hint from HibernateSnapshot until live cameras_catalog arrives
 
   void clear_catalog_staging() {
@@ -428,7 +437,8 @@ inline CamerasState &cameras_state() noexcept {
 
 bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState &st = cameras_state());
 
-inline int append_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
+template <typename VecT>
+inline int append_cameras_records(std::string_view raw, VecT &out,
                                   int max_slots = MAX_CAMERA_SLOTS) {
   if (raw.empty() || max_slots <= 0) return 0;
   const int cap = (max_slots < MAX_CAMERA_SLOTS) ? max_slots : MAX_CAMERA_SLOTS;
@@ -484,13 +494,14 @@ inline int append_cameras_records(std::string_view raw, std::vector<CameraRecord
   return added;
 }
 
-inline int parse_cameras_records(std::string_view raw, std::vector<CameraRecord> &out,
+template <typename VecT>
+inline int parse_cameras_records(std::string_view raw, VecT &out,
                                  int max_slots = MAX_CAMERA_SLOTS) {
   out.clear();
   return append_cameras_records(raw, out, max_slots);
 }
 
-inline const std::vector<CameraRecord> &resolved_camera_records(const CamerasState &cs = cameras_state()) noexcept {
+inline const PsramVector<CameraRecord> &resolved_camera_records(const CamerasState &cs = cameras_state()) noexcept {
   return cs.records;
 }
 
@@ -500,7 +511,11 @@ inline int count_configured_cameras(const CamerasState &cs = cameras_state()) no
 }
 
 inline int resolved_doorbell_reply_phrases(const CamerasState &cs, std::vector<std::string> &out) {
-  out = cs.reply_phrases;
+  out.clear();
+  out.reserve(cs.reply_phrases.empty() ? 3U : cs.reply_phrases.size());
+  for (const auto &p : cs.reply_phrases) {
+    out.push_back(p.str());
+  }
   if (out.empty()) {
     out.emplace_back("Be right there.");
     out.emplace_back("Leave it at the door.");
@@ -532,14 +547,15 @@ inline bool can_start_online_art_fetch(bool has_existing_buffer = false) noexcep
 }
 
 
-inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string> &out) {
+template <typename VecT>
+inline int parse_broadcast_phrases(std::string_view raw, VecT &out) {
   out.clear();
   if (raw.empty()) return 0;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
   if (!cur.enter_array(arr)) return 0;
   uint32_t dropped = 0U;
-  std::string tmp;
+  PsramString tmp;
   while (cur.next_elem(arr)) {
     if (cur.peek_type() != JsonType::String) {
       if (!cur.skip_value()) break;
@@ -551,7 +567,7 @@ inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string
       continue;
     }
     if (!cur.read_string(tmp)) break;
-    const std::string_view cleaned = trim_ascii_ws(tmp);
+    const std::string_view cleaned = trim_ascii_ws(tmp.view());
     if (!cleaned.empty()) {
       out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitBroadcastPhraseMaxBytes)));
     }
@@ -562,7 +578,8 @@ inline int parse_broadcast_phrases(std::string_view raw, std::vector<std::string
   return static_cast<int>(out.size());
 }
 
-inline int parse_doorbell_reply_phrases(std::string_view raw, std::vector<std::string> &out,
+template <typename VecT>
+inline int parse_doorbell_reply_phrases(std::string_view raw, VecT &out,
                                         bool include_defaults = true) {
   out.clear();
   if (!raw.empty()) {
@@ -570,7 +587,7 @@ inline int parse_doorbell_reply_phrases(std::string_view raw, std::vector<std::s
     JsonArrayIter arr{};
     if (cur.enter_array(arr)) {
       uint32_t dropped = 0U;
-      std::string tmp;
+      PsramString tmp;
       while (cur.next_elem(arr)) {
         if (cur.peek_type() != JsonType::String) {
           if (!cur.skip_value()) break;
@@ -582,7 +599,7 @@ inline int parse_doorbell_reply_phrases(std::string_view raw, std::vector<std::s
           continue;
         }
         if (!cur.read_string(tmp)) break;
-        const std::string_view cleaned = trim_ascii_ws(tmp);
+        const std::string_view cleaned = trim_ascii_ws(tmp.view());
         if (!cleaned.empty()) {
           out.emplace_back(utf8_safe_prefix(cleaned, static_cast<size_t>(kLimitDoorbellReplyPhraseMaxBytes)));
         }
@@ -849,8 +866,9 @@ struct ScreensaverCameraSelection {
   std::string entity_ids[4]{};
 };
 
+template <typename VecT>
 inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
-    const std::vector<CameraRecord> &cams_vec,
+    const VecT &cams_vec,
     std::string_view screensaver_cameras_wire,
     uint8_t layout_idx) {
   ScreensaverCameraSelection out{};

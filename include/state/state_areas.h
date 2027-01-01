@@ -58,38 +58,59 @@ inline constexpr int kMaxAreaClimates     = kLimitAreaClimatesMaxRecords;
 inline constexpr int kMaxBroadcastPhrases = kLimitBroadcastPhrasesMaxRecords;
 
 struct AlarmPanelItem {
-  std::string entity_id = "";
-  std::string name = "";
-  std::string area_id = "";
-  std::string state = "";
+  PsramString entity_id = "";
+  PsramString name = "";
+  PsramString area_id = "";
+  PsramString state = "";
   uint16_t caps = 0;
+
+  AlarmPanelItem() = default;
+  AlarmPanelItem(std::string_view eid, std::string_view nm, std::string_view aid = "",
+                 std::string_view st = "", uint16_t cp = 0U)
+      : entity_id(eid), name(nm), area_id(aid), state(st), caps(cp) {}
 };
 
 struct ThermostatZoneItem {
-  std::string entity_id = "";
-  std::string name = "";
-  std::string area_id = "";
-  std::string mode = "";
+  PsramString entity_id = "";
+  PsramString name = "";
+  PsramString area_id = "";
+  PsramString mode = "";
   int target_temp = -1;
   float current_temp = NAN;
   uint16_t caps = 0;
+
+  ThermostatZoneItem() = default;
+  ThermostatZoneItem(std::string_view eid, std::string_view nm, std::string_view aid = "",
+                     std::string_view md = "", int tgt = -1, float cur = NAN, uint16_t cp = 0U)
+      : entity_id(eid), name(nm), area_id(aid), mode(md), target_temp(tgt), current_temp(cur), caps(cp) {}
 };
 
 struct EntryControlItem {
-  std::string entity_id = "";
-  std::string name = "";
-  std::string area_id = "";
+  PsramString entity_id = "";
+  PsramString name = "";
+  PsramString area_id = "";
   bool is_lock = true;
   LockState lock_state = LockState::UNKNOWN;
   GarageState garage_state = GarageState::UNKNOWN;
+
+  EntryControlItem() = default;
+  EntryControlItem(std::string_view eid, std::string_view nm, std::string_view aid = "",
+                   bool lk = true, LockState ls = LockState::UNKNOWN,
+                   GarageState gs = GarageState::UNKNOWN)
+      : entity_id(eid), name(nm), area_id(aid), is_lock(lk), lock_state(ls), garage_state(gs) {}
 };
 
 struct VacuumUnitItem {
-  std::string entity_id = "";
-  std::string name = "";
-  std::string area_id = "";
-  std::string state = "";
+  PsramString entity_id = "";
+  PsramString name = "";
+  PsramString area_id = "";
+  PsramString state = "";
   uint16_t caps = 0;
+
+  VacuumUnitItem() = default;
+  VacuumUnitItem(std::string_view eid, std::string_view nm, std::string_view aid = "",
+                 std::string_view st = "", uint16_t cp = 0U)
+      : entity_id(eid), name(nm), area_id(aid), state(st), caps(cp) {}
 };
 
 struct HomeHubState {
@@ -103,27 +124,27 @@ struct HomeHubState {
   uint32_t stage_rev = 0;
   uint16_t stage_next_chunk = 0;
   uint16_t stage_chunk_count = 0;
-  std::vector<AlarmPanelItem> stage_alarms{};
-  std::vector<ThermostatZoneItem> stage_thermostats{};
-  std::vector<EntryControlItem> stage_entries{};
-  std::vector<VacuumUnitItem> stage_vacuums{};
-  std::vector<std::string> stage_broadcast_phrases{};
+  PsramVector<AlarmPanelItem> stage_alarms{};
+  PsramVector<ThermostatZoneItem> stage_thermostats{};
+  PsramVector<EntryControlItem> stage_entries{};
+  PsramVector<VacuumUnitItem> stage_vacuums{};
+  PsramVector<PsramString> stage_broadcast_phrases{};
 
   std::string home_categories = "";      // ordered available Home Hub category tokens ("alarm,intercom,thermostat,entry,vacuum")
   int alarm_idx = 0;
-  std::vector<AlarmPanelItem> alarms{};
-  std::vector<std::string> broadcast_phrase_list{};
+  PsramVector<AlarmPanelItem> alarms{};
+  PsramVector<PsramString> broadcast_phrase_list{};
   int tab = 0;
   int mode_bar_page = 0;
   bool more_open = false;
   int thermostat_idx = 0;
-  std::vector<ThermostatZoneItem> thermostats{};
+  PsramVector<ThermostatZoneItem> thermostats{};
   int entry_page = 0;
-  std::vector<EntryControlItem> entries{};
+  PsramVector<EntryControlItem> entries{};
   int broadcast_page = 0;
   int vacuum_idx = 0;
-  std::vector<VacuumUnitItem> vacuums{};
-  std::vector<ThermostatZoneItem> area_climates{};
+  PsramVector<VacuumUnitItem> vacuums{};
+  PsramVector<ThermostatZoneItem> area_climates{};
   uint32_t local_mutation_seq = 0;
   std::string local_edit_entity = "";
   uint32_t local_edit_ms = 0;
@@ -218,9 +239,13 @@ struct AreaContextState {
 };
 
 struct RemoteSlotItem {
-  std::string entity_id = "";
-  std::string name = "";
+  PsramString entity_id = "";
+  PsramString name = "";
   bool is_on = false;
+
+  RemoteSlotItem() = default;
+  RemoteSlotItem(std::string_view eid, std::string_view nm, bool on = false)
+      : entity_id(eid), name(nm), is_on(on) {}
 };
 
 struct RemoteState {
@@ -235,11 +260,11 @@ struct RemoteState {
   uint16_t stage_next_chunk = 0;
   uint16_t stage_chunk_count = 0;
   int stage_total_count = 0;
-  std::vector<RemoteSlotItem> stage_slots{};
+  PsramVector<RemoteSlotItem> stage_slots{};
 
   int active_slot = 0;
   int configured_count = 0;
-  std::vector<RemoteSlotItem> catalog_slots{};
+  PsramVector<RemoteSlotItem> catalog_slots{};
   std::string vol_target_name = "";
   int vol_pct = -1;
   int vol_half_pct = -1;
@@ -265,9 +290,6 @@ struct AreaRuntimeState {
   std::string domain_filter = "scene";
   std::string active_area_id = "";
   std::string active_area_name = "Area Control";
-  std::string area_label = "Home";
-  std::string site_id = "primary";
-  std::string ble_proxy = "";
   std::string available_domains_csv = "";
   int cat_dock_page = 0;
   int more_cat_page = 0;
@@ -409,7 +431,7 @@ struct RemoteRuntimeState {
   int active_slot = 0;
   int control_page = 0;
   int mode_bar_win_start = 0;
-  std::vector<RemoteSlotItem> slots{};
+  PsramVector<RemoteSlotItem> slots{};
   std::string action_feedback = "";
   uint32_t feedback_timer = 0;
   std::string vol_target_name = "";
@@ -592,9 +614,18 @@ inline std::string fallback_entity_label_sv(std::string_view ent_id) {
 
 
 int parse_thermostats_summary_records(std::string_view raw,
-                                      std::vector<ThermostatZoneItem> &out_items,
+                                      PsramVector<ThermostatZoneItem> &out_items,
                                       int max_items = kMaxThermostatZones,
                                       bool has_area_col = true);
+inline int parse_thermostats_summary_records(std::string_view raw,
+                                             std::vector<ThermostatZoneItem> &out_items,
+                                             int max_items = kMaxThermostatZones,
+                                             bool has_area_col = true) {
+  PsramVector<ThermostatZoneItem> tmp;
+  const int n = parse_thermostats_summary_records(raw, tmp, max_items, has_area_col);
+  out_items.assign(tmp.begin(), tmp.end());
+  return n;
+}
 
 inline void sync_home_hub_for_active_area(std::string_view active_area_id,
                                           HomeHubState &hub = home_hub_state()) {

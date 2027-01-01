@@ -5,6 +5,8 @@
 
 namespace latter_test {
 
+const std::vector<uint8_t> &synthetic_jazzy_lpk2_pack();
+
 namespace {
 
 void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
@@ -261,7 +263,6 @@ bool is_dense_grid_or_gutter_widget(uint16_t wid) noexcept {
          wid == WidgetId::MODE_BAR_RIGHT ||
          wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
          wid == WidgetId::REMOTE_VOL_BACKDROP ||
-         wid == WidgetId::MUSIC_ART_TAP ||
          wid == WidgetId::CAM_VIDEO_TAP ||
          wid == WidgetId::GAMES_PREV_BTN ||
          wid == WidgetId::GAMES_NEXT_BTN ||
@@ -326,7 +327,6 @@ bool is_full_bleed_or_gutter_bezel_exempt(uint16_t wid) noexcept {
   using namespace latter_core;
   return wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
          wid == WidgetId::REMOTE_VOL_BACKDROP ||
-         wid == WidgetId::MUSIC_ART_TAP ||
          wid == WidgetId::CAM_VIDEO_TAP ||
          (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4) ||
          wid == WidgetId::VA_CANCEL_BTN ||
@@ -690,7 +690,6 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
   render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics ambient");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
   rs.music.hud_active = true;
   render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics hud");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) == nullptr);
@@ -1245,14 +1244,21 @@ void test_all_14_pages_and_system_takeovers_rgb565_5geom() {
     st.timer_ringing = true;
     st.va_timer_name = "Pasta";
   });
-  for (const char *va_style : {"nebula", "solaris", "reticle",
-                               "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy"}) {
-    run_takeover(va_style, [&](SystemTakeoverState &st) {
-      st.va_active = true;
-      st.va_vad_active = true;
-      st.va_status_text = "Listening...";
-      st.va_visual_profile_opt = va_style;
-    });
+  {
+    const auto &jazzy_pack = latter_test::synthetic_jazzy_lpk2_pack();
+    runtime_state().voice.dynamic_lpk2_data = jazzy_pack.data();
+    runtime_state().voice.dynamic_lpk2_len = static_cast<uint32_t>(jazzy_pack.size());
+    for (const char *va_style : {"nebula", "solaris", "reticle",
+                                 "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy"}) {
+      run_takeover(va_style, [&](SystemTakeoverState &st) {
+        st.va_active = true;
+        st.va_vad_active = true;
+        st.va_status_text = "Listening...";
+        st.va_visual_profile_opt = va_style;
+      });
+    }
+    runtime_state().voice.dynamic_lpk2_data = nullptr;
+    runtime_state().voice.dynamic_lpk2_len = 0U;
   }
   ui::pin_pad_open(ui::PinPadTargetKind::ALARM_ACTION, "Enter Security PIN", fix.ctx.now_ms);
   run_takeover("Takeover::PinPad", [](SystemTakeoverState &) {});
@@ -3804,11 +3810,13 @@ void test_ips_color_compensation_and_bake_lut_d091() {
 
     auto &rs = runtime_state();
     const int prev_pwr = rs.nav.display_power_state;
+    const uint8_t prev_ss_style = persisted_prefs().screensaver_style;
     rs.nav.display_power_state = 1;
-    fix.ctx.screensaver_style_opt = "clock_face";
+    persisted_prefs().screensaver_style = 0U;  // "clock_face"
     const uint32_t sig_green = compute_idle_state_signature(fix.ctx);
     fix.ctx.theme_primary = custom_amber;
     const uint32_t sig_amber = compute_idle_state_signature(fix.ctx);
+    persisted_prefs().screensaver_style = prev_ss_style;
     LATTER_CHECK(sig_green != sig_amber);
 
     SystemTakeoverState st{};
@@ -3842,6 +3850,18 @@ void test_ips_color_compensation_and_bake_lut_d091() {
 void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   using namespace latter_ui;
   using namespace latter_core;
+
+  const auto &jazzy_pack = latter_test::synthetic_jazzy_lpk2_pack();
+  struct ScopedJazzySeed {
+    ScopedJazzySeed(const uint8_t *d, size_t n) noexcept {
+      runtime_state().voice.dynamic_lpk2_data = d;
+      runtime_state().voice.dynamic_lpk2_len = static_cast<uint32_t>(n);
+    }
+    ~ScopedJazzySeed() noexcept {
+      runtime_state().voice.dynamic_lpk2_data = nullptr;
+      runtime_state().voice.dynamic_lpk2_len = 0U;
+    }
+  } jazzy_seed(jazzy_pack.data(), jazzy_pack.size());
 
   HostSurfaceFixture fix{};
   static constexpr const char *kProfiles[9] = {
@@ -7431,6 +7451,48 @@ void test_pocket_s3_perf_and_stagger_regressions_9geom() {
     set_cloud_bake_stagger_for_test(false);
     rs.hw_usb_connected = prev_usb;
     sky_base_cache_drop();
+  }
+
+  // 4. Camera sub-ROI (zoom_q8, pan_x_q8, pan_y_q8) blitter crop across all 9 geometries
+  {
+    HostSurfaceFixture fix{};
+    reset_clip_rect();
+    constexpr int kSrcW = 64;
+    constexpr int kSrcH = 64;
+    auto pack565 = [](uint8_t r, uint8_t g, uint8_t b) constexpr noexcept -> uint16_t {
+      return static_cast<uint16_t>(((r & 0xF8U) << 8) | ((g & 0xFCU) << 3) | (b >> 3));
+    };
+    const uint16_t c_tl = pack565(240, 32, 32);
+    const uint16_t c_tr = pack565(32, 220, 48);
+    const uint16_t c_bl = pack565(32, 64, 240);
+    const uint16_t c_br = pack565(240, 220, 32);
+    std::vector<uint16_t> src(static_cast<size_t>(kSrcW * kSrcH), 0U);
+    for (int y = 0; y < kSrcH; ++y) {
+      for (int x = 0; x < kSrcW; ++x) {
+        const bool right = (x >= kSrcW / 2);
+        const bool bottom = (y >= kSrcH / 2);
+        src[static_cast<size_t>(y * kSrcW + x)] =
+            bottom ? (right ? c_br : c_bl) : (right ? c_tr : c_tl);
+      }
+    }
+    const CameraRect dst{SCREEN_CX - 32, SCREEN_CY - 32, 64, 64};
+
+    // 2.0x zoom (zoom_q8 = 512) panned hard top-left -> center pixel comes from top-left red quadrant
+    fix.fill(0U);
+    LATTER_CHECK(blit_rgb565_fitted_frame(
+        fix.surf, src.data(), kSrcW, kSrcH, dst, /*fill=*/true, /*clip_round_bezel=*/false,
+        /*zoom_q8=*/512U, /*pan_x_q8=*/-32768, /*pan_y_q8=*/-32768));
+    const uint16_t got_tl = fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + SCREEN_CX];
+    LATTER_CHECK(got_tl == encode_hw_rgb565_raw(c_tl));
+
+    // 2.0x zoom (zoom_q8 = 512) panned hard bottom-right -> center pixel comes from bottom-right yellow quadrant
+    fix.fill(0U);
+    LATTER_CHECK(blit_rgb565_fitted_frame(
+        fix.surf, src.data(), kSrcW, kSrcH, dst, /*fill=*/true, /*clip_round_bezel=*/false,
+        /*zoom_q8=*/512U, /*pan_x_q8=*/32768, /*pan_y_q8=*/32768));
+    const uint16_t got_br = fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + SCREEN_CX];
+    LATTER_CHECK(got_br == encode_hw_rgb565_raw(c_br));
+    LATTER_CHECK(got_tl != got_br);
   }
 
   reset_runtime_state();

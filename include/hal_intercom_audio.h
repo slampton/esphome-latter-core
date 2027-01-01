@@ -429,7 +429,6 @@ class IntercomAecProcessor {
   bool init() noexcept;
   void deinit() noexcept;
   bool is_active() const noexcept { return active_; }
-  size_t chunk_samples() const noexcept { return chunk_samples_; }
   void flush_fifo() noexcept {
     accum_in_ = 0U;
     accum_out_read_ = 0U;
@@ -628,5 +627,99 @@ class LatterIntercomClient {
 };
 
 LatterIntercomClient &intercom_audio_client() noexcept;
+
+// ------------------------------------------------------------------------------
+// 48 kHz -> 16 kHz 3:1 Anti-Aliased Speaker-Reference Decimator & Shared AFE Seam
+// ------------------------------------------------------------------------------
+// Zero-heap 5-tap sinc^2 ([1, 2, 3, 2, 1] / 9) polyphase integer FIR decimator
+// with exact spectral nulls at 16 kHz and 32 kHz folding frequencies. Accepts
+// arbitrary chunk boundaries and mono or stereo 48 kHz post-mixer speaker frames.
+class SpeakerRefDownsampler3x {
+ public:
+  void reset() noexcept {
+    hist_[0] = 0;
+    hist_[1] = 0;
+    hist_[2] = 0;
+    hist_[3] = 0;
+    phase_ = 0U;
+  }
+
+  // Decimate `in_frames_48k` frames (`in_channels` 1 or 2) into `out_pcm_16k` (mono 16 kHz).
+  // Returns number of 16 kHz mono samples written (`<= out_cap_16k`).
+  size_t process(const int16_t *in_pcm_48k,
+                 size_t in_frames_48k,
+                 uint8_t in_channels,
+                 int16_t *out_pcm_16k,
+                 size_t out_cap_16k) noexcept;
+
+ private:
+  int16_t hist_[4]{0, 0, 0, 0};
+  uint8_t phase_{0U};
+};
+
+// Shared Acoustic Front-End (AFE) capture & speaker-reference routing seam.
+// Decouples raw 16 kHz I2S mic capture and I2S TX DMA playback timestamps from
+// LatterIntercomClient so 2-way intercom and v0.10.0 wake-word/VA music barge-in
+// share a single lock-free hardware audio tap.
+class LatterAfeMicrophone {
+ public:
+  using RawMicCallbackFn = void (*)(void *ctx,
+                                    const int16_t *pcm16,
+                                    size_t samples16,
+                                    int64_t capture_time_us);
+  using SpeakerRefCallbackFn = void (*)(void *ctx,
+                                        const int16_t *ref_pcm16,
+                                        size_t samples16,
+                                        uint32_t source_frames_48k);
+  using SpeakerDmaPlayedFn = void (*)(void *ctx,
+                                      uint32_t frames_48k,
+                                      int64_t end_ts_us);
+
+  void reset() noexcept;
+
+  // Register/clear an additional AFE consumer (e.g. barge-in wake-word / VA stream).
+  void bind_barge_in_consumer(void *ctx,
+                              RawMicCallbackFn on_mic_fn,
+                              SpeakerRefCallbackFn on_ref_fn = nullptr,
+                              SpeakerDmaPlayedFn on_dma_fn = nullptr) noexcept;
+  void clear_barge_in_consumer() noexcept;
+  bool has_barge_in_consumer() const noexcept {
+    return barge_in_mic_fn_.load(std::memory_order_acquire) != nullptr ||
+           barge_in_ref_fn_.load(std::memory_order_acquire) != nullptr ||
+           barge_in_dma_fn_.load(std::memory_order_acquire) != nullptr;
+  }
+
+  // Called from resampled 16 kHz microphone data callback (I2S RX task).
+  void on_raw_mic_pcm16(const int16_t *samples,
+                        size_t count,
+                        int64_t capture_time_us = 0) noexcept;
+
+  // Called from speaker mixer / physical speaker output completion callback (I2S TX task).
+  void on_speaker_dma_played(uint32_t frames_48k, int64_t end_ts_us) noexcept;
+
+  // Optional post-mixer 48 kHz speaker tap (media + announcement + sound + intercom):
+  // downsamples to 16 kHz mono and delivers reference chunks to registered barge-in consumer.
+  size_t on_post_mixer_speaker_pcm48(const int16_t *pcm_48k,
+                                     size_t frames_48k,
+                                     uint8_t channels = 1U) noexcept;
+
+  uint32_t raw_mic_callbacks() const noexcept {
+    return mic_cb_count_.load(std::memory_order_relaxed);
+  }
+  uint32_t speaker_dma_callbacks() const noexcept {
+    return dma_cb_count_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  SpeakerRefDownsampler3x ref_downsampler_{};
+  std::atomic<void *> barge_in_ctx_{nullptr};
+  std::atomic<RawMicCallbackFn> barge_in_mic_fn_{nullptr};
+  std::atomic<SpeakerRefCallbackFn> barge_in_ref_fn_{nullptr};
+  std::atomic<SpeakerDmaPlayedFn> barge_in_dma_fn_{nullptr};
+  std::atomic<uint32_t> mic_cb_count_{0U};
+  std::atomic<uint32_t> dma_cb_count_{0U};
+};
+
+LatterAfeMicrophone &latter_afe_microphone() noexcept;
 
 }  // namespace latter_core

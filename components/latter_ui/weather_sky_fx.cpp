@@ -111,7 +111,7 @@ LATTER_ALWAYS_INLINE void blend_fb_px_mapped_q8(uint16_t &dst_hw, int sr5, int s
 
 inline void blend_sky_pixel_q8(Rgb565Surface &it, uint16_t *fb, int x, int y,
                                UiColor fg, int alpha_q8) {
-  if (alpha_q8 <= 0 || x < 0 || x >= SCREEN_W || y < clip_y0() || y > clip_y1()) return;
+  if (alpha_q8 <= 0 || x < 0 || x >= SCREEN_W || !row_in_clip_band(y)) return;
   if (fb == nullptr) {
     if (alpha_q8 >= 64) fast_pixel(it, x, y, scale_color(fg, static_cast<float>(alpha_q8) * (1.0f / 256.0f)));
     return;
@@ -3667,27 +3667,27 @@ bool ensure_sky_cache_slot_buf_(SkyBaseCachePool &pool, SkyBaseCacheSlot *&victi
 
 void blit_sky_slot_to_fb_(uint16_t *fb, const uint16_t *src_px, int cx, int wash_sheet_q8) noexcept {
   frame_base_claim();
-  const int y0 = std::max(0, clip_y0()), y1 = std::min(SCREEN_H - 1, clip_y1());
-  if (y0 > y1) return;
-  if (wash_sheet_q8 > 0) {
-    static constexpr int kFlashInset = LATTER_ROUND_DISPLAY ? 5 : 0;
-    static constexpr UiColor kFlashCol = map_panel_color(UiColor{190, 220, 255});
-    blend_psram_vertical_wash_fast(fb, src_px, y0, y1, kFlashCol.r, kFlashCol.g, kFlashCol.b,
-                                   wash_sheet_q8, 152, kFlashInset, cx);
-  } else {
+  for_each_clip_y_band(0, SCREEN_H - 1, [&](int y0, int y1) {
+    if (wash_sheet_q8 > 0) {
+      static constexpr int kFlashInset = LATTER_ROUND_DISPLAY ? 5 : 0;
+      static constexpr UiColor kFlashCol = map_panel_color(UiColor{190, 220, 255});
+      blend_psram_vertical_wash_fast(fb, src_px, y0, y1, kFlashCol.r, kFlashCol.g, kFlashCol.b,
+                                     wash_sheet_q8, 152, kFlashInset, cx);
+    } else {
 #if LATTER_ROUND_DISPLAY
-    for (int y = y0; y <= y1; ++y) {
-      const int hw = circle_half_span(y, 0) + 2;
-      const int x0 = std::max(0, SCREEN_CX - hw), x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
-      if (x0 <= x1) {
-        const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x0);
-        std::memcpy(fb + off, src_px + off, static_cast<size_t>(x1 - x0 + 1) * sizeof(uint16_t));
+      for (int y = y0; y <= y1; ++y) {
+        const int hw = circle_half_span(y, 0) + 2;
+        const int x0 = std::max(0, SCREEN_CX - hw), x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
+        if (x0 <= x1) {
+          const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x0);
+          std::memcpy(fb + off, src_px + off, static_cast<size_t>(x1 - x0 + 1) * sizeof(uint16_t));
+        }
       }
-    }
 #else
-    blit_psram_band_fast(fb, src_px, y0, y1, true);
+      blit_psram_band_fast(fb, src_px, y0, y1, true);
 #endif
-  }
+    }
+  });
 }
 
 SkyBaseCacheSlot *ensure_static_sky_base_slot_(
@@ -3760,8 +3760,10 @@ void blit_or_bake_sky_base(Rgb565Surface &it, int cx, int cy, std::string_view c
     if (wash_sheet_q8 > 0 && fb != nullptr) {
       static constexpr int kFlashInset = LATTER_ROUND_DISPLAY ? 5 : 0;
       static constexpr UiColor kFlashCol = map_panel_color(UiColor{190, 220, 255});
-      blend_psram_vertical_wash_fast(fb, fb, clip_y0(), clip_y1(), kFlashCol.r, kFlashCol.g, kFlashCol.b,
-                                     wash_sheet_q8, 152, kFlashInset, cx);
+      for_each_clip_y_band(0, SCREEN_H - 1, [&](int y0, int y1) {
+        blend_psram_vertical_wash_fast(fb, fb, y0, y1, kFlashCol.r, kFlashCol.g, kFlashCol.b,
+                                       wash_sheet_q8, 152, kFlashInset, cx);
+      });
     }
   }
   backdrop_max_lum_q8() = compute_sky_base_max_lum_q8(cond, is_night, show_celestial, wash_sheet_q8);

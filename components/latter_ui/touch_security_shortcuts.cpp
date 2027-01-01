@@ -85,7 +85,7 @@ void TouchGestureEngine::apply_optimistic_shortcut_feedback_(const std::string &
                                         uint32_t now_ms) {
   rs.nav.pinned_feedback = label.empty() ? entity_id : label;
   rs.nav.pinned_feedback_ms = (now_ms == 0U) ? 1U : now_ms;
-  auto flip_list = [&](std::vector<ShortcutItem> &vec) {
+  auto flip_list = [&](auto &vec) {
     for (auto &it : vec) {
       if (it.kind != ShortcutKind::ENTITY || it.target != entity_id) continue;
       if (it.state == 0 || it.state == 1) {

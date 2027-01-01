@@ -57,6 +57,17 @@ IApp &active_app_module(const DeviceRuntimeState &rs) noexcept {
   return app_module(rs.nav.gui_page);
 }
 
+bool can_launch_app_module(int page_id, uint32_t device_caps, uint8_t role_bit) noexcept {
+  if (!is_valid_page_id(page_id)) return false;
+  const IApp &mod = app_module(page_id);
+  const uint32_t req = mod.required_caps();
+  return ((device_caps & req) == req) && ((mod.min_role_mask() & role_bit) != 0U);
+}
+
+void sync_tracked_active_page(int page_id) noexcept {
+  tracked_active_page_ref() = page_id;
+}
+
 void notify_active_app_transition(int prev_page, int next_page, uint32_t now_ms) noexcept {
   if (prev_page == next_page) return;
   if (is_valid_page_id(prev_page)) {
@@ -76,10 +87,7 @@ void evict_all_app_psram_caches() noexcept {
 
 void render_active_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int pg = ctx.state().nav.gui_page;
-  const int prev_pg = tracked_active_page_ref();
-  if (prev_pg != pg) {
-    notify_active_app_transition(prev_pg, pg, ctx.now_ms);
-  }
+  tracked_active_page_ref() = pg;
   if (pg != PageId::HOME) {
     home_activity_card_shown() = false;
     home_activity_rendered_rows() = -1;

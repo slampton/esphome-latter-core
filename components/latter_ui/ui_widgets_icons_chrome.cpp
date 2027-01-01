@@ -11,134 +11,65 @@ using namespace latter_core;
 namespace ui {
 
 // ==============================================================================
-// 3. Universal Material Design Icon Dispatch (D-051 / D-071)
+// 3. Universal Material Design Route Icon Dispatch & Tabular Digits (D-051 / D-071)
 // ==============================================================================
-namespace {
-
-inline void draw_mdi_r(Rgb565Surface &it, const char *slug, int cx, int cy, int r,
-                       UiColor col, bool shadow, const char *fallback = "mdi:apps") {
-  if (r <= 1) return;
-  render_mdi_icon(it, slug, cx, cy, std::max(12, 2 * r), col, shadow, fallback);
+void measure_tabular_font_metrics(UiFontView font, int &digit_w, int &colon_w,
+                                  int *out_dot_w) {
+  digit_w = 12;
+  colon_w = 6;
+  if (out_dot_w != nullptr) *out_dot_w = 6;
+  if (font == nullptr) return;
+  int max_d = 0;
+  for (char c = '0'; c <= '9'; ++c) {
+    char s[2] = {c, '\0'};
+    int w = 0, xo = 0, bl = 0, th = 0;
+    font->measure(s, &w, &xo, &bl, &th);
+    const int span = std::max(w, xo + w);
+    if (span > max_d) max_d = span;
+  }
+  if (max_d > 0) digit_w = max_d;
+  int cw = 0, cxo = 0, cbl = 0, cth = 0;
+  font->measure(":", &cw, &cxo, &cbl, &cth);
+  colon_w = std::max(4, std::max(cw, cxo + cw));
+  if (out_dot_w != nullptr) {
+    int dw = 0, dxo = 0, dbl = 0, dth = 0;
+    font->measure(".", &dw, &dxo, &dbl, &dth);
+    *out_dot_w = std::max(4, std::max(dw, dxo + dw));
+  }
 }
 
-}  // namespace
+int measure_tabular_width(const char *str, int digit_w, int colon_w, int dot_w) noexcept {
+  if (str == nullptr) return 0;
+  const int eff_dot = (dot_w >= 0) ? dot_w : colon_w;
+  int total = 0;
+  for (const char *p = str; *p != '\0'; ++p) {
+    if (*p >= '0' && *p <= '9') total += digit_w;
+    else if (*p == ':') total += colon_w;
+    else total += eff_dot;
+  }
+  return total;
+}
 
-void draw_icon_clock_solid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:clock", cx, cy, r, col, shadow, "mdi:clock");
-}
-void draw_icon_hourglass(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:timer-sand", cx, cy, r, col, shadow, "mdi:clock");
-}
-void draw_icon_alarm_clock(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:alarm", cx, cy, r, col, shadow, "mdi:clock");
-}
-void draw_icon_stopwatch(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:timer", cx, cy, r, col, shadow, "mdi:clock");
-}
-void draw_icon_shield_home(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, bool is_armed) {
-  draw_mdi_r(it, is_armed ? "mdi:shield-home" : "mdi:shield-home-outline", cx, cy, r, col, shadow, "mdi:home");
-}
-void draw_icon_camera(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:video", cx, cy, r, col, shadow, "mdi:cctv");
-}
-void draw_icon_speaker(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool waves, bool shadow, bool muted) {
-  const char *slug = muted ? "mdi:volume-off" : (waves ? "mdi:volume-high" : "mdi:volume-medium");
-  draw_mdi_r(it, slug, cx, cy, r, col, shadow, "mdi:volume-high");
-}
-void draw_icon_thermometer(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:thermometer", cx, cy, r, col, shadow, "mdi:thermostat");
-}
-void draw_icon_lock(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_locked, bool shadow) {
-  draw_mdi_r(it, is_locked ? "mdi:lock" : "mdi:lock-open-variant", cx, cy, r, col, shadow, "mdi:lock");
-}
-void draw_icon_garage_door(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_open, bool shadow) {
-  draw_mdi_r(it, is_open ? "mdi:garage-open" : "mdi:garage", cx, cy, r, col, shadow, "mdi:garage");
-}
-void draw_icon_robot_vacuum(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:robot-vacuum", cx, cy, r, col, shadow, "mdi:home");
-}
-void draw_icon_eighth_notes(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:music", cx, cy, r, col, shadow, "mdi:music");
-}
-void draw_icon_calendar(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:calendar", cx, cy, r, col, shadow, "mdi:calendar");
-}
-void draw_icon_cal_agenda(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:calendar-text", cx, cy, r, col, shadow, "mdi:calendar");
-}
-void draw_icon_cal_day(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:calendar-today", cx, cy, r, col, shadow, "mdi:calendar");
-}
-void draw_icon_cal_week(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:calendar-week", cx, cy, r, col, shadow, "mdi:calendar");
-}
-void draw_icon_mic(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:microphone", cx, cy, r, col, shadow, "mdi:microphone");
-}
-void draw_icon_lightbulb(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, bool is_on) {
-  draw_mdi_r(it, is_on ? "mdi:lightbulb" : "mdi:lightbulb-outline", cx, cy, r, col, shadow, "mdi:lightbulb");
-}
-void draw_icon_ceiling_fan(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:fan", cx, cy, r, col, shadow, "mdi:fan");
-}
-void draw_icon_blinds_slats(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_open, bool shadow) {
-  draw_mdi_r(it, is_open ? "mdi:blinds-horizontal" : "mdi:blinds-horizontal-closed",
-             cx, cy, r, col, shadow, "mdi:blinds-horizontal");
-}
-void draw_icon_switch_pill(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_on, bool shadow) {
-  draw_mdi_r(it, is_on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline",
-             cx, cy, r, col, shadow, "mdi:toggle-switch");
-}
-void draw_icon_sparkle(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:shimmer", cx, cy, r, col, shadow, "mdi:shimmer");
-}
-void draw_icon_bento_grid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:view-grid", cx, cy, r, col, shadow, "mdi:apps");
-}
-void draw_icon_droplet(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:water", cx, cy, r, col, shadow, "mdi:water");
-}
-void draw_icon_intercom_handset(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:bullhorn", cx, cy, r, col, shadow, "mdi:bullhorn");
-}
-void draw_icon_bell(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:bell-ring", cx, cy, r, col, shadow, "mdi:bell-ring");
-}
-void draw_icon_play_pause(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:play-pause", cx, cy, r, col, shadow, "mdi:play-pause");
-}
-void draw_icon_hamburger(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:menu", cx, cy, r, col, shadow, "mdi:menu");
-}
-void draw_icon_grid_2x2(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:view-grid", cx, cy, r, col, shadow, "mdi:view-grid");
-}
-void draw_icon_carousel(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:view-carousel", cx, cy, r, col, shadow, "mdi:view-carousel");
-}
-void draw_icon_chevron(Rgb565Surface &it, int cx, int cy, int r, bool is_right, UiColor col, bool shadow) {
-  draw_mdi_r(it, is_right ? "mdi:chevron-right" : "mdi:chevron-left", cx, cy, r, col, shadow, "mdi:chevron-right");
-}
-void draw_icon_plus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:plus", cx, cy, r, col, shadow, "mdi:plus");
-}
-void draw_icon_minus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:minus", cx, cy, r, col, shadow, "mdi:minus");
-}
-void draw_icon_forecast_chart(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:calendar-week", cx, cy, r, col, shadow, "mdi:calendar-week");
-}
-void draw_icon_sun(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:white-balance-sunny", cx, cy, r, col, shadow, "mdi:white-balance-sunny");
-}
-void draw_icon_crescent_moon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:moon-waning-crescent", cx, cy, r, col, shadow, "mdi:moon-waning-crescent");
-}
-void draw_icon_wind(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow) {
-  draw_mdi_r(it, "mdi:weather-windy", cx, cy, r, col, shadow, "mdi:weather-windy");
-}
-void draw_icon_arrow_v(Rgb565Surface &it, int cx, int cy, int r, bool is_up, UiColor col, bool shadow) {
-  draw_mdi_r(it, is_up ? "mdi:arrow-up" : "mdi:arrow-down", cx, cy, r, col, shadow, "mdi:arrow-up");
+void draw_tabular_digits(Rgb565Surface &it, int x_left, int cy,
+                         UiFontView font, UiColor col, const char *str,
+                         int digit_w, int colon_w, int dot_w,
+                         bool shadow, bool double_shadow) {
+  if (str == nullptr) return;
+  const int eff_dot = (dot_w >= 0) ? dot_w : colon_w;
+  int cur_x = x_left;
+  for (const char *p = str; *p != '\0'; ++p) {
+    const int cw = (*p >= '0' && *p <= '9') ? digit_w : ((*p == ':') ? colon_w : eff_dot);
+    char glyph[2] = {*p, '\0'};
+    const int g_cx = cur_x + cw / 2;
+    if (shadow) {
+      if (double_shadow) {
+        fast_print(it, g_cx + 2, cy + 2, font, kChromeShadow, UiTextAlign::CENTER, glyph);
+      }
+      fast_print(it, g_cx + 1, cy + 1, font, kChromeShadow, UiTextAlign::CENTER, glyph);
+    }
+    fast_print(it, g_cx, cy, font, col, UiTextAlign::CENTER, glyph);
+    cur_x += cw;
+  }
 }
 
 const char *route_icon_slug(RouteId route) noexcept {
@@ -797,8 +728,8 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
     render_glass_circle(it, lx, sub_y, btn_r, chrome_card_bg_off(),
                         prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-    draw_icon_chevron(it, lx, sub_y, ir, false,
-                      prev_enabled ? col_white : kChromePipInactive, prev_enabled);
+    render_mdi_icon(it, "mdi:chevron-left", lx, sub_y, std::max(12, 2 * ir),
+                    prev_enabled ? col_white : kChromePipInactive, prev_enabled, "mdi:chevron-right");
     if (prev_enabled && prev_wid != WidgetId::NONE) {
       frame_hits().add_circle(lx, sub_y, btn_r, prev_wid,
                               kHitTap | kHitCircle, prev_param, hit_pad);
@@ -806,8 +737,8 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
     render_glass_circle(it, rx, sub_y, btn_r, chrome_card_bg_off(),
                         next_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-    draw_icon_chevron(it, rx, sub_y, ir, true,
-                      next_enabled ? col_white : kChromePipInactive, next_enabled);
+    render_mdi_icon(it, "mdi:chevron-right", rx, sub_y, std::max(12, 2 * ir),
+                    next_enabled ? col_white : kChromePipInactive, next_enabled, "mdi:chevron-right");
     if (next_enabled && next_wid != WidgetId::NONE) {
       frame_hits().add_circle(rx, sub_y, btn_r, next_wid,
                               kHitTap | kHitCircle, next_param, hit_pad);
@@ -827,8 +758,8 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
   render_glass_circle(it, lx, cy, btn_r, chrome_card_bg_off(),
                       prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-  draw_icon_chevron(it, lx, cy, ir, false,
-                    prev_enabled ? col_white : kChromePipInactive, prev_enabled);
+  render_mdi_icon(it, "mdi:chevron-left", lx, cy, std::max(12, 2 * ir),
+                  prev_enabled ? col_white : kChromePipInactive, prev_enabled, "mdi:chevron-right");
   if (prev_enabled && prev_wid != WidgetId::NONE) {
     frame_hits().add_circle(lx, cy, btn_r, prev_wid,
                             kHitTap | kHitCircle, prev_param, hit_pad);
@@ -836,8 +767,8 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
 
   render_glass_circle(it, rx, cy, btn_r, chrome_card_bg_off(),
                       next_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-  draw_icon_chevron(it, rx, cy, ir, true,
-                    next_enabled ? col_white : kChromePipInactive, next_enabled);
+  render_mdi_icon(it, "mdi:chevron-right", rx, cy, std::max(12, 2 * ir),
+                  next_enabled ? col_white : kChromePipInactive, next_enabled, "mdi:chevron-right");
   if (next_enabled && next_wid != WidgetId::NONE) {
     frame_hits().add_circle(rx, cy, btn_r, next_wid,
                             kHitTap | kHitCircle, next_param, hit_pad);
@@ -873,8 +804,8 @@ void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
   const int lx = cx - cluster_w / 2 + chev_r;
   const int rx = cx + cluster_w / 2 - chev_r;
   const UiColor chev_col = mix_color_q8(kChromeMuted, col_white, 150);
-  draw_icon_chevron(it, lx, y_mid, chev_r, false, chev_col, true);
-  draw_icon_chevron(it, rx, y_mid, chev_r, true, chev_col, true);
+  render_mdi_icon(it, "mdi:chevron-left", lx, y_mid, std::max(12, 2 * chev_r), chev_col, true, "mdi:chevron-right");
+  render_mdi_icon(it, "mdi:chevron-right", rx, y_mid, std::max(12, 2 * chev_r), chev_col, true, "mdi:chevron-right");
 
   int cur_x = cx - pips_span / 2;
   const float rad = std::max(2.0f, dp_f(2.5f));

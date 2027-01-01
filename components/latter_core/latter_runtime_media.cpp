@@ -207,8 +207,8 @@ void LatterRuntime::on_camera_snapshot_error() noexcept {
 
 void LatterRuntime::on_local_album_art_display() noexcept {
   auto &rs = runtime_state();
-  auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
-  const bool rem_loaded = (rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0);
+  const bool rem_loaded =
+      this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)].width() > 0;
   if (media_state().is_local && rem_loaded) {
     ui_bridge().release_remote_album_art();
     rs.music.loaded_art_url.clear();
@@ -227,8 +227,7 @@ void LatterRuntime::fetch_remote_art_debounced() noexcept {
   this->cancel_scheduled_timeout(kTimeoutFetchRemoteArtId);
   this->remote_art_wait_stage_ = 0U;
   this->fetch_remote_art_pending_ = true;
-  const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
-  const int rem_w = (rem.width_fn != nullptr) ? rem.width_fn(rem.ctx) : 0;
+  const int rem_w = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)].width();
   const bool cold = (rem_w == 0) && runtime_state().music.loaded_art_url.empty();
   const uint32_t delay_ms = cold ? 0U : 650U;
   if (delay_ms == 0U) {
@@ -254,7 +253,7 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
     return;
   }
   const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
-  const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
+  const bool loaded = rem.width() > 0;
   if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
       (std::string_view(pref_album_art_style_cstr()) == "none") || rs.voice.active ||
       !rs.voice.status_text.empty() || (ms.is_local && this->local_album_art_w() > 0) ||
@@ -265,9 +264,7 @@ void LatterRuntime::execute_remote_art_fetch_check_() noexcept {
   if (!can_start_online_art_fetch(loaded)) return;
   runtime_state().music.inflight_art_url = ms.art_url;
   this->inflight_art_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
-  if (rem.set_url_and_update_fn != nullptr) {
-    rem.set_url_and_update_fn(rem.ctx, runtime_state().music.inflight_art_url);
-  }
+  rem.set_url_and_update(runtime_state().music.inflight_art_url);
 }
 
 void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
@@ -288,7 +285,7 @@ void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
         return;
       }
       const auto &rem = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::RemoteAlbum)];
-      const bool loaded = rem.width_fn != nullptr && rem.width_fn(rem.ctx) > 0;
+      const bool loaded = rem.width() > 0;
       if (!can_fetch_online_art_now(rs, true) || (rs.nav.gui_page != PageId::MUSIC) ||
           (std::string_view(pref_album_art_style_cstr()) == "none") || rs.voice.active ||
           !rs.voice.status_text.empty() || (ms.is_local && this->local_album_art_w() > 0) ||
@@ -299,9 +296,7 @@ void LatterRuntime::step_remote_art_wait_(uint32_t now_ms) noexcept {
       if (!can_start_online_art_fetch(loaded)) return;
       runtime_state().music.inflight_art_url = ms.art_url;
       this->inflight_art_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
-      if (rem.set_url_and_update_fn != nullptr) {
-        rem.set_url_and_update_fn(rem.ctx, runtime_state().music.inflight_art_url);
-      }
+      rem.set_url_and_update(runtime_state().music.inflight_art_url);
     }
   }
 }
@@ -350,10 +345,8 @@ void LatterRuntime::execute_wallpaper_fetch_check_() noexcept {
   }
   runtime_state().music.inflight_wallpaper_url = ac.wallpaper_url;
   this->inflight_wp_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
-  const auto &wp = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::HomeWallpaper)];
-  if (wp.set_url_and_update_fn != nullptr) {
-    wp.set_url_and_update_fn(wp.ctx, runtime_state().music.inflight_wallpaper_url);
-  }
+  this->online_imgs_[static_cast<size_t>(OnlineImgSlot::HomeWallpaper)].set_url_and_update(
+      runtime_state().music.inflight_wallpaper_url);
 }
 
 void LatterRuntime::stop_wallpaper_fetch() noexcept {
@@ -392,10 +385,8 @@ void LatterRuntime::fetch_screensaver_photo_now() noexcept {
   }
   rs.music.inflight_screensaver_photo_url = ac.screensaver_photo_url;
   this->inflight_ss_started_ms_ = (now_ms != 0U) ? now_ms : 1U;
-  const auto &ss = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::ScreensaverPhoto)];
-  if (ss.set_url_and_update_fn != nullptr) {
-    ss.set_url_and_update_fn(ss.ctx, rs.music.inflight_screensaver_photo_url);
-  }
+  this->online_imgs_[static_cast<size_t>(OnlineImgSlot::ScreensaverPhoto)].set_url_and_update(
+      rs.music.inflight_screensaver_photo_url);
 }
 
 void LatterRuntime::fetch_screensaver_photo_debounced() noexcept {
@@ -434,10 +425,8 @@ void LatterRuntime::schedule_camera_snapshot_fetch_(uint32_t delay_ms) noexcept 
     rs.cameras.inflight_snapshot_url.clear();
     rs.cameras.inflight_snapshot_entity.clear();
     rs.cameras.inflight_snapshot_is_grid = false;
-    const auto &cam = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::CameraSnapshot)];
-    if (cam.set_url_and_update_fn != nullptr) {
-      cam.set_url_and_update_fn(cam.ctx, ab.camera_url);
-    }
+    this->online_imgs_[static_cast<size_t>(OnlineImgSlot::CameraSnapshot)].set_url_and_update(
+        ab.camera_url);
   });
 }
 
@@ -525,10 +514,8 @@ void LatterRuntime::fetch_on_demand_camera() noexcept {
       return;
     }
     cam_download_in_progress() = true;
-    const auto &cam = this->online_imgs_[static_cast<size_t>(OnlineImgSlot::CameraSnapshot)];
-    if (cam.set_url_and_update_fn != nullptr) {
-      cam.set_url_and_update_fn(cam.ctx, rs.cameras.inflight_snapshot_url);
-    }
+    this->online_imgs_[static_cast<size_t>(OnlineImgSlot::CameraSnapshot)].set_url_and_update(
+        rs.cameras.inflight_snapshot_url);
   });
 }
 

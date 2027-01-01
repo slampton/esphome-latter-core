@@ -1087,10 +1087,18 @@ LATTER_HOT_PIXEL void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &v
   uint16_t *const fb = active_frame_buf16();
   const uint16_t black_hw = encode_hw_rgb565_raw(0U);
 
-  const bool can_ppa = kVaHasHwPpa && (kRimDiv > 1) && (fb != nullptr) &&
-                       (clip_y0() == 0) && (clip_y1() == SCREEN_H - 1);
+  const int cy0 = clip_y0();
+  const int cy1 = clip_y1();
+  if (cy0 > cy1) return;
 
-  for (int ty = 0; ty < kRimH; ++ty) {
+  const bool can_ppa = kVaHasHwPpa && (kRimDiv > 1) && (fb != nullptr) &&
+                       (clip_y_band_count() == 1U) &&
+                       (cy0 >= 0) && (cy1 < SCREEN_H) &&
+                       ((cy0 % kRimDiv) == 0) && (((cy1 + 1) % kRimDiv) == 0);
+
+  const int ty_lo = std::clamp<int>(cy0 / kRimDiv, 0, kRimH - 1);
+  const int ty_hi = std::clamp<int>(cy1 / kRimDiv, 0, kRimH - 1);
+  for (int ty = ty_lo; ty <= ty_hi; ++ty) {
     const size_t row_off = static_cast<size_t>(ty) * static_cast<size_t>(kRimW);
     uint16_t *const s_row = sprite + row_off;
     const RimCell *const c_row = cells + row_off;
@@ -1141,12 +1149,12 @@ LATTER_HOT_PIXEL void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &v
   // Pass 2: Hardware 2D PPA 4x/2x scale on P4, or fast integer row-major expand on S3/host
   bool used_ppa = false;
   if (can_ppa) {
-    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
-                                    sprite, kRimW, kRimH, 0, 0, kRimW, kRimH, true);
+    const int dst_h = cy1 - cy0 + 1;
+    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, 0, cy0, SCREEN_W, dst_h,
+                                    sprite, kRimW, kRimH,
+                                    0, cy0 / kRimDiv, kRimW, dst_h / kRimDiv, true);
   }
   if (!used_ppa) {
-    const int cy0 = clip_y0();
-    const int cy1 = clip_y1();
     for (int ty = 0; ty < kRimH; ++ty) {
       const int py0 = ty * kRimDiv;
       const int py1 = py0 + kRimDiv - 1;
@@ -1206,8 +1214,6 @@ LATTER_HOT_PIXEL void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &v
         UiColor(255, 236, 186), w_speak);
     const UiColor spec_m = map_panel_color(spec_raw);
     const float kiss_gain = std::fmin(1.0f, 0.56f + 0.36f * w_vad + 0.24f * w_think + 0.34f * w_speak);
-    const int cy0 = clip_y0();
-    const int cy1 = clip_y1();
 
     auto add_kiss_px = [&](uint16_t *row, int x, int y, float d) noexcept {
       const float u = 1.0f - d * inv_kiss;

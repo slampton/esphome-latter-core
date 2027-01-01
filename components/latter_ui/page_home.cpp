@@ -1,6 +1,7 @@
 #include "ui_pages.h"
 #include "ui_app_module.h"
 #include "touch_dispatch_internal.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace latter_ui {
 using namespace latter_core;
@@ -755,13 +757,14 @@ LATTER_NOINLINE void draw_home_activity_row_contents(
   const int btn_r      = is_list_row ? dp_px(13)
                                      : (is_two_row_card ? dp_px(17) : dp_px(18));
   const int icon_r = is_list_row ? dp_px(8) : dp_px(10);
+  const int icon_px = std::max(14, 2 * icon_r);
   const bool icon_sh = (alpha >= 0.85f);
-  if (cur_act.kind == 1) ui::draw_icon_hourglass(it, gx, row_y, icon_r, fg_w, icon_sh);
-  else if (cur_act.kind == 2) ui::draw_icon_stopwatch(it, gx, row_y, icon_r, fg_w, icon_sh);
-  else if (cur_act.kind == 3) ui::draw_icon_eighth_notes(it, gx, row_y, icon_r, fg_w, icon_sh);
-  else if (cur_act.kind == 5) ui::draw_icon_calendar(it, gx, row_y, icon_r, fg_w, icon_sh);
-  else if (cur_act.kind == 6) ui::draw_icon_intercom_handset(it, gx, row_y, icon_r, fg_w, icon_sh);
-  else ui::draw_icon_alarm_clock(it, gx, row_y, icon_r, fg_w, icon_sh);
+  if (cur_act.kind == 1) render_mdi_icon(it, "mdi:timer-sand", gx, row_y, icon_px, fg_w, icon_sh);
+  else if (cur_act.kind == 2) render_mdi_icon(it, "mdi:timer-outline", gx, row_y, icon_px, fg_w, icon_sh);
+  else if (cur_act.kind == 3) render_mdi_icon(it, "mdi:music", gx, row_y, icon_px, fg_w, icon_sh);
+  else if (cur_act.kind == 5) render_mdi_icon(it, "mdi:calendar-month", gx, row_y, icon_px, fg_w, icon_sh);
+  else if (cur_act.kind == 6) render_mdi_icon(it, "mdi:phone-in-talk", gx, row_y, icon_px, fg_w, icon_sh);
+  else render_mdi_icon(it, "mdi:alarm", gx, row_y, icon_px, fg_w, icon_sh);
 
   struct FitActMemo { std::string raw{}, fitted{}; int max_w{-1}; const void *font{nullptr}; };
   static FitActMemo fit_memos[4];
@@ -1603,10 +1606,10 @@ class HomeAppModule final : public IApp {
     }
     {
       const auto &ac = area_ctx_state();
-      uint32_t ah = 2166136261U ^ ac.telemetry_rev;
-      for (unsigned char c : ac.area_id) ah = (ah ^ c) * 16777619U;
-      for (unsigned char c : ac.area_icon) ah = (ah ^ c) * 16777619U;
-      sig ^= (ah | 1U);
+      Fnv1a32 ah{2166136261U ^ ac.telemetry_rev};
+      ah.add_bytes(ac.area_id);
+      ah.add_bytes(ac.area_icon);
+      sig ^= ah.finish_non_zero();
     }
     uint32_t act_mask = 0U;
     if (is_doorbell_or_intercom_active()) act_mask |= (1U << 0);
@@ -1662,17 +1665,16 @@ class HomeAppModule final : public IApp {
     sig ^= (weather_state().rev * 0x3C6EF372U);
     sig ^= (ms.rev * 0x94D049BBU);
     {
-      uint32_t mh = 2166136261U;
+      Fnv1a32 mh;
       const std::string_view eff_t =
           !ms.title.empty() ? std::string_view(ms.title)
                             : std::string_view(ctx.track_title.data(), ctx.track_title.size());
       const std::string_view eff_a =
           !ms.artist.empty() ? std::string_view(ms.artist)
                              : std::string_view(ctx.track_artist.data(), ctx.track_artist.size());
-      for (char c : eff_t) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
-      mh = (mh ^ 0xFFU) * 16777619U;
-      for (char c : eff_a) mh = (mh ^ static_cast<unsigned char>(c)) * 16777619U;
-      sig ^= (mh | 1U);
+      mh.add_str(eff_t);
+      mh.add_bytes(eff_a);
+      sig ^= mh.finish_non_zero();
     }
     sig ^= (shortcuts_state().rev * 0xBF58476DU);
     sig ^= (compute_shortcuts_ui_sig() | 1U);
@@ -1775,12 +1777,278 @@ class HomeAppModule final : public IApp {
     }
     return false;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    if (wake_greeting_latched() || rs.nav.wake_greeting_pending) {
+      dismiss_wake_greeting();
+      rt.schedule_disp();
+    }
+    if (rs.nav.home_subpage == 2) {
+      int act_count = 0;
+      std::vector<HomeActivityItem> act_fallback;
+      (void)resolve_home_activities(ev.now_ms, rs, prefs, rt, act_count, act_fallback);
+      const uint32_t tkey = make_tap_target_key(PageId::HOME, ev.widget_id, ev.param);
+      if (ev.widget_id == WidgetId::BACK_BUTTON) {
+        if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+          rs.nav.home_subpage = 0;
+          home_activity_overlay_page() = 0;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (ev.widget_id == WidgetId::CHEVRON_UP &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_SCROLL, tkey)) {
+        touch_gesture().active = false;
+        home_activity_overlay_page() = std::max(0, home_activity_overlay_page() - 1);
+        rt.schedule_disp();
+        return true;
+      }
+      if (ev.widget_id == WidgetId::CHEVRON_DOWN &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_SCROLL, tkey)) {
+        touch_gesture().active = false;
+        const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
+        const int max_pg = std::max(0, (act_count - 1) / per_pg);
+        home_activity_overlay_page() = std::min(max_pg, home_activity_overlay_page() + 1);
+        rt.schedule_disp();
+        return true;
+      }
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t tkey = make_tap_target_key(PageId::HOME, wid, ev.param);
+
+    if (rs.nav.home_subpage == 0) {
+      int act_count = 0;
+      std::vector<HomeActivityItem> act_fallback;
+      const HomeActivityItem *act_items =
+          resolve_home_activities(ev.now_ms, rs, prefs, rt, act_count, act_fallback);
+      if (wid == WidgetId::HOME_QUICK_BTN && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::WEATHER);
+        rs.nav.gui_page = PageId::WEATHER;
+        const bool tapped_moon = (ev.hit != nullptr) ? (ev.param != 0)
+                                                     : (weather_state().sun_state == "below_horizon");
+        rs.nav.sky_weather_subpage = tapped_moon ? 3 : 2;
+        touch_detail::snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::HOME_DATE_HERO && prefs.home_show_date && prefs.home_date_tap_action != 2U &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        ev.engine->launch_dock_app(PageId::CALENDAR, ev.now_ms);
+        rs.cal.subpage = (prefs.home_date_tap_action == 0U) ? CalendarSubpage::DAY : CalendarSubpage::OVERVIEW;
+        touch_detail::snap_mode_bar_entry(0, rs.cal.subpage);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::HOME_TIME_READOUT && prefs.home_show_time && prefs.home_clock_tap_action != 2U &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (prefs.home_clock_tap_action == 0U) {
+          ev.engine->launch_dock_app(PageId::TIME, ev.now_ms);
+        } else {
+          touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::CLOCK);
+          rs.nav.gui_page = PageId::CLOCK;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if (wid == WidgetId::HOME_WEATHER_HERO && prefs.home_show_weather && prefs.home_weather_tap_action != 2U &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::WEATHER);
+        rs.nav.gui_page = PageId::WEATHER;
+        rs.nav.sky_weather_subpage = (prefs.home_weather_tap_action == 1U) ? 1 : 0;
+        touch_detail::snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::HOME_ACT_EXPAND && act_count > 0 &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        home_activity_overlay_page() = 0;
+        rs.nav.home_subpage = 2;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::HOME_ACT_ROW_0 || wid == WidgetId::HOME_ACT_ROW_1 ||
+                  wid == WidgetId::HOME_ACT_ACTION_0 || wid == WidgetId::HOME_ACT_ACTION_1) &&
+                 act_count > 0 && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const bool quick_tap = (wid == WidgetId::HOME_ACT_ACTION_0 || wid == WidgetId::HOME_ACT_ACTION_1);
+        handle_home_activity_action(*ev.engine, act_items, act_count, static_cast<int>(ev.param),
+                                    quick_tap, ev.now_ms, rs, prefs, rt);
+      }
+      return true;
+    }
+
+    if (rs.nav.home_subpage == 2) {
+      int act_count = 0;
+      const HomeActivityItem *act_items = home_activity_rendered_items(act_count);
+      const bool is_open_slot = (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots);
+      const bool is_quick_slot = (wid >= WidgetId::HOME_ACT_OVERLAY_ACTION_BASE &&
+                                  wid < WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + kMaxListSlots);
+      if ((is_open_slot || is_quick_slot) && act_count > 0) {
+        if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+          handle_home_activity_action(*ev.engine, act_items, act_count, static_cast<int>(ev.param),
+                                      is_quick_slot, ev.now_ms, rs, prefs, rt);
+        }
+      } else if (wid == WidgetId::NONE &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_DISMISS, tkey)) {
+        rs.nav.home_subpage = 0;
+        home_activity_overlay_page() = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    }
+    return true;
   }
 
  private:
+  static const HomeActivityItem *resolve_home_activities(
+      uint32_t now_ms, const DeviceRuntimeState &rs,
+      const PersistedDevicePrefs &prefs, const UiTouchRuntime &rt,
+      int &out_count, std::vector<HomeActivityItem> &fallback_buf) {
+    out_count = 0;
+    const HomeActivityItem *act_items = home_activity_rendered_items(out_count);
+    if (out_count > 0) return act_items;
+    fallback_buf.resize(static_cast<size_t>(kMaxHomeActivity));
+    HomeActivityItem *fallback_items = fallback_buf.data();
+    const auto &ms_hm = media_state();
+    const bool m_play = is_music_playing_effective(
+        !ms_hm.is_local, rt.local_mp_playing, ms_hm.state, now_ms);
+    const std::string &m_t = (!ms_hm.is_local || rt.track_title.empty()) ? ms_hm.title : rt.track_title;
+    const std::string &m_a = (!ms_hm.is_local || rt.track_artist.empty()) ? ms_hm.artist : rt.track_artist;
+    out_count = collect_home_activities(
+        now_ms, prefs.is_24h(),
+        rs.stopwatch.running, rs.stopwatch.start_time_ms, rs.stopwatch.elapsed_ms,
+        m_play, m_t, m_a, rs.alarms.snooze_until,
+        fallback_items, rt.time_hour, rt.time_minute, calendar_state().summary,
+        rt.time_day_of_week);
+    return fallback_items;
+  }
+
+  static void handle_home_activity_action(
+      TouchGestureEngine &eng, const HomeActivityItem *items, int count, int item_idx,
+      bool quick_btn_tap, uint32_t now_ms,
+      DeviceRuntimeState &rs, PersistedDevicePrefs &prefs, const UiTouchRuntime &rt) {
+    if (item_idx < 0 || item_idx >= count) return;
+    const HomeActivityItem &act = items[item_idx];
+    const int kind = act.kind;
+    const int s_idx = act.slot_idx;
+
+    if (quick_btn_tap) {
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      if (kind == 1 && s_idx >= 0 && s_idx < t_cnt) {
+        timer_alarm_controller().toggle_slot_run(s_idx, now_ms);
+        rt.apply_power_policy();
+      } else if (kind == 2) {
+        if (rs.stopwatch.running) {
+          rs.stopwatch.running = false;
+          rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;
+        } else {
+          rs.stopwatch.running = true;
+          rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
+        }
+        latter_core::check_and_emit_timer_alarm_state(now_ms);
+      } else if (kind == 3) {
+        const uint32_t intent_ts = touch_detail::now_or_hal_ms(now_ms);
+        audio_session().set_play_intent(MusicPlayIntent::HomeQuickToggle, intent_ts);
+        latter_runtime().toggle_ha_music(now_ms);
+      } else if (kind == 4) {
+        const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+        if (s_idx == 0) {
+          rs.alarms.snooze_until = 0;
+          snoozed_alarm_slot() = 0;
+        } else if (s_idx >= 1 && s_idx <= a_cnt) {
+          prefs.alarms[s_idx - 1].enabled = false;
+          if (rs.alarms.ringing_idx == s_idx || snoozed_alarm_slot() == s_idx) {
+            rs.alarms.snooze_until = 0;
+            snoozed_alarm_slot() = 0;
+          }
+          latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        }
+      } else if (kind == 6) {
+        if (intercom_call_busy()) {
+          latter_runtime().intercom_hangup_call(now_ms);
+        }
+      }
+      rt.schedule_disp();
+      return;
+    }
+
+    rs.nav.home_subpage = 0;
+    home_dock_page() = 0;
+    if (kind == 1) {
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      rs.nav.gui_page = PageId::TIME;
+      rs.nav.time_subpage = TimeSubpage::TIMERS;
+      rs.alarms.edit_idx = 0;
+      timer_view_slot() = (s_idx >= 0 && s_idx < t_cnt) ? (s_idx + 1) : 0;
+      touch_detail::snap_mode_bar_entry(0, rs.nav.time_subpage);
+    } else if (kind == 2) {
+#if LATTER_ROUND_DISPLAY
+      if (rs.stopwatch.started_in_analog) {
+        touch_detail::leave_active_app(rs, rt, now_ms, PageId::TOOLS);
+        rs.nav.shortcut_origin = ShortcutOrigin::HOME_DOCK;
+        rs.nav.gui_page = PageId::TOOLS;
+        rs.nav.tools_subpage = ToolsSubpage::STOPWATCH;
+      } else
+#endif
+      {
+        touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
+        rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+        rs.nav.gui_page = PageId::TIME;
+        rs.nav.time_subpage = TimeSubpage::STOPWATCH;
+        timer_view_slot() = 0;
+        rs.alarms.edit_idx = 0;
+        touch_detail::snap_mode_bar_entry(0, rs.nav.time_subpage);
+      }
+    } else if (kind == 3) {
+      touch_detail::leave_active_app(rs, rt, now_ms, PageId::MUSIC);
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      rs.nav.gui_page = PageId::MUSIC;
+      touch_detail::reset_music_to_now_playing(rs, now_ms, true);
+      touch_detail::snap_mode_bar_entry(0, 0);
+      const auto &ms = media_state();
+      if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "none" &&
+          (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
+        latter_runtime().fetch_remote_art_debounced();
+      }
+    } else if (kind == 4) {
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      touch_detail::leave_active_app(rs, rt, now_ms, PageId::TIME);
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      rs.nav.gui_page = PageId::TIME;
+      rs.nav.time_subpage = TimeSubpage::ALARMS;
+      timer_view_slot() = 0;
+      rs.alarms.edit_idx = (s_idx >= 1 && s_idx <= a_cnt) ? s_idx : 0;
+      rs.nav.alarm_edit_field = 1;
+      touch_detail::snap_mode_bar_entry(0, rs.nav.time_subpage);
+    } else if (kind == 5) {
+      eng.launch_dock_app(PageId::CALENDAR, now_ms);
+      rs.cal.subpage = CalendarSubpage::DAY;
+      mode_bar_anim().snap(0, rs.cal.subpage);
+      return;
+    } else if (kind == 6) {
+      const auto &ic = intercom_call_state();
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      if (ic.is_doorbell() || cam_call_active() || cam_listen_active()) {
+        const std::string focus_ent =
+            !ic.camera_entity.empty() ? ic.camera_entity
+            : (!rs.intercom.active_audio_cam_entity.empty() ? rs.intercom.active_audio_cam_entity
+                                                            : rs.alert.camera_entity);
+        touch_detail::enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
+      } else {
+        touch_detail::enter_home_hub_tab(HomeHubTab::INTERCOM, rs, rt, now_ms);
+      }
+    }
+    mark_dirty_full();
+    rt.schedule_disp();
+  }
+
   mutable uint32_t last_home_live_sec_sig_{0xFFFFFFFFU};
 };
 

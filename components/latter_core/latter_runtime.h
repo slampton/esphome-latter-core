@@ -3,21 +3,57 @@
 // ==============================================================================
 // Latter Core Native C++20 Runtime Component (components/latter_core/latter_runtime.h)
 // ==============================================================================
-// Replaces LatterLoopProbe, AudioRuntimeHooks, UiHostCmd switch, and ~3,500 lines
-// of YAML scripts/intervals across system_core, system_ui_sync, power_policy,
-// sleep_lifecycle, timers_and_fetchers, audio_scripts, battery_service, and
-// motion_service with one typed, zero-heap ESPHome Component implementing
-// ILatterRuntime.
+// Direct ESPHome Component implementing ILatterRuntime without intermediate
+// function-pointer adapter tables (latter_runtime_adapters.h retired).
+// Holds typed ESPHome component pointers for core/first-party components and
+// compact 2-pointer multiplexed bindings for template-duck-typed entities.
 // ==============================================================================
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include "esphome/components/display/display.h"
+
+#if __has_include("esphome/components/latter_beacon/latter_beacon.h")
+#include "esphome/components/latter_beacon/latter_beacon.h"
+#define LATTER_HAS_BEACON_HDR 1
+#elif __has_include("../latter_beacon/latter_beacon.h")
+#include "../latter_beacon/latter_beacon.h"
+#define LATTER_HAS_BEACON_HDR 1
+#elif __has_include("latter_beacon.h")
+#include "latter_beacon.h"
+#define LATTER_HAS_BEACON_HDR 1
+#else
+#define LATTER_HAS_BEACON_HDR 0
+namespace esphome::latter_beacon {
+class LatterBeacon;
+}  // namespace esphome::latter_beacon
+#endif
+
+#if defined(USE_MICRO_WAKE_WORD) && __has_include("esphome/components/micro_wake_word/micro_wake_word.h")
+#include "esphome/components/micro_wake_word/micro_wake_word.h"
+#define LATTER_HAS_MWW_HDR 1
+#else
+#define LATTER_HAS_MWW_HDR 0
+namespace esphome::micro_wake_word {
+class MicroWakeWord;
+}  // namespace esphome::micro_wake_word
+#endif
+
+#if defined(USE_VOICE_ASSISTANT) && __has_include("esphome/components/voice_assistant/voice_assistant.h")
+#include "esphome/components/voice_assistant/voice_assistant.h"
+#define LATTER_HAS_VA_HDR 1
+#else
+#define LATTER_HAS_VA_HDR 0
+namespace esphome::voice_assistant {
+class VoiceAssistant;
+}  // namespace esphome::voice_assistant
+#endif
 
 #include "audio_router.h"
 #include "esphome_bridge.h"
-#include "hal/hal_registry.h"
+#include "hal/hal_drivers.h"
 #include "hal_battery.h"
 #include "hal_display_lifecycle.h"
 #include "hal_imu_qmi8658.h"
@@ -30,11 +66,11 @@
 #include "hal_video_stream.h"
 #include "latter_prof.h"
 #include "latter_rpc.h"
-#include "latter_runtime_adapters.h"
 #include "latter_runtime_iface.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -43,6 +79,276 @@
 #include <utility>
 
 namespace latter_core {
+
+// Zero-alloc view adapter accepting std::string_view, std::string, const char*, and
+// esphome::StringRef (whose c_str() may be nullptr when empty() is true).
+struct StringViewArg {
+  std::string_view sv{};
+  constexpr StringViewArg() noexcept = default;
+  constexpr StringViewArg(std::string_view v) noexcept : sv(v) {}
+  StringViewArg(const std::string &s) noexcept : sv(s.data(), s.size()) {}
+  constexpr StringViewArg(const char *s) noexcept
+      : sv((s != nullptr) ? std::string_view(s) : std::string_view{}) {}
+  template <typename T>
+    requires requires(const T &t) {
+      t.empty();
+      t.c_str();
+      t.size();
+    } && (!std::is_same_v<std::remove_cvref_t<T>, std::string>) &&
+             (!std::is_same_v<std::remove_cvref_t<T>, std::string_view>)
+  constexpr StringViewArg(const T &ref) noexcept
+      : sv(ref.empty() ? std::string_view{} : std::string_view(ref.c_str(), ref.size())) {}
+};
+
+// Reserved LatterRuntime timeout IDs (0x4C410020U..0x4C41003FU)
+inline constexpr uint32_t kTimeoutFetchRemoteArtId = 0x4C410020U;
+inline constexpr uint32_t kTimeoutFetchWallpaperId = 0x4C410021U;
+inline constexpr uint32_t kTimeoutFetchSsPhotoId = 0x4C410022U;
+inline constexpr uint32_t kTimeoutReleaseHiddenSsId = 0x4C410023U;
+inline constexpr uint32_t kTimeoutFetchCamSnapId = 0x4C410024U;
+inline constexpr uint32_t kTimeoutFetchOnDemandCamId = 0x4C410025U;
+inline constexpr uint32_t kTimeoutReleaseHiddenCamId = 0x4C410026U;
+inline constexpr uint32_t kTimeoutThrottledDispId = 0x4C410027U;
+inline constexpr uint32_t kTimeoutMenuScrollId = 0x4C410028U;
+inline constexpr uint32_t kTimeoutPwrKeyLongPressId = 0x4C410029U;
+inline constexpr uint32_t kTimeoutLogBootReplayId = 0x4C41002AU;
+
+enum class OnlineImgSlot : uint8_t {
+  RemoteAlbum = 0,
+  HomeWallpaper = 1,
+  ScreensaverPhoto = 2,
+  CameraSnapshot = 3,
+  COUNT = 4,
+};
+
+enum class MixerSlot : uint8_t {
+  Media = 0,
+  Announcement = 1,
+  Sound = 2,
+  Intercom = 3,
+  COUNT = 4,
+};
+
+enum class MediaPlayerSlot : uint8_t {
+  Local = 0,
+  Sound = 1,
+  SendspinGroup = 2,
+  COUNT = 3,
+};
+
+enum class TrackMetaSlot : uint8_t {
+  Title = 0,
+  Artist = 1,
+  Album = 2,
+  COUNT = 3,
+};
+
+inline constexpr int kMpIdle = 1;
+inline constexpr int kMpPlaying = 2;
+inline constexpr int kMpPaused = 3;
+inline constexpr int kMpAnnouncing = 4;
+
+inline constexpr uint8_t kMpCmdPlay = 0U;
+inline constexpr uint8_t kMpCmdPause = 1U;
+inline constexpr uint8_t kMpCmdStop = 2U;
+
+struct AlarmTimeAdapter {
+  bool valid{false};
+  int hour{0};
+  int minute{0};
+  int second{0};
+  int day_of_week{1};
+  uint32_t timestamp{0U};
+
+  constexpr bool is_valid() const noexcept { return valid; }
+};
+
+enum class DispPanelOp : uint8_t {
+  CutOffNoWait = 0,
+  CutOffWait = 1,
+  DcsPoll = 2,
+  SetBri = 3,
+  OtaBegin = 4,
+  OtaEnd = 5,
+};
+
+struct LightBinding {
+  void *ctx{nullptr};
+  float (*op_fn)(void *, uint8_t, float, uint32_t){nullptr};
+
+  bool is_on() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U, 0.0f, 0U) > 0.5f; }
+  float brightness() const noexcept { return (op_fn != nullptr) ? op_fn(ctx, 1U, 0.0f, 0U) : 0.8f; }
+  void turn_on(float bri, uint32_t trans_ms) const noexcept {
+    if (op_fn != nullptr) (void)op_fn(ctx, 2U, bri, trans_ms);
+  }
+  void turn_off() const noexcept {
+    if (op_fn != nullptr) (void)op_fn(ctx, 3U, 0.0f, 0U);
+  }
+};
+
+struct ClockBinding {
+  void *ctx{nullptr};
+  RuntimeTimeSnapshot (*now_fn)(void *){nullptr};
+
+  RuntimeTimeSnapshot now() const noexcept {
+    return (now_fn != nullptr) ? now_fn(ctx) : RuntimeTimeSnapshot{};
+  }
+};
+
+struct FwUpdateBinding {
+  void *ctx{nullptr};
+  std::string (*op_fn)(void *, uint8_t){nullptr};
+
+  std::string latest_version() const { return (op_fn != nullptr) ? op_fn(ctx, 0U) : std::string{}; }
+  std::string summary() const { return (op_fn != nullptr) ? op_fn(ctx, 1U) : std::string{}; }
+  void check() const noexcept {
+    if (op_fn != nullptr) (void)op_fn(ctx, 2U);
+  }
+  void perform() const noexcept {
+    if (op_fn != nullptr) (void)op_fn(ctx, 3U);
+  }
+};
+
+struct ActionBinding {
+  void *ctx{nullptr};
+  void (*fn)(void *){nullptr};
+
+  void run() const noexcept {
+    if (fn != nullptr) fn(ctx);
+  }
+};
+
+struct OnlineImgBinding {
+  ::esphome::display::BaseImage *img{nullptr};
+  void (*fetch_fn)(::esphome::display::BaseImage *, const std::string &){nullptr};
+
+  int width() const noexcept { return (img != nullptr) ? img->get_width() : 0; }
+  void set_url_and_update(const std::string &url) const {
+    if (img != nullptr && fetch_fn != nullptr) fetch_fn(img, url);
+  }
+};
+
+struct MediaPlayerBinding {
+  void *ctx{nullptr};
+  float (*op_fn)(void *, uint8_t, float, const std::string *){nullptr};
+
+  int state() const noexcept {
+    return (op_fn != nullptr) ? static_cast<int>(op_fn(ctx, 0U, 0.0f, nullptr)) : kMpIdle;
+  }
+  float volume() const noexcept { return (op_fn != nullptr) ? op_fn(ctx, 1U, 0.0f, nullptr) : NAN; }
+  void set_volume(float v, bool perform_call) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, perform_call ? 3U : 2U, v, nullptr);
+  }
+  void play_media(const std::string &url) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 4U, 0.0f, &url);
+  }
+  void command(uint8_t cmd, bool announce) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, static_cast<uint8_t>(5U + (announce ? 3U : 0U) + cmd), 0.0f, nullptr);
+  }
+};
+
+struct SpeakerBinding {
+  void *ctx{nullptr};
+  float (*op_fn)(void *, uint8_t, float, uint32_t){nullptr};
+  size_t (*play_fn)(void *, const uint8_t *, size_t, uint32_t){nullptr};
+
+  bool is_running() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U, 0.0f, 0U) > 0.5f; }
+  bool is_stopped() const noexcept { return op_fn == nullptr || op_fn(ctx, 1U, 0.0f, 0U) > 0.5f; }
+  bool is_played_out() const noexcept { return op_fn != nullptr && op_fn(ctx, 2U, 0.0f, 0U) > 0.5f; }
+  bool has_buffered() const noexcept { return op_fn != nullptr && op_fn(ctx, 3U, 0.0f, 0U) > 0.5f; }
+  float get_volume() const noexcept { return (op_fn != nullptr) ? op_fn(ctx, 4U, 0.0f, 0U) : 0.0f; }
+  void set_volume(float v) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 5U, v, 0U);
+  }
+  void start_with_info(uint8_t bits, uint8_t ch, uint32_t rate) const {
+    if (op_fn != nullptr) {
+      const uint32_t packed = (static_cast<uint32_t>(bits) << 24U) |
+                              (static_cast<uint32_t>(ch) << 16U) |
+                              (rate / 100U);
+      (void)op_fn(ctx, 6U, 0.0f, packed);
+    }
+  }
+  void stop() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 7U, 0.0f, 0U);
+  }
+  void duck(uint8_t db, uint32_t dur_ms) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 8U, static_cast<float>(db), dur_ms);
+  }
+  void bind_output_cb() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 9U, 0.0f, 0U);
+  }
+  size_t play(const uint8_t *data, size_t len, uint32_t timeout_ms) const {
+    return (play_fn != nullptr) ? play_fn(ctx, data, len, timeout_ms) : 0U;
+  }
+};
+
+struct MicBinding {
+  void *ctx{nullptr};
+  bool (*op_fn)(void *, uint8_t, bool){nullptr};
+
+  bool is_running() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U, false); }
+  bool is_stopped() const noexcept { return op_fn == nullptr || op_fn(ctx, 1U, false); }
+  bool get_mute() const noexcept { return op_fn != nullptr && op_fn(ctx, 2U, false); }
+  void set_mute(bool m) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 3U, m);
+  }
+  void start() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 4U, false);
+  }
+  void stop() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 5U, false);
+  }
+  void bind_cb() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 6U, false);
+  }
+};
+
+struct SwitchBinding {
+  void *ctx{nullptr};
+  bool (*op_fn)(void *, uint8_t){nullptr};
+
+  bool state() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U); }
+  void turn_on() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 1U);
+  }
+  void turn_off() const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 2U);
+  }
+};
+
+struct BinSensorBinding {
+  void *ctx{nullptr};
+  bool (*op_fn)(void *, uint8_t, bool){nullptr};
+
+  bool has_state() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U, false); }
+  bool state() const noexcept { return op_fn != nullptr && op_fn(ctx, 1U, false); }
+  void publish(bool v) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 2U, v);
+  }
+};
+
+struct FloatSensorBinding {
+  void *ctx{nullptr};
+  float (*op_fn)(void *, uint8_t, float){nullptr};
+
+  bool has_state() const noexcept { return op_fn != nullptr && op_fn(ctx, 0U, 0.0f) > 0.5f; }
+  float state() const noexcept { return (op_fn != nullptr) ? op_fn(ctx, 1U, 0.0f) : NAN; }
+  void publish(float v) const {
+    if (op_fn != nullptr) (void)op_fn(ctx, 2U, v);
+  }
+};
+
+struct TextSensorBinding {
+  void *ctx{nullptr};
+  std::string_view (*op_fn)(void *, const char *){nullptr};
+
+  std::string_view state() const noexcept {
+    return (op_fn != nullptr) ? op_fn(ctx, nullptr) : std::string_view{};
+  }
+  void publish(const char *s) const {
+    if (op_fn != nullptr && s != nullptr) (void)op_fn(ctx, s);
+  }
+};
 
 class LatterRuntime final : public ILatterRuntime,
                             public ::esphome::Component
@@ -64,7 +370,6 @@ class LatterRuntime final : public ILatterRuntime,
   }
 #endif
 
-  // Static device identity & board parameters configured by components/latter_core/__init__.py
   void set_device_identity(const char *name, const char *friendly_name, const char *fw_version) noexcept {
     if (name != nullptr) device_name_ = name;
     if (friendly_name != nullptr) friendly_name_ = friendly_name;
@@ -76,75 +381,68 @@ class LatterRuntime final : public ILatterRuntime,
   }
 
   void configure_hibernate_holds(const hal::HibernateHoldPin *pins, size_t count) noexcept {
-    register_esp32_power_sleep_hal();
     hal::hal_power_sleep().configure_hibernate_holds(pins, count);
   }
 
-  // Templated zero-alloc component bindings (called from main.cpp generated by latter_core/__init__.py)
+  // Direct typed & single-op bindings invoked by components/latter_core/__init__.py
   template <typename DispT>
   void bind_display(DispT *disp) noexcept {
     if (disp == nullptr) return;
-    disp_.ctx = disp;
-    disp_.update_fn = +[](void *c) { static_cast<DispT *>(c)->update(); };
-    disp_.sync_poller_fn = +[](void *c, bool f) { ::latter_core::sync_display_poller(static_cast<DispT *>(c), f); };
-    disp_.cut_off_fn = +[](void *c, bool w) { ::latter_core::hal_panel_cut_off(static_cast<DispT *>(c), w); };
-    disp_.dcs_poll_fn = +[](void *c) { ::latter_core::hal_panel_dcs_poll(static_cast<DispT *>(c)); };
-    disp_.set_bri_f_fn = +[](void *c, float b) -> bool {
-      return ::latter_core::hal_set_display_brightness_f(static_cast<DispT *>(c), b);
-    };
-    disp_.ota_begin_fn = +[](void *c) { ::latter_core::handle_ota_begin(static_cast<DispT *>(c), ::latter_core::runtime_state()); };
-    disp_.ota_progress_fn = +[](void *c, float p, uint32_t m) {
-      ::latter_core::handle_ota_progress(static_cast<DispT *>(c), p, m, ::latter_core::runtime_state());
-    };
-    disp_.ota_end_fn = +[](void *c) { ::latter_core::handle_ota_end(static_cast<DispT *>(c), ::latter_core::runtime_state()); };
-    disp_.ota_error_fn = +[](void *c, uint32_t m) {
-      ::latter_core::handle_ota_error(static_cast<DispT *>(c), m, ::latter_core::runtime_state());
+    disp_ = disp;
+    disp_panel_op_ = +[](::esphome::display::Display *d, DispPanelOp op, float val) -> bool {
+      auto *typed = static_cast<DispT *>(d);
+      switch (op) {
+        case DispPanelOp::CutOffNoWait:
+          ::latter_core::hal_panel_cut_off(typed, false);
+          return true;
+        case DispPanelOp::CutOffWait:
+          ::latter_core::hal_panel_cut_off(typed, true);
+          return true;
+        case DispPanelOp::DcsPoll:
+          ::latter_core::hal_panel_dcs_poll(typed);
+          return true;
+        case DispPanelOp::SetBri:
+          return ::latter_core::hal_set_display_brightness_f(typed, val);
+        case DispPanelOp::OtaBegin:
+          ::latter_core::handle_ota_begin(typed, ::latter_core::runtime_state());
+          return true;
+        case DispPanelOp::OtaEnd:
+          ::latter_core::handle_ota_end(typed, ::latter_core::runtime_state());
+          return true;
+      }
+      return false;
     };
   }
 
-  template <typename BleT>
-  void bind_ble_beacon(BleT *ble) noexcept {
-    if (ble == nullptr) return;
-    ble_.ctx = ble;
-    ble_.is_active_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_active(); };
-    ble_.is_paused_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_paused(); };
-    ble_.is_transport_up_fn = +[](void *c) -> bool {
-      return static_cast<BleT *>(c)->is_transport_up();
-    };
-    ble_.is_failed_fn = +[](void *c) -> bool { return static_cast<BleT *>(c)->is_failed(); };
-    ble_.enable_fn = +[](void *c) { static_cast<BleT *>(c)->enable(); };
-    ble_.pause_fn = +[](void *c) { static_cast<BleT *>(c)->pause(); };
-    ble_.disable_fn = +[](void *c) { static_cast<BleT *>(c)->disable(); };
-    ble_.set_prof_fn = +[](void *c, bool en) { static_cast<BleT *>(c)->set_profile_logging(en); };
-    ble_.format_uuid_fn = +[](void *c, char *buf) { static_cast<BleT *>(c)->format_uuid_cstr(buf); };
-    ble_.set_uuid_hex_fn = +[](void *c, std::string_view sv) -> bool {
-      return static_cast<BleT *>(c)->set_uuid_hex(sv);
-    };
-    ble_.major_fn = +[](void *c) -> uint16_t { return static_cast<BleT *>(c)->major(); };
-    ble_.minor_fn = +[](void *c) -> uint16_t { return static_cast<BleT *>(c)->minor(); };
-  }
+  void bind_ble_beacon(::esphome::latter_beacon::LatterBeacon *ble) noexcept { ble_ = ble; }
 
   template <typename LightT>
   void bind_backlight_light(LightT *light) noexcept {
     if (light == nullptr) return;
     light_.ctx = light;
-    light_.is_on_fn = +[](void *c) -> bool { return static_cast<LightT *>(c)->current_values.is_on(); };
-    light_.brightness_fn = +[](void *c) -> float {
-      return static_cast<LightT *>(c)->current_values.get_brightness();
+    light_.op_fn = +[](void *c, uint8_t op, float bri, uint32_t trans_ms) -> float {
+      auto *l = static_cast<LightT *>(c);
+      switch (op) {
+        case 0U: return l->current_values.is_on() ? 1.0f : 0.0f;
+        case 1U: return l->current_values.get_brightness();
+        case 2U: {
+          auto call = l->turn_on();
+          call.set_brightness(bri);
+          call.set_transition_length(trans_ms);
+          call.perform();
+          return 0.0f;
+        }
+        default:
+          l->turn_off().perform();
+          return 0.0f;
+      }
     };
-    light_.turn_on_fn = +[](void *c, float bri, uint32_t trans_ms) {
-      auto call = static_cast<LightT *>(c)->turn_on();
-      call.set_brightness(bri);
-      call.set_transition_length(trans_ms);
-      call.perform();
-    };
-    light_.turn_off_fn = +[](void *c) { static_cast<LightT *>(c)->turn_off().perform(); };
   }
 
   template <typename ClockT>
   void bind_time_source(bool is_ha, ClockT *clk) noexcept {
     if (clk == nullptr) return;
-    TimeClockAdapter &slot = is_ha ? ha_time_ : sntp_time_;
+    ClockBinding &slot = is_ha ? ha_time_ : sntp_time_;
     slot.ctx = clk;
     slot.now_fn = +[](void *c) -> RuntimeTimeSnapshot {
       const auto t = static_cast<ClockT *>(c)->now();
@@ -168,87 +466,78 @@ class LatterRuntime final : public ILatterRuntime,
   void bind_firmware_update(UpdT *upd) noexcept {
     if (upd == nullptr) return;
     fw_upd_.ctx = upd;
-    fw_upd_.latest_ver_fn = +[](void *c) -> std::string {
-      return ::latter_core::fw_update_latest_version(static_cast<UpdT *>(c));
+    fw_upd_.op_fn = +[](void *c, uint8_t op) -> std::string {
+      auto *u = static_cast<UpdT *>(c);
+      switch (op) {
+        case 0U: return ::latter_core::fw_update_latest_version(u);
+        case 1U: return ::latter_core::fw_update_release_summary(u);
+        case 2U: u->check(); return {};
+        default: u->perform(false); return {};
+      }
     };
-    fw_upd_.summary_fn = +[](void *c) -> std::string {
-      return ::latter_core::fw_update_release_summary(static_cast<UpdT *>(c));
-    };
-    fw_upd_.check_fn = +[](void *c) { static_cast<UpdT *>(c)->check(); };
-    fw_upd_.perform_fn = +[](void *c) { static_cast<UpdT *>(c)->perform(false); };
   }
 
-  template <typename OtaT>
-  void bind_ota_esphome(OtaT *ota) noexcept {
-    if (ota == nullptr) return;
-    ota_esphome_ctx_ = ota;
-    ota_esphome_in_loop_fn_ = +[](void *c) -> bool { return static_cast<OtaT *>(c)->is_in_loop_state(); };
-  }
+  void bind_ota_esphome(::esphome::Component *ota) noexcept { ota_esphome_ = ota; }
 
   template <typename SafeModeT>
   void bind_safe_mode(SafeModeT *sm) noexcept {
     if (sm == nullptr) return;
-    safe_mode_ctx_ = sm;
-    safe_mode_mark_ok_fn_ = +[](void *c) { static_cast<SafeModeT *>(c)->mark_successful(); };
+    safe_mode_.ctx = sm;
+    safe_mode_.fn = +[](void *c) { static_cast<SafeModeT *>(c)->mark_successful(); };
   }
 
   template <typename BtnT>
   void bind_internal_button(bool is_factory_reset, BtnT *btn) noexcept {
     if (btn == nullptr) return;
-    ButtonAdapter &slot = is_factory_reset ? btn_factory_reset_ : btn_restart_;
+    ActionBinding &slot = is_factory_reset ? btn_factory_reset_ : btn_restart_;
     slot.ctx = btn;
-    slot.press_fn = +[](void *c) { static_cast<BtnT *>(c)->press(); };
+    slot.fn = +[](void *c) { static_cast<BtnT *>(c)->press(); };
   }
 
   template <typename ImgT>
   void bind_online_image(OnlineImgSlot slot, ImgT *img) noexcept {
     if (img == nullptr) return;
     auto &a = online_imgs_[static_cast<size_t>(slot)];
-    a.ctx = img;
-    a.width_fn = +[](void *c) -> int { return static_cast<ImgT *>(c)->get_width(); };
-    a.set_url_and_update_fn = +[](void *c, const std::string &url) {
-      auto *im = static_cast<ImgT *>(c);
+    a.img = img;
+    a.fetch_fn = +[](::esphome::display::BaseImage *b, const std::string &url) {
+      auto *im = static_cast<ImgT *>(b);
       im->set_url(url);
       im->update();
     };
   }
 
-  template <typename ImgT>
-  void bind_local_album_art(ImgT *img) noexcept {
-    if (img == nullptr) return;
-    local_art_.ctx = img;
-    local_art_.read_fn = +[](void *c, const uint16_t *&data, int &w, int &h) -> bool {
-      auto *im = static_cast<ImgT *>(c);
-      data = reinterpret_cast<const uint16_t *>(im->get_data_start());
-      w = im->get_width();
-      h = im->get_height();
-      return data != nullptr && w > 0 && h > 0;
-    };
-  }
+  void bind_local_album_art(::esphome::display::BaseImage *img) noexcept { local_art_ = img; }
 
   template <typename MpT>
   void bind_media_player(MediaPlayerSlot slot, MpT *mp) noexcept {
     if (mp == nullptr) return;
     auto &a = media_players_[static_cast<size_t>(slot)];
     a.ctx = mp;
-    a.state_fn = +[](void *c) -> int { return static_cast<int>(static_cast<MpT *>(c)->state); };
-    a.volume_fn = +[](void *c) -> float { return static_cast<MpT *>(c)->volume; };
-    a.set_volume_fn = +[](void *c, float v, bool perform_call) {
+    a.op_fn = +[](void *c, uint8_t op, float val, const std::string *url) -> float {
       auto *m = static_cast<MpT *>(c);
-      m->volume = v;
-      if (perform_call) {
-        m->make_call().set_volume(v).perform();
+      switch (op) {
+        case 0U: return static_cast<float>(static_cast<int>(m->state));
+        case 1U: return m->volume;
+        case 2U: m->volume = val; return 0.0f;
+        case 3U:
+          m->volume = val;
+          m->make_call().set_volume(val).perform();
+          return 0.0f;
+        case 4U:
+          if (url != nullptr) m->make_call().set_media_url(*url).perform();
+          return 0.0f;
+        default: {
+          const uint8_t raw = static_cast<uint8_t>(op - 5U);
+          const bool announce = raw >= 3U;
+          const uint8_t cmd = announce ? static_cast<uint8_t>(raw - 3U) : raw;
+          auto call = m->make_call();
+          using CmdT = std::remove_cvref_t<decltype(call.get_command().value())>;
+          call.set_command(static_cast<CmdT>(cmd));
+          if (announce) call.set_announcement(true);
+          call.perform();
+          return 0.0f;
+        }
       }
-    };
-    a.play_media_fn = +[](void *c, const std::string &url) {
-      static_cast<MpT *>(c)->make_call().set_media_url(url).perform();
-    };
-    a.command_fn = +[](void *c, uint8_t cmd, bool announce) {
-      auto call = static_cast<MpT *>(c)->make_call();
-      using CmdT = std::remove_cvref_t<decltype(call.get_command().value())>;
-      call.set_command(static_cast<CmdT>(cmd));
-      if (announce) call.set_announcement(true);
-      call.perform();
     };
   }
 
@@ -256,21 +545,28 @@ class LatterRuntime final : public ILatterRuntime,
   void bind_physical_speaker(SpkT *spk) noexcept {
     if (spk == nullptr) return;
     phys_spk_.ctx = spk;
-    phys_spk_.is_running_fn = +[](void *c) -> bool { return static_cast<SpkT *>(c)->is_running(); };
-    phys_spk_.is_stopped_fn = +[](void *c) -> bool { return static_cast<SpkT *>(c)->is_stopped(); };
-    phys_spk_.is_played_out_fn = +[](void *c) -> bool { return static_cast<SpkT *>(c)->is_played_out(); };
-    phys_spk_.has_buffered_fn = +[](void *c) -> bool { return static_cast<SpkT *>(c)->has_buffered_data(); };
-    phys_spk_.get_volume_fn = +[](void *c) -> float { return static_cast<SpkT *>(c)->get_volume(); };
-    phys_spk_.set_volume_fn = +[](void *c, float v) { static_cast<SpkT *>(c)->set_volume(v); };
-    phys_spk_.start_with_info_fn = +[](void *c, uint8_t bits, uint8_t ch, uint32_t rate) {
+    phys_spk_.op_fn = +[](void *c, uint8_t op, float v, uint32_t u) -> float {
       auto *s = static_cast<SpkT *>(c);
-      if (s->is_stopped()) {
-        using StreamInfoT = std::remove_cvref_t<decltype(s->get_audio_stream_info())>;
-        s->set_audio_stream_info(StreamInfoT(bits, ch, rate));
-        s->start();
+      switch (op) {
+        case 0U: return s->is_running() ? 1.0f : 0.0f;
+        case 1U: return s->is_stopped() ? 1.0f : 0.0f;
+        case 2U: return s->is_played_out() ? 1.0f : 0.0f;
+        case 3U: return s->has_buffered_data() ? 1.0f : 0.0f;
+        case 4U: return s->get_volume();
+        case 5U: s->set_volume(v); return 0.0f;
+        case 6U:
+          if (s->is_stopped()) {
+            using StreamInfoT = std::remove_cvref_t<decltype(s->get_audio_stream_info())>;
+            s->set_audio_stream_info(StreamInfoT(
+                static_cast<uint8_t>(u >> 24U), static_cast<uint8_t>((u >> 16U) & 0xFFU),
+                (u & 0xFFFFU) * 100U));
+            s->start();
+          }
+          return 0.0f;
+        case 7U: s->stop(); return 0.0f;
+        default: return 0.0f;
       }
     };
-    phys_spk_.stop_fn = +[](void *c) { static_cast<SpkT *>(c)->stop(); };
   }
 
   template <typename SrcT>
@@ -278,16 +574,37 @@ class LatterRuntime final : public ILatterRuntime,
     if (src == nullptr) return;
     auto &a = mixers_[static_cast<size_t>(slot)];
     a.ctx = src;
-    a.is_running_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->is_running(); };
-    a.is_stopped_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->is_stopped(); };
-    a.is_played_out_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->is_played_out(); };
-    a.has_buffered_fn = +[](void *c) -> bool { return static_cast<SrcT *>(c)->has_buffered_data(); };
-    a.start_with_info_fn = +[](void *c, uint8_t bits, uint8_t ch, uint32_t rate) {
+    a.op_fn = +[](void *c, uint8_t op, float v, uint32_t u) -> float {
       auto *s = static_cast<SrcT *>(c);
-      using StreamInfoT = std::remove_cvref_t<decltype(s->get_audio_stream_info())>;
-      s->set_audio_stream_info(StreamInfoT(bits, ch, rate));
-      if (s->is_stopped()) {
-        s->start();
+      switch (op) {
+        case 0U: return s->is_running() ? 1.0f : 0.0f;
+        case 1U: return s->is_stopped() ? 1.0f : 0.0f;
+        case 2U: return s->is_played_out() ? 1.0f : 0.0f;
+        case 3U: return s->has_buffered_data() ? 1.0f : 0.0f;
+        case 6U: {
+          using StreamInfoT = std::remove_cvref_t<decltype(s->get_audio_stream_info())>;
+          s->set_audio_stream_info(StreamInfoT(
+              static_cast<uint8_t>(u >> 24U), static_cast<uint8_t>((u >> 16U) & 0xFFU),
+              (u & 0xFFFFU) * 100U));
+          if (s->is_stopped()) s->start();
+          return 0.0f;
+        }
+        case 7U: s->stop(); return 0.0f;
+        case 8U:
+          if constexpr (requires(SrcT *x) { x->apply_ducking(uint8_t{}, uint32_t{}); }) {
+            s->apply_ducking(static_cast<uint8_t>(v), u);
+          }
+          return 0.0f;
+        case 9U:
+          if constexpr (requires(SrcT *x) {
+                          x->add_audio_output_callback([](uint32_t, int64_t) {});
+                        }) {
+            s->add_audio_output_callback([](uint32_t frames, int64_t end_ts_us) {
+              latter_afe_microphone().on_speaker_dma_played(frames, end_ts_us);
+            });
+          }
+          return 0.0f;
+        default: return 0.0f;
       }
     };
     a.play_fn = +[](void *c, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {
@@ -298,62 +615,59 @@ class LatterRuntime final : public ILatterRuntime,
       return static_cast<SrcT *>(c)->play(data, len);
 #endif
     };
-    a.stop_fn = +[](void *c) { static_cast<SrcT *>(c)->stop(); };
-    a.duck_fn = +[](void *c, uint8_t db, uint32_t dur_ms) {
-      if constexpr (requires(SrcT *s) { s->apply_ducking(db, dur_ms); }) {
-        static_cast<SrcT *>(c)->apply_ducking(db, dur_ms);
-      }
-    };
-    if (slot == MixerSlot::Intercom) {
-      a.add_output_cb_fn = +[](void *c) {
-        if constexpr (requires(SrcT *s) {
-                        s->add_audio_output_callback([](uint32_t, int64_t) {});
-                      }) {
-          static_cast<SrcT *>(c)->add_audio_output_callback(
-              [](uint32_t frames, int64_t end_ts_us) {
-                intercom_audio_client().on_speaker_played(frames, end_ts_us);
-              });
-        } else {
-          (void)c;
-        }
-      };
-    }
   }
 
   template <typename MicT>
   void bind_microphone(bool is_i2s_raw, MicT *mic) noexcept {
     if (mic == nullptr) return;
-    MicAdapter &a = is_i2s_raw ? mic_i2s_ : mic_resampled_;
-    a.ctx = mic;
-    a.is_running_fn = +[](void *c) -> bool { return static_cast<MicT *>(c)->is_running(); };
-    a.is_stopped_fn = +[](void *c) -> bool { return static_cast<MicT *>(c)->is_stopped(); };
-    a.get_mute_fn = +[](void *c) -> bool { return static_cast<MicT *>(c)->get_mute_state(); };
-    a.set_mute_fn = +[](void *c, bool m) { static_cast<MicT *>(c)->set_mute_state(m); };
-    a.start_fn = +[](void *c) { static_cast<MicT *>(c)->start(); };
-    a.stop_fn = +[](void *c) { static_cast<MicT *>(c)->stop(); };
     if (is_i2s_raw) {
-      a.add_echo_cb_fn = +[](void *c) {
-        static_cast<MicT *>(c)->add_data_callback([](const auto &cap) {
-          if (cap.stream_info.get_bits_per_sample() == 16) {
-            echo_meter_feed(cap.data.data(), cap.data.size());
-          }
-        });
+      mic_i2s_.ctx = mic;
+      mic_i2s_.op_fn = +[](void *c, uint8_t op, bool m) -> bool {
+        auto *mc = static_cast<MicT *>(c);
+        switch (op) {
+          case 0U: return mc->is_running();
+          case 1U: return mc->is_stopped();
+          case 2U: return mc->get_mute_state();
+          case 3U: mc->set_mute_state(m); return true;
+          case 4U: mc->start(); return true;
+          case 5U: mc->stop(); return true;
+          case 6U:
+            mc->add_data_callback([](const auto &cap) {
+              if (cap.stream_info.get_bits_per_sample() == 16) {
+                echo_meter_feed(cap.data.data(), cap.data.size());
+              }
+            });
+            return true;
+          default: return false;
+        }
       };
     } else {
-      a.add_intercom_cb_fn = +[](void *c) {
-        static_cast<MicT *>(c)->add_data_callback([](const auto &cap) {
-          if (cap.stream_info.get_bits_per_sample() == 16 &&
-              cap.stream_info.get_channels() == 1 && !cap.data.empty()) {
-            int64_t cap_ts_us = 0;
-            if constexpr (requires { cap.capture_time_us; }) {
-              cap_ts_us = cap.capture_time_us;
-            }
-            intercom_audio_client().on_mic_pcm16(
-                reinterpret_cast<const int16_t *>(cap.data.data()),
-                cap.data.size() / sizeof(int16_t),
-                cap_ts_us);
-          }
-        });
+      mic_resampled_.ctx = mic;
+      mic_resampled_.op_fn = +[](void *c, uint8_t op, bool m) -> bool {
+        auto *mc = static_cast<MicT *>(c);
+        switch (op) {
+          case 0U: return mc->is_running();
+          case 1U: return mc->is_stopped();
+          case 2U: return mc->get_mute_state();
+          case 3U: mc->set_mute_state(m); return true;
+          case 4U: mc->start(); return true;
+          case 5U: mc->stop(); return true;
+          case 6U:
+            mc->add_data_callback([](const auto &cap) {
+              if (cap.stream_info.get_bits_per_sample() == 16 &&
+                  cap.stream_info.get_channels() == 1 && !cap.data.empty()) {
+                int64_t cap_ts_us = 0;
+                if constexpr (requires { cap.capture_time_us; }) {
+                  cap_ts_us = cap.capture_time_us;
+                }
+                latter_afe_microphone().on_raw_mic_pcm16(
+                    reinterpret_cast<const int16_t *>(cap.data.data()),
+                    cap.data.size() / sizeof(int16_t), cap_ts_us);
+              }
+            });
+            return true;
+          default: return false;
+        }
       };
     }
   }
@@ -362,86 +676,44 @@ class LatterRuntime final : public ILatterRuntime,
   void bind_speaker_enable(SwT *sw) noexcept {
     if (sw == nullptr) return;
     spk_en_.ctx = sw;
-    spk_en_.state_fn = +[](void *c) -> bool { return static_cast<SwT *>(c)->state; };
-    spk_en_.turn_on_fn = +[](void *c) { static_cast<SwT *>(c)->turn_on(); };
-    spk_en_.turn_off_fn = +[](void *c) { static_cast<SwT *>(c)->turn_off(); };
-  }
-
-  template <typename MwwT>
-  void bind_mww(MwwT *mww) noexcept {
-    if (mww == nullptr) return;
-    mww_.ctx = mww;
-    mww_.is_running_fn = +[](void *c) -> bool { return static_cast<MwwT *>(c)->is_running(); };
-    mww_.start_fn = +[](void *c) { static_cast<MwwT *>(c)->start(); };
-    mww_.stop_fn = +[](void *c) { static_cast<MwwT *>(c)->stop(); };
-    mww_.primary_name_fn = +[](void *c) -> std::string {
-      return ::latter_core::primary_wake_word_name(static_cast<MwwT *>(c));
-    };
-    mww_.apply_cutoffs_fn = +[](void *c, uint8_t nabu, uint8_t jarvis, uint8_t mycroft) {
-      for (auto *m : static_cast<MwwT *>(c)->get_wake_words()) {
-        if (m == nullptr) continue;
-        const auto &id = m->get_id();
-        if (id == "okay_nabu") m->set_probability_cutoff(nabu);
-        else if (id == "hey_jarvis") m->set_probability_cutoff(jarvis);
-        else if (id == "hey_mycroft") m->set_probability_cutoff(mycroft);
+    spk_en_.op_fn = +[](void *c, uint8_t op) -> bool {
+      auto *s = static_cast<SwT *>(c);
+      switch (op) {
+        case 0U: return static_cast<bool>(s->state);
+        case 1U: s->turn_on(); return true;
+        default: s->turn_off(); return false;
       }
     };
   }
 
-  template <typename VaT>
-  void bind_va(VaT *va) noexcept {
-    if (va == nullptr) return;
-    va_.ctx = va;
-    va_.is_running_fn = +[](void *c) -> bool { return static_cast<VaT *>(c)->is_running(); };
-    va_.is_running_or_cont_fn = +[](void *c) -> bool {
-      return static_cast<VaT *>(c)->is_running_or_continuous();
-    };
-    va_.has_api_conn_fn = +[](void *c) -> bool {
-      return static_cast<VaT *>(c)->get_api_connection() != nullptr;
-    };
-    va_.is_ww_audio_active_fn = +[](void *c) -> bool {
-      return static_cast<VaT *>(c)->is_wake_word_audio_active();
-    };
-    va_.start_fn = +[](void *c, const std::string *ww) {
-      auto *v = static_cast<VaT *>(c);
-      v->set_wake_word(ww != nullptr ? *ww : std::string{});
-      v->request_start(false, true);
-    };
-    va_.stop_fn = +[](void *c) { static_cast<VaT *>(c)->request_stop(); };
-    va_.abort_fn = +[](void *c) { ::latter_core::abort_voice_assistant(static_cast<VaT *>(c)); };
-    va_.on_client_auth_fn = +[](void *c, std::string_view ci, std::string_view ca) {
-      ::latter_core::on_api_client_authenticated(static_cast<VaT *>(c), ci, ca);
-    };
-    va_.clean_disconnect_fn = +[](void *c) {
-      ::latter_core::clean_disconnect_api_before_hibernate(static_cast<VaT *>(c));
-    };
-    va_.cycle_primary_ww_fn = +[](void *vc, void *mc) {
-      ::latter_core::cycle_primary_wake_word(
-          static_cast<VaT *>(vc),
-          static_cast<::esphome::micro_wake_word::MicroWakeWord *>(mc));
-    };
-  }
+  void bind_mww(::esphome::micro_wake_word::MicroWakeWord *mww) noexcept { mww_ = mww; }
+  void bind_va(::esphome::voice_assistant::VoiceAssistant *va) noexcept { va_ = va; }
 
   template <typename TsT>
   void bind_track_meta(TrackMetaSlot slot, TsT *ts) noexcept {
     if (ts == nullptr) return;
     auto &a = track_meta_[static_cast<size_t>(slot)];
     a.ctx = ts;
-    a.publish_fn = +[](void *c, const char *s) { static_cast<TsT *>(c)->publish_state(s); };
+    a.op_fn = +[](void *c, const char *s) -> std::string_view {
+      if (s != nullptr) static_cast<TsT *>(c)->publish_state(s);
+      return {};
+    };
   }
 
   template <typename SnsT>
   void bind_wifi_signal(SnsT *s) noexcept {
     if (s == nullptr) return;
     wifi_signal_.ctx = s;
-    wifi_signal_.state_fn = +[](void *c) -> float { return static_cast<SnsT *>(c)->state; };
+    wifi_signal_.op_fn = +[](void *c, uint8_t op, float) -> float {
+      return (op == 1U) ? static_cast<SnsT *>(c)->state : 1.0f;
+    };
   }
 
   template <typename TsT>
   void bind_wifi_ip(TsT *s) noexcept {
     if (s == nullptr) return;
     wifi_ip_.ctx = s;
-    wifi_ip_.state_fn = +[](void *c) -> std::string_view {
+    wifi_ip_.op_fn = +[](void *c, const char *) -> std::string_view {
       const auto &st = static_cast<TsT *>(c)->state;
       return std::string_view(st.data(), st.size());
     };
@@ -450,13 +722,18 @@ class LatterRuntime final : public ILatterRuntime,
   template <typename BsT>
   void bind_battery_binary_sensor(uint8_t slot, BsT *bs) noexcept {
     if (bs == nullptr || slot >= 4U) return;
-    auto &a = batt_bs_[slot];  // 0=usb, 1=charging, 2=low, 3=pwr_key
+    auto &a = batt_bs_[slot];
     a.ctx = bs;
-    a.has_state_fn = +[](void *c) -> bool { return static_cast<BsT *>(c)->has_state(); };
-    a.state_fn = +[](void *c) -> bool { return static_cast<BsT *>(c)->state; };
-    a.publish_fn = +[](void *c, bool v) {
-      if constexpr (requires(BsT *b) { b->publish_state(v); }) {
-        static_cast<BsT *>(c)->publish_state(v);
+    a.op_fn = +[](void *c, uint8_t op, bool v) -> bool {
+      auto *b = static_cast<BsT *>(c);
+      switch (op) {
+        case 0U: return b->has_state();
+        case 1U: return static_cast<bool>(b->state);
+        default:
+          if constexpr (requires(BsT *x) { x->publish_state(v); }) {
+            b->publish_state(v);
+          }
+          return v;
       }
     };
   }
@@ -464,18 +741,26 @@ class LatterRuntime final : public ILatterRuntime,
   template <typename SnsT>
   void bind_battery_float_sensor(uint8_t slot, SnsT *s) noexcept {
     if (s == nullptr || slot >= 2U) return;
-    auto &a = batt_fs_[slot];  // 0=level, 1=voltage
+    auto &a = batt_fs_[slot];
     a.ctx = s;
-    a.has_state_fn = +[](void *c) -> bool { return static_cast<SnsT *>(c)->has_state(); };
-    a.state_fn = +[](void *c) -> float { return static_cast<SnsT *>(c)->state; };
-    a.publish_fn = +[](void *c, float v) { static_cast<SnsT *>(c)->publish_state(v); };
+    a.op_fn = +[](void *c, uint8_t op, float v) -> float {
+      auto *sn = static_cast<SnsT *>(c);
+      switch (op) {
+        case 0U: return sn->has_state() ? 1.0f : 0.0f;
+        case 1U: return sn->state;
+        default: sn->publish_state(v); return v;
+      }
+    };
   }
 
   template <typename TsT>
   void bind_battery_charge_state(TsT *ts) noexcept {
     if (ts == nullptr) return;
     batt_chg_text_.ctx = ts;
-    batt_chg_text_.publish_fn = +[](void *c, const char *s) { static_cast<TsT *>(c)->publish_state(s); };
+    batt_chg_text_.op_fn = +[](void *c, const char *s) -> std::string_view {
+      if (s != nullptr) static_cast<TsT *>(c)->publish_state(s);
+      return {};
+    };
   }
 
 #ifdef USE_I2C
@@ -491,8 +776,8 @@ class LatterRuntime final : public ILatterRuntime,
           has_es7210);
     }
     if (i2s_bus != nullptr) {
-      i2s_bus_ctx_ = i2s_bus;
-      i2s_init_low_emi_fn_ = +[](void *c) {
+      i2s_low_emi_.ctx = i2s_bus;
+      i2s_low_emi_.fn = +[](void *c) {
         auto *b = static_cast<I2sT *>(c);
         const auto pins = b->get_pin_config();
         hal::hal_audio_codec().init_low_emi(
@@ -503,13 +788,8 @@ class LatterRuntime final : public ILatterRuntime,
     }
   }
 
-  void bind_pmu_axp2101(::esphome::i2c::I2CBus *bus) noexcept {
-    register_axp2101_pmu(bus);
-  }
-
-  void bind_rtc_pcf85063(::esphome::i2c::I2CBus *bus) noexcept {
-    register_pcf85063_rtc(bus);
-  }
+  void bind_pmu_axp2101(::esphome::i2c::I2CBus *bus) noexcept { register_axp2101_pmu(bus); }
+  void bind_rtc_pcf85063(::esphome::i2c::I2CBus *bus) noexcept { register_pcf85063_rtc(bus); }
 
   template <typename ImuT>
   void bind_imu_qmi8658(::esphome::i2c::I2CBus *bus, ImuT *imu_poller) noexcept {
@@ -640,7 +920,7 @@ class LatterRuntime final : public ILatterRuntime,
   void cancel_scheduled_timeout(uint32_t id) { this->cancel_timeout(id); }
 
   // ============================================================================
-  // ILatterRuntime overrides
+  // ILatterRuntime overrides (cross-component UI / core-controller surface)
   // ============================================================================
   const char *device_name() const noexcept override { return device_name_; }
   const char *friendly_name() const noexcept override { return friendly_name_; }
@@ -649,34 +929,24 @@ class LatterRuntime final : public ILatterRuntime,
   std::string fw_release_summary() const override;
   RuntimeTimeSnapshot current_time() const noexcept override;
   bool panel_is_on() const noexcept override;
-  float panel_brightness() const noexcept override;
-  bool wifi_connected() const noexcept override;
   float wifi_rssi() const noexcept override;
   std::string_view wifi_ip_addr() const noexcept override;
   bool ble_active() const noexcept override;
-  bool api_connected_with_state_sub() const noexcept override;
-  bool va_has_api_connection() const noexcept override;
 
   bool is_mww_running() const noexcept override;
   bool is_va_running() const noexcept override;
   bool is_local_mp_playing() const noexcept override;
   bool is_local_mp_paused() const noexcept override;
-  bool is_local_mp_announcing() const noexcept override;
-  bool is_local_mp_not_idle() const noexcept override;
   float local_mp_volume() const noexcept override;
   bool is_speaker_enabled() const noexcept override;
   bool is_speaker_busy() const noexcept override;
   bool is_tts_active() const noexcept override;
   bool is_announcement_running() const noexcept override;
-  bool is_audio_busy_for_pm() const noexcept override;
-  bool is_resume_music_running() const noexcept override;
   std::string primary_wake_word() const override;
   bool read_local_album_art(const uint16_t *&data, int &w, int &h) const noexcept override;
   int local_album_art_w() const noexcept override;
   bool remote_art_fetch_running() const noexcept override { return fetch_remote_art_pending_; }
   bool home_wallpaper_loaded() const noexcept override;
-  bool screensaver_photo_loaded() const noexcept override;
-  bool camera_snapshot_loaded() const noexcept override;
   void fill_audio_hw_snapshot(AudioHwSnapshot &out) const noexcept override;
 
   void note_wake_reason(WakeReason reason) noexcept override { ::latter_core::note_wake_reason(reason); }
@@ -706,13 +976,10 @@ class LatterRuntime final : public ILatterRuntime,
   void schedule_throttled_disp_update() noexcept override;
   void on_boot_sync_settled(uint32_t now_ms) noexcept override;
 
-  void sync_output_volume(int mode_hint = 0) noexcept override;
   void sync_audio_hw(int hint_flags = 0) noexcept override;
   void apply_wake_word_sensitivities() noexcept override;
-  void stop_mww() noexcept override;
   void cycle_primary_wake_word() noexcept override;
   void start_va() noexcept override;
-  void toggle_va() noexcept override;
   void cancel_va() noexcept override;
   void abort_va() noexcept override;
   void preempt_va_for_alert() noexcept override;
@@ -726,8 +993,6 @@ class LatterRuntime final : public ILatterRuntime,
   void set_local_volume(float vol_0_to_1, bool update_player, bool un_duck) noexcept override;
   void set_local_speaker_vol_pct(int pct) noexcept override;
   void pause_local_mp() noexcept override;
-  void stop_local_mp() noexcept override;
-  void clear_local_track_meta() noexcept override;
   void toggle_ha_music(uint32_t now_ms) noexcept override;
   void clear_ha_music_queue(uint32_t now_ms) noexcept override;
   void step_music_local_volume_pct(int vol_pct) noexcept override;
@@ -735,7 +1000,6 @@ class LatterRuntime final : public ILatterRuntime,
   void speaker_activate_target(bool transfer_queue, uint32_t now_ms) noexcept override;
   void speaker_join_target(uint32_t now_ms) noexcept override;
   void speaker_unjoin_target(uint32_t now_ms) noexcept override;
-  void stop_doorbell_audio() noexcept override;
   void intercom_call_device(std::string_view target_slug, uint32_t now_ms) noexcept override;
   void intercom_call_area(std::string_view area_id, uint32_t now_ms) noexcept override;
   void intercom_call_doorbell(bool listen_only, uint32_t now_ms) noexcept override;
@@ -760,17 +1024,38 @@ class LatterRuntime final : public ILatterRuntime,
   void release_hidden_camera() noexcept override;
   void sync_camera_stream() noexcept override;
   void stop_camera_stream() noexcept override;
-  void stop_and_release_all_fetchers(bool keep_wallpaper) noexcept override;
 
   void on_pwr_key_press(uint32_t now_ms) noexcept override;
   void on_pwr_key_release(uint32_t now_ms) noexcept override;
-  void on_usb_power_changed(bool usb_connected, uint32_t now_ms) noexcept override;
+
+  // ============================================================================
+  // Direct non-virtual ESP32 runtime & HAL methods (pruned from ILatterRuntime)
+  // ============================================================================
+  float panel_brightness() const noexcept;
+  bool wifi_connected() const noexcept;
+  bool api_connected_with_state_sub() const noexcept;
+  bool va_has_api_connection() const noexcept;
+  bool is_local_mp_announcing() const noexcept;
+  bool is_local_mp_not_idle() const noexcept;
+  bool is_audio_busy_for_pm() const noexcept;
+  bool screensaver_photo_loaded() const noexcept;
+  bool camera_snapshot_loaded() const noexcept;
+
+  void sync_output_volume(int mode_hint = 0) noexcept;
+  void stop_mww() noexcept;
+  void toggle_va() noexcept;
+  void stop_local_mp() noexcept;
+  void clear_local_track_meta() noexcept;
+  void stop_doorbell_audio() noexcept;
+  void stop_and_release_all_fetchers(bool keep_wallpaper) noexcept;
+
+  void on_usb_power_changed(bool usb_connected, uint32_t now_ms) noexcept;
   void on_battery_status_updated(bool is_charging, const char *charge_state_text,
-                                 uint32_t now_ms) noexcept override;
-  void on_battery_sample_updated(bool cutoff_tripped, uint32_t now_ms) noexcept override;
-  void update_battery_level_sensor() noexcept override;
-  void on_imu_wom_wake(uint32_t now_ms) noexcept override;
-  void on_motion_poller_changed(bool active) noexcept override;
+                                 uint32_t now_ms) noexcept;
+  void on_battery_sample_updated(bool cutoff_tripped, uint32_t now_ms) noexcept;
+  void update_battery_level_sensor() noexcept;
+  void on_imu_wom_wake(uint32_t now_ms) noexcept;
+  void on_motion_poller_changed(bool active) noexcept;
 
  protected:
   void on_api_client_connected_sv_(std::string_view client_info, std::string_view client_address) noexcept;
@@ -797,7 +1082,6 @@ class LatterRuntime final : public ILatterRuntime,
   void on_va_tts_end_sv_(std::string_view url) noexcept;
   void on_va_error_sv_(std::string_view code, std::string_view message) noexcept;
 
-  // Non-blocking FSM enums replacing YAML delay / wait_until / script.wait blocks
   enum class AudioHwStage : uint8_t {
     Idle = 0,
     WaitSpeakerStart,
@@ -903,7 +1187,6 @@ class LatterRuntime final : public ILatterRuntime,
            (this->va_restore_stage_ != VaRestoreStage::Idle) ||
            this->ann_pre_boost_mute_;
   }
-  // Periodic & FSM steppers invoked from loop()
   void step_audio_hw_fsm_(uint32_t now_ms) noexcept;
   void step_va_drain_fsm_(uint32_t now_ms) noexcept;
   void step_va_flow_fsm_(uint32_t now_ms) noexcept;
@@ -918,8 +1201,8 @@ class LatterRuntime final : public ILatterRuntime,
   void stop_doorbell_audio_and_hw_(uint32_t now_ms) noexcept;
   void stop_doorbell_audio_blocking_(uint32_t wait_ms) noexcept;
 
-  static bool spk_unplayed_(const SpeakerAdapter &s) noexcept;
-  static bool spk_running_unplayed_(const SpeakerAdapter &s) noexcept;
+  static bool spk_unplayed_(const SpeakerBinding &s) noexcept;
+  static bool spk_running_unplayed_(const SpeakerBinding &s) noexcept;
   void schedule_camera_snapshot_fetch_(uint32_t delay_ms) noexcept;
 
   const char *device_name_{"latter-device"};
@@ -927,51 +1210,47 @@ class LatterRuntime final : public ILatterRuntime,
   const char *fw_version_{"0.9.0"};
   uint32_t announcement_buffer_s_{1U};
 
-  // Bound ESPHome component adapters
-  DisplayAdapter disp_{};
-  BleBeaconAdapter ble_{};
-  BacklightLightAdapter light_{};
-  TimeClockAdapter ha_time_{};
-  TimeClockAdapter sntp_time_{};
-  FirmwareUpdateAdapter fw_upd_{};
-  void *ota_esphome_ctx_{nullptr};
-  bool (*ota_esphome_in_loop_fn_)(void *){nullptr};
-  void *safe_mode_ctx_{nullptr};
-  void (*safe_mode_mark_ok_fn_)(void *){nullptr};
-  ButtonAdapter btn_restart_{};
-  ButtonAdapter btn_factory_reset_{};
-  OnlineImageAdapter online_imgs_[static_cast<size_t>(OnlineImgSlot::COUNT)]{};
-  LocalAlbumArtAdapter local_art_{};
-  MediaPlayerAdapter media_players_[static_cast<size_t>(MediaPlayerSlot::COUNT)]{};
-  SpeakerAdapter phys_spk_{};
-  SpeakerAdapter mixers_[static_cast<size_t>(MixerSlot::COUNT)]{};
-  MicAdapter mic_resampled_{};
-  MicAdapter mic_i2s_{};
-  SwitchAdapter spk_en_{};
-  MwwAdapter mww_{};
-  VaAdapter va_{};
-  TextSensorAdapter track_meta_[static_cast<size_t>(TrackMetaSlot::COUNT)]{};
-  FloatSensorAdapter wifi_signal_{};
-  TextSensorAdapter wifi_ip_{};
-  BinarySensorAdapter batt_bs_[4]{};
-  FloatSensorAdapter batt_fs_[2]{};
-  TextSensorAdapter batt_chg_text_{};
-  void *i2s_bus_ctx_{nullptr};
-  void (*i2s_init_low_emi_fn_)(void *){nullptr};
+  // Direct typed ESPHome pointers + compact single-op entity bindings
+  ::esphome::display::Display *disp_{nullptr};
+  bool (*disp_panel_op_)(::esphome::display::Display *, DispPanelOp, float){nullptr};
+  ::esphome::latter_beacon::LatterBeacon *ble_{nullptr};
+  ::esphome::Component *ota_esphome_{nullptr};
+  ::esphome::display::BaseImage *local_art_{nullptr};
+  ::esphome::micro_wake_word::MicroWakeWord *mww_{nullptr};
+  ::esphome::voice_assistant::VoiceAssistant *va_{nullptr};
+  LightBinding light_{};
+  ClockBinding ha_time_{};
+  ClockBinding sntp_time_{};
+  FwUpdateBinding fw_upd_{};
+  ActionBinding safe_mode_{};
+  ActionBinding btn_restart_{};
+  ActionBinding btn_factory_reset_{};
+  ActionBinding i2s_low_emi_{};
+  OnlineImgBinding online_imgs_[static_cast<size_t>(OnlineImgSlot::COUNT)]{};
+  MediaPlayerBinding media_players_[static_cast<size_t>(MediaPlayerSlot::COUNT)]{};
+  SpeakerBinding phys_spk_{};
+  SpeakerBinding mixers_[static_cast<size_t>(MixerSlot::COUNT)]{};
+  MicBinding mic_resampled_{};
+  MicBinding mic_i2s_{};
+  SwitchBinding spk_en_{};
+  TextSensorBinding track_meta_[static_cast<size_t>(TrackMetaSlot::COUNT)]{};
+  FloatSensorBinding wifi_signal_{};
+  TextSensorBinding wifi_ip_{};
+  BinSensorBinding batt_bs_[4]{};
+  FloatSensorBinding batt_fs_[2]{};
+  TextSensorBinding batt_chg_text_{};
 
-  // High-frequency loop requester during active audio FSMs
   ::esphome::HighFrequencyLoopRequester audio_hf_{};
   bool audio_hf_held_{false};
 #if defined(USE_WIFI) && defined(USE_WIFI_POWER_SAVE_LISTENERS)
   bool ps_listener_registered_{false};
 #endif
 
-  // Periodic loop() schedules
   uint32_t last_1s_ms_{0U};
   uint32_t last_60s_ms_{0U};
   uint32_t last_5min_ms_{0U};
   uint32_t last_fast_tick_ms_{0U};
-  uint32_t fast_tick_interval_ms_{250U};  // 0 = stopped, 250 or 1000
+  uint32_t fast_tick_interval_ms_{250U};
   uint32_t last_anim_20ms_{0U};
   uint32_t last_ss_anim_20ms_{0U};
   uint32_t last_motion_200ms_{0U};
@@ -981,7 +1260,6 @@ class LatterRuntime final : public ILatterRuntime,
   bool ss_anim_on_{false};
   bool motion_poller_active_{false};
 
-  // Motion & pickup filter state (moved from modules/motion_service.yaml)
   float grav_x_{0.0f};
   float grav_y_{0.0f};
   float grav_z_{1.0f};
@@ -990,7 +1268,6 @@ class LatterRuntime final : public ILatterRuntime,
   uint32_t pickup_last_active_ms_{0U};
   bool pickup_active_{false};
 
-  // Cached delta trackers
   int8_t prev_ble_active_{-1};
   int8_t last_ducked_{-1};
   int last_ss_state_{-1};
@@ -1003,14 +1280,13 @@ class LatterRuntime final : public ILatterRuntime,
   uint32_t last_crown_press_ms_{0U};
   bool pwr_key_watch_active_{false};
   bool fetch_remote_art_pending_{false};
-  uint8_t remote_art_wait_stage_{0U};  // 0=idle, 1=wait_not_playing, 2=delay_250ms
+  uint8_t remote_art_wait_stage_{0U};
   uint32_t remote_art_wait_ms_{0U};
   uint32_t inflight_art_started_ms_{0U};
   uint32_t inflight_wp_started_ms_{0U};
   uint32_t inflight_ss_started_ms_{0U};
   bool listening_after_pause_pending_{false};
 
-  // Non-blocking FSM state
   AudioHwStage audio_hw_stage_{AudioHwStage::Idle};
   AudioHwCont audio_hw_cont_{AudioHwCont::None};
   AudioHwDesiredState audio_hw_desired_{};
@@ -1021,7 +1297,6 @@ class LatterRuntime final : public ILatterRuntime,
   VaDrainStage va_drain_stage_{VaDrainStage::Idle};
   uint32_t va_drain_stage_ms_{0U};
 
-  // Orthogonal VA / Announcement / Music-Resume / Display-Restore sub-FSMs (zero cross-clobber)
   VaPauseStage va_pause_stage_{VaPauseStage::Idle};
   AudioHwCont va_pause_cont_{AudioHwCont::None};
   uint32_t va_pause_stage_ms_{0U};

@@ -632,14 +632,15 @@ void render_forecast_glyph(Rgb565Surface &it, int gx, int gy, const std::string 
 
 void draw_weather_mode_icon(Rgb565Surface &it, int i, int bx, int by, int ir,
                             UiColor fg_c, bool shadow, void *) {
+  const int icon_px = std::max(16, 2 * ir);
   if (i == 0) {
-    render_mdi_icon(it, "mdi:weather-partly-cloudy", bx, by, std::max(16, 2 * ir), fg_c, shadow, "mdi:cloud");
+    render_mdi_icon(it, "mdi:weather-partly-cloudy", bx, by, icon_px, fg_c, shadow, "mdi:cloud");
   } else if (i == 1) {
-    ui::draw_icon_forecast_chart(it, bx, by, ir, fg_c, shadow);
+    render_mdi_icon(it, "mdi:calendar-week", bx, by, icon_px, fg_c, shadow, "mdi:chart-line");
   } else if (i == 2) {
-    ui::draw_icon_sun(it, bx, by, ir, fg_c, shadow);
+    render_mdi_icon(it, "mdi:white-balance-sunny", bx, by, icon_px, fg_c, shadow, "mdi:weather-sunny");
   } else {
-    ui::draw_icon_crescent_moon(it, bx, by, ir, fg_c, shadow);
+    render_mdi_icon(it, "mdi:moon-waning-crescent", bx, by, icon_px, fg_c, shadow, "mdi:weather-night");
   }
 }
 
@@ -767,9 +768,9 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
     const int dn_arr_x = dn_left + (arr_size / 2) - dn_x0;
     const int lo_ink_x = dn_left + dn_w + arr_pad;
 
-    ui::draw_icon_arrow_v(it, up_arr_x, hilo_y, arr_r, true, kChromeDayGold, has_bd_shadow);
+    render_mdi_icon(it, "mdi:arrow-up", up_arr_x, hilo_y, arr_size, kChromeDayGold, has_bd_shadow);
     ui::shadow_print(it, hi_ink_x - hi_x0, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, hi_str, true);
-    ui::draw_icon_arrow_v(it, dn_arr_x, hilo_y, arr_r, false, icon_c, has_bd_shadow);
+    render_mdi_icon(it, "mdi:arrow-down", dn_arr_x, hilo_y, arr_size, icon_c, has_bd_shadow);
     ui::shadow_print(it, lo_ink_x - lo_x0, hilo_y, hilo_font, col_white, UiTextAlign::CENTER_LEFT, lo_str, true);
   }
 
@@ -833,9 +834,9 @@ LATTER_NOINLINE void render_weather_current_subpage(Rgb565Surface &it, const UiF
   const int w_icon_left = hum_ink_x + w_hum + mid_gap;
   const int w_icon_x = w_icon_left + (wind_size / 2) - wi_x0;
   const int wnd_ink_x = w_icon_left + wi_w + ic_gap;
-  ui::draw_icon_droplet(it, drop_x, tele_y, drop_r, icon_c, has_bd_shadow);
+  render_mdi_icon(it, "mdi:water", drop_x, tele_y, drop_size, icon_c, has_bd_shadow);
   ui::shadow_print(it, hum_ink_x - hum_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, hum_str, true);
-  ui::draw_icon_wind(it, w_icon_x, tele_y, wind_r, icon_c, has_bd_shadow);
+  render_mdi_icon(it, "mdi:weather-windy", w_icon_x, tele_y, wind_size, icon_c, has_bd_shadow);
   ui::shadow_print(it, wnd_ink_x - wnd_x0, tele_y, tele_font, col_white, UiTextAlign::CENTER_LEFT, wind_draw.c_str(), true);
 }
 
@@ -1099,18 +1100,21 @@ class WeatherAppModule final : public IApp {
   const char *route() const noexcept override { return "app:weather"; }
   bool has_mode_bar() const noexcept override { return true; }
   bool owns_live_backdrop() const noexcept override { return true; }
+  void on_enter(uint32_t) noexcept override {
+    runtime_state().nav.sky_weather_subpage = 0;
+    touch_detail::snap_mode_bar_entry(0, 0);
+  }
   void evict_psram() noexcept override {
     sky_base_cache_drop();
     weather_cloud_cache_drop();
   }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
-    uint32_t wh = 2166136261U;
-    wh = (wh ^ weather_state().rev) * 16777619U;
-    wh = (wh ^ static_cast<uint32_t>(rs.nav.sky_weather_subpage + 1)) * 16777619U;
-    const std::string_view sim_sv = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
-    for (char c : sim_sv) wh = (wh ^ static_cast<unsigned char>(c)) * 16777619U;
-    return wh | 1U;
+    Fnv1a32 h;
+    h.add_u32(weather_state().rev);
+    h.add_i32(rs.nav.sky_weather_subpage + 1);
+    h.add_str(effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms));
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_weather_page(it, ctx);

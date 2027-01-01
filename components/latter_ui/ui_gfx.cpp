@@ -3021,7 +3021,7 @@ void resolve_action_pill_glass(int x0, int y0, int w, int h,
 
 LATTER_HOT_PIXEL void fill_round_rect_aa_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
                              UiColor c_top, UiColor c_bot, int hole) {
-  if (w <= 0 || h <= 0) return;
+  if (w <= 0 || h <= 0 || !clip_intersects_y(y0, y0 + h - 1)) return;
   const int ys = std::max(clip_y0(), y0);
   const int ye = std::min(clip_y1() + 1, y0 + h);
   if (ye <= ys) return;
@@ -3032,6 +3032,7 @@ LATTER_HOT_PIXEL void fill_round_rect_aa_impl(Rgb565Surface &it, int x0, int y0,
   if (has_hole) in.init(x0 + hole, y0 + hole, w - 2 * hole, h - 2 * hole, rad - static_cast<float>(hole));
   const bool flat = (c_top.r == c_bot.r && c_top.g == c_bot.g && c_top.b == c_bot.b);
   for (int py = ys; py < ye; py++) {
+    if (!row_in_clip_band(py)) continue;
     float dy = 0.0f;
     int s0 = 0, s1 = -1, e0 = 0, e1 = -1;
     if (!o.row(py, dy, s0, s1, e0, e1)) continue;
@@ -3192,7 +3193,7 @@ LATTER_HOT_PIXEL void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, i
       ppa_x1 = std::min(cx1, x0 + w - 2 - r_ceil);
       ppa_y0 = std::max(ys, y0 + 1);
       ppa_y1 = std::min(ye - 1, y0 + h - 2);
-      if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0) {
+      if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0 && clip_band_contains_range(ppa_y0, ppa_y1)) {
         ppa_core = ppa_blend_glass_rect_rgb565(fb, ppa_x0, ppa_x1, ppa_y0, ppa_y1,
                                                y0, h, tint, a_top, a_bot, Mode);
       }
@@ -3220,6 +3221,7 @@ LATTER_HOT_PIXEL void fill_round_rect_glass_mode(uint16_t *fb, int x0, int y0, i
   }
 
   for (int py = ys; py < ye; py++) {
+    if (!row_in_clip_band(py)) continue;
     const int k_sym = std::min(py - y0, (y0 + h - 1) - py);
     float dy = 0.0f;
     int s0 = 0, s1 = -1, e0 = 0, e1 = -1;
@@ -3371,7 +3373,7 @@ LATTER_HOT_PIXEL void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, in
       ppa_x1 = std::min(cx1, ix0 + iw - 2 - r_ceil);
       ppa_y0 = std::max(std::max(ys, iy0 + 1), iy0);
       ppa_y1 = std::min(ye - 1, iy0 + ih - 2);
-      if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0) {
+      if (ppa_x1 >= ppa_x0 && ppa_y1 >= ppa_y0 && clip_band_contains_range(ppa_y0, ppa_y1)) {
         ppa_core = ppa_blend_glass_rect_rgb565(fb, ppa_x0, ppa_x1, ppa_y0, ppa_y1,
                                                iy0, ih, fill_tint, fill_top, fill_bot, Mode);
       }
@@ -3405,6 +3407,7 @@ LATTER_HOT_PIXEL void fill_round_rect_glass_rimmed_mode(uint16_t *fb, int x0, in
   const int x_fill_hi = std::min(cx1, ix0 + iw - 1);
 
   for (int py = ys; py < ye; ++py) {
+    if (!row_in_clip_band(py)) continue;
     const int a_rim = std::clamp((h > 1) ? (rim_top + ((rim_bot - rim_top) * (py - y0)) / (h - 1)) : rim_top, 0, 256);
     const int a_fill = (has_in && py >= iy0 && py < (iy0 + ih))
                            ? std::clamp((ih > 1) ? (fill_top + ((fill_bot - fill_top) * (py - iy0)) / (ih - 1)) : fill_top, 0, 256)
@@ -3613,7 +3616,7 @@ namespace {
 template <int Mode>
 LATTER_ALWAYS_INLINE void blend_icon_span_mode(uint16_t *fb, int x0, int x1_excl, int y, int cy0, int cy1,
                                  uint32_t r5, uint32_t g6, uint32_t b5, uint32_t a_q8) noexcept {
-  if (a_q8 == 0U || y < cy0 || y > cy1) return;
+  if (a_q8 == 0U || y < cy0 || y > cy1 || !row_in_clip_band(y)) return;
   const int cx0 = clip_x0();
   const int cx1_excl = clip_x1() + 1;
   if (x0 < cx0) x0 = cx0;
@@ -3668,7 +3671,7 @@ LATTER_HOT_PIXEL void render_mdi_icon_mode(uint16_t *fb, std::string_view eff_na
   auto emit_fg = +[](void *u, int x0, int x1_excl, int y, uint8_t a) {
     const auto &c = *static_cast<const IconSpanCtx *>(u);
     if (a == 255U) {
-      if (y < c.cy0 || y > c.cy1) return;
+      if (y < c.cy0 || y > c.cy1 || !row_in_clip_band(y)) return;
       const int cx0 = clip_x0();
       const int cx1_excl = clip_x1() + 1;
       if (x0 < cx0) x0 = cx0;
@@ -3701,7 +3704,7 @@ LATTER_HOT_PIXEL void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView s
     for (int i = 0; i < n; ++i) {
       const MdiSpan &s = spans[i];
       const int py = y0_sh + static_cast<int>(s.y);
-      if (py < cy0 || py > cy1) continue;
+      if (py < cy0 || py > cy1 || !row_in_clip_band(py)) continue;
       const uint32_t sa = (static_cast<uint32_t>(s.alpha) * 184U) >> 8;
       if (sa == 0U) continue;
       const uint32_t a_q8 = sa + (sa >> 7);
@@ -3725,7 +3728,7 @@ LATTER_HOT_PIXEL void render_mdi_icon_spans_mode(uint16_t *fb, MdiSpanListView s
   for (int i = 0; i < n; ++i) {
     const MdiSpan &s = spans[i];
     const int py = y0_fg + static_cast<int>(s.y);
-    if (py < cy0 || py > cy1) continue;
+    if (py < cy0 || py > cy1 || !row_in_clip_band(py)) continue;
     int xs = x0_fg + static_cast<int>(s.x0);
     int xe = x0_fg + static_cast<int>(s.x1);
     if (xs < cx0) xs = cx0;
@@ -3792,9 +3795,9 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
                           UiColor color, bool drop_shadow, std::string_view fallback_name) {
   if (size_px <= 0) return;
   const int half = (size_px + 3) / 2;
+  if (!clip_intersects_y(cy - half, cy + half)) return;
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
-  if ((cy + half) < cy0 || (cy - half) > cy1) return;
 
   uint16_t *const fb = active_frame_buf16();
   if (fb == nullptr) {
@@ -3848,7 +3851,7 @@ void render_mdi_icon_impl(Rgb565Surface &it, std::string_view name, int cx, int 
 void fill_round_rect_glass_impl(Rgb565Surface &it, int x0, int y0, int w, int h, float rad,
                                 UiColor tint, int a_top, int a_bot, int hole) {
   if (w <= 0 || h <= 0) return;
-  if (y0 + h <= clip_y0() || y0 > clip_y1()) return;
+  if (!clip_intersects_y(y0, y0 + h - 1)) return;
   uint16_t *fb = active_frame_buf16();
   if (fb == nullptr) {
     fill_round_rect_aa_impl(it, x0, y0, w, h, rad, tint, tint, hole);
@@ -3866,7 +3869,7 @@ void fill_round_rect_glass_rimmed_impl(Rgb565Surface &it, int x0, int y0, int w,
                                        UiColor fill_tint, int fill_top, int fill_bot,
                                        float rad_in) {
   if (w <= 0 || h <= 0) return;
-  if (y0 + h <= clip_y0() || y0 > clip_y1()) return;
+  if (!clip_intersects_y(y0, y0 + h - 1)) return;
   uint16_t *fb = active_frame_buf16();
   if (fb == nullptr) {
     fill_round_rect_aa_impl(it, x0, y0, w, h, rad, rim_tint, rim_tint, 1);
@@ -3900,11 +3903,13 @@ void frame_base_begin() {
   backdrop_active() = false;
   backdrop_max_lum_q8() = 256;
   invalidate_backdrop_strip_luma_cache();
-  const auto &dr = dirty_band().rects();
-  if (dr.count == 1U && dr.rects[0].valid()) {
-    set_clip_rect(dr.rects[0].x0, dr.rects[0].y0, dr.rects[0].x1, dr.rects[0].y1);
+  const auto &db = dirty_band().bands();
+  if (db.count == 2U) {
+    set_frame_clip_y_bands(db.bands[0].y0, db.bands[0].y1, db.bands[1].y0, db.bands[1].y1, 2U);
+  } else if (db.count == 1U && db.bands[0].valid()) {
+    set_frame_clip_y_bands(db.bands[0].y0, db.bands[0].y1);
   } else {
-    set_clip_rect(0, dirty_band().band_y0(), SCREEN_W - 1, dirty_band().band_y1());
+    set_frame_clip_y_bands(dirty_band().band_y0(), dirty_band().band_y1());
   }
 }
 
@@ -3925,19 +3930,16 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
   }
 
   const uint64_t t0 = profiler_enabled() ? prof_now_us() : 0;
-  const int cx0 = full ? 0 : std::max(0, clip_x0());
-  const int cx1 = full ? (SCREEN_W - 1) : std::min(SCREEN_W - 1, clip_x1());
-  const int cy0 = full ? 0 : std::max(0, clip_y0());
-  const int cy1 = full ? (SCREEN_H - 1) : std::min(SCREEN_H - 1, clip_y1());
-  if (cx1 >= cx0 && cy1 >= cy0) {
-    uint16_t *const fb = active_frame_buf16();
-    const bool byte_uniform = ((hw & 0xFFU) == ((hw >> 8) & 0xFFU));
+  uint16_t *const fb = active_frame_buf16();
+  const bool byte_uniform = ((hw & 0xFFU) == ((hw >> 8) & 0xFFU));
+  auto clear_band = [&](int cy0, int cy1) {
+    if (cy1 < cy0) return;
     if (fb != nullptr) {
 #if LATTER_ROUND_DISPLAY
       for (int y = cy0; y <= cy1; ++y) {
         const int hw_span = circle_half_span(y, 0) + 2;
-        const int x0 = std::max(cx0, SCREEN_CX - hw_span);
-        const int x1 = std::min(cx1, SCREEN_CX + hw_span);
+        const int x0 = std::max(0, SCREEN_CX - hw_span);
+        const int x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw_span);
         if (x0 > x1) continue;
         const int len = x1 - x0 + 1;
         uint16_t *const row_dst =
@@ -3949,33 +3951,24 @@ bool frame_base_impl(Rgb565Surface &it, UiColor c) {
         }
       }
 #else
-      const bool full_width = (cx0 == 0 && cx1 == (SCREEN_W - 1));
-      if (full_width) {
-        const size_t off = static_cast<size_t>(cy0) * static_cast<size_t>(SCREEN_W);
-        if (byte_uniform) {
-          const size_t nbytes =
-              static_cast<size_t>(cy1 - cy0 + 1) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
-          std::memset(fb + off, static_cast<int>(hw & 0xFFU), nbytes);
-        } else {
-          const int npx = (cy1 - cy0 + 1) * SCREEN_W;
-          fill_hw16_span(fb + off, npx, hw);
-        }
+      const size_t off = static_cast<size_t>(cy0) * static_cast<size_t>(SCREEN_W);
+      if (byte_uniform) {
+        const size_t nbytes =
+            static_cast<size_t>(cy1 - cy0 + 1) * static_cast<size_t>(SCREEN_W) * sizeof(uint16_t);
+        std::memset(fb + off, static_cast<int>(hw & 0xFFU), nbytes);
       } else {
-        const int span_w = cx1 - cx0 + 1;
-        for (int y = cy0; y <= cy1; ++y) {
-          uint16_t *const row_dst =
-              fb + static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(cx0);
-          if (byte_uniform) {
-            std::memset(row_dst, static_cast<int>(hw & 0xFFU), static_cast<size_t>(span_w) * sizeof(uint16_t));
-          } else {
-            fill_hw16_span(row_dst, span_w, hw);
-          }
-        }
+        const int npx = (cy1 - cy0 + 1) * SCREEN_W;
+        fill_hw16_span(fb + off, npx, hw);
       }
 #endif
     } else {
-      fill_rect_row_major(it, cx0, cy0, cx1 - cx0 + 1, cy1 - cy0 + 1, c);
+      fill_rect_row_major(it, 0, cy0, SCREEN_W, cy1 - cy0 + 1, c);
     }
+  };
+  if (full) {
+    clear_band(0, SCREEN_H - 1);
+  } else {
+    for_each_clip_y_band(0, SCREEN_H - 1, clear_band);
   }
   if (t0 != 0) prof_sect_us()[static_cast<size_t>(ProfSect::BASE)] += static_cast<uint32_t>(prof_now_us() - t0);
   return true;
@@ -4067,17 +4060,19 @@ void apply_subfloor_gain_rgb565_band(uint16_t *fb, int y0, int y1, uint16_t gain
   const int hi_y = std::min(SCREEN_H - 1, y1);
   if (hi_x < lo_x || hi_y < lo_y) return;
   const uint32_t g = std::max<uint32_t>(1U, static_cast<uint32_t>(gain_q8));
-  if constexpr (kFixedFrameEndianMode == 1) {
-    (void)endian_mode;
-    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, lo_y, hi_y, g);
-  } else if constexpr (kFixedFrameEndianMode == 2) {
-    (void)endian_mode;
-    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, lo_y, hi_y, g);
-  } else if (endian_mode == 2 || endian_mode == 4) {
-    apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, lo_y, hi_y, g);
-  } else {
-    apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, lo_y, hi_y, g);
-  }
+  for_each_clip_y_band(lo_y, hi_y, [&](int by0, int by1) {
+    if constexpr (kFixedFrameEndianMode == 1) {
+      (void)endian_mode;
+      apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, by0, by1, g);
+    } else if constexpr (kFixedFrameEndianMode == 2) {
+      (void)endian_mode;
+      apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, by0, by1, g);
+    } else if (endian_mode == 2 || endian_mode == 4) {
+      apply_subfloor_gain_rgb565_band_mode<true>(fb, lo_x, hi_x, by0, by1, g);
+    } else {
+      apply_subfloor_gain_rgb565_band_mode<false>(fb, lo_x, hi_x, by0, by1, g);
+    }
+  });
 }
 
 }  // namespace latter_ui

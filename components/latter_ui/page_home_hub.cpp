@@ -3,6 +3,7 @@
 #include "ui_control_grid.h"
 #include "ui_tile_grid.h"
 #include "touch_dispatch_internal.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -26,22 +27,23 @@ struct HomeHubModeIconCtx {
 void draw_home_hub_tab_glyph(Rgb565Surface &it, int tab_id,
                              int bx, int by, int ir,
                              UiColor fg_c, bool sh) {
+  const int icon_px = std::max(16, 2 * ir);
   switch (tab_id) {
     case HomeHubTab::ALARM:
-      ui::draw_icon_shield_home(it, bx, by, ir, fg_c, sh);
+      render_mdi_icon(it, "mdi:shield-home", bx, by, icon_px, fg_c, sh, "mdi:shield-outline");
       break;
     case HomeHubTab::INTERCOM:
-      ui::draw_icon_intercom_handset(it, bx, by, ir, fg_c, sh);
+      render_mdi_icon(it, "mdi:phone-in-talk", bx, by, icon_px, fg_c, sh);
       break;
     case HomeHubTab::THERMOSTAT:
-      render_mdi_icon(it, "mdi:thermostat", bx, by, std::max(16, 2 * ir), fg_c, sh, "mdi:thermometer");
+      render_mdi_icon(it, "mdi:thermostat", bx, by, icon_px, fg_c, sh, "mdi:thermometer");
       break;
     case HomeHubTab::ENTRY:
-      ui::draw_icon_lock(it, bx, by, ir, fg_c, true, sh);
+      render_mdi_icon(it, "mdi:lock", bx, by, icon_px, fg_c, sh);
       break;
     case HomeHubTab::VACUUM:
     default:
-      ui::draw_icon_robot_vacuum(it, bx, by, ir, fg_c, sh);
+      render_mdi_icon(it, "mdi:robot-vacuum", bx, by, icon_px, fg_c, sh);
       break;
   }
 }
@@ -78,12 +80,12 @@ void draw_home_hub_mode_icon(Rgb565Surface &it, int g_idx,
 
 void draw_hub_minus_icon(Rgb565Surface &it, int cx, int cy, int r,
                          UiColor col, bool shadow, void *) {
-  ui::draw_icon_minus(it, cx, cy, r, col, shadow);
+  render_mdi_icon(it, "mdi:minus", cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 void draw_hub_plus_icon(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor col, bool shadow, void *) {
-  ui::draw_icon_plus(it, cx, cy, r, col, shadow);
+  render_mdi_icon(it, "mdi:plus", cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 LATTER_NOINLINE void render_home_hub_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -233,7 +235,8 @@ LATTER_NOINLINE void render_alarm_tab(Rgb565Surface &it, const UiFrameContext &c
 
   // D-048: Status readout rendered directly over wallpaper with 1px kChromeShadow (never inside a glass card).
   const bool is_disarmed = eq_ascii_ci_sv(alarm_state, "disarmed");
-  ui::draw_icon_shield_home(it, cx, vs.cy[0], icon_r, badge_col, true, !is_disarmed);
+  render_mdi_icon(it, is_disarmed ? "mdi:shield-off-outline" : "mdi:shield-home",
+                  cx, vs.cy[0], std::max(24, 2 * icon_r), badge_col, true, "mdi:shield-outline");
 
   const int st_max_w = std::max(80, ly.band_safe_span(vs.cy[1], st_h + dp_px(8), dp_px(16)));
   const UiFontView eff_st_font = ui::pick_fitting_font(
@@ -483,10 +486,13 @@ void draw_entry_item_icon(Rgb565Surface &it, int cx, int cy, int r,
                           UiColor col, bool shadow, void *user_ctx) {
   const auto *ec = static_cast<const EntryIconCtx *>(user_ctx);
   if (ec == nullptr) return;
+  const int icon_px = std::max(14, 2 * r);
   if (ec->is_lock) {
-    ui::draw_icon_lock(it, cx, cy, r, col, ec->active_state, shadow);
+    render_mdi_icon(it, ec->active_state ? "mdi:lock" : "mdi:lock-open-variant-outline",
+                    cx, cy, icon_px, col, shadow, "mdi:lock");
   } else {
-    ui::draw_icon_garage_door(it, cx, cy, r, col, ec->active_state, shadow);
+    render_mdi_icon(it, ec->active_state ? "mdi:garage-open" : "mdi:garage",
+                    cx, cy, icon_px, col, shadow, "mdi:garage");
   }
 }
 
@@ -651,7 +657,7 @@ LATTER_NOINLINE void render_vacuum_tab(Rgb565Surface &it, const UiFrameContext &
   const VStackLayout vs = solve_vstack(top_y, content_bot, stack_items, stack_n, true);
 
   // D-048: Robot vacuum icon + status text rendered directly over wallpaper with kChromeShadow
-  ui::draw_icon_robot_vacuum(it, cx, vs.cy[0], icon_r, st_col, true);
+  render_mdi_icon(it, "mdi:robot-vacuum", cx, vs.cy[0], std::max(24, 2 * icon_r), st_col, true);
 
   const int st_max_w = std::max(80, ly.band_safe_span(vs.cy[1], st_h + dp_px(8), dp_px(16)));
   const UiFontView eff_st_font = ui::pick_fitting_font(
@@ -971,6 +977,55 @@ void render_climate_controls_deck(Rgb565Surface &it,
   register_home_hub_pill_deck_hits(frame_hits(), WidgetId::CLIMATE_MODE_BASE, codes, geoms, geom_cnt);
 }
 
+namespace touch_detail {
+
+void enter_home_hub_tab(int target_tab, DeviceRuntimeState &rs,
+                        const UiTouchRuntime &rt, uint32_t now_ms,
+                        bool already_left) {
+  const bool was_hub = !already_left && (rs.nav.gui_page == PageId::HOME_HUB);
+  if (!already_left) {
+    leave_active_app(rs, rt, now_ms, PageId::HOME_HUB);
+    rs.nav.gui_page = PageId::HOME_HUB;
+    rs.nav.home_subpage = 0;
+    rs.nav.tools_subpage = 0;
+  }
+  home_hub_state().more_open = false;
+  if (!was_hub || target_tab == HomeHubTab::INTERCOM) {
+    home_hub_broadcast_page() = 0;
+  }
+  if (!was_hub) {
+    sync_home_hub_for_active_area(area_ctx_state().area_id, home_hub_state());
+  }
+
+  int hh_tabs[kMaxHomeHubTabs]{};
+  const int hh_cnt = collect_home_hub_tabs(hh_tabs);
+  int slot = -1;
+  if (target_tab >= 0) {
+    for (int i = 0; i < hh_cnt; ++i) {
+      if (hh_tabs[i] == target_tab) { slot = i; break; }
+    }
+  }
+  if (slot >= 0) {
+    home_hub_tab() = target_tab;
+    sync_mode_bar_window(home_hub_mode_bar_page(), slot, hh_cnt, layout().dock_slot_count);
+  } else if (hh_cnt > 0) {
+    slot = 0;
+    for (int i = 0; i < hh_cnt; ++i) {
+      if (hh_tabs[i] == home_hub_tab()) { slot = i; break; }
+    }
+    home_hub_tab() = hh_tabs[slot];
+    sync_mode_bar_window(home_hub_mode_bar_page(), slot, hh_cnt, layout().dock_slot_count);
+  } else {
+    home_hub_mode_bar_page() = 0;
+    home_hub_tab() = (target_tab >= 0) ? target_tab : HomeHubTab::ALARM;
+  }
+  if (!was_hub) {
+    snap_mode_bar_entry(home_hub_mode_bar_page(), std::max(0, slot));
+  }
+}
+
+}  // namespace touch_detail
+
 namespace {
 
 class HomeHubAppModule final : public IApp {
@@ -979,23 +1034,32 @@ class HomeHubAppModule final : public IApp {
   const char *route() const noexcept override { return "app:home_hub"; }
   bool has_mode_bar() const noexcept override { return true; }
   bool uses_wallpaper_backdrop() const noexcept override { return true; }
+  void on_enter(uint32_t now_ms) noexcept override {
+    touch_detail::enter_home_hub_tab(
+        -1, runtime_state(), touch_engine().runtime(), now_ms, /*already_left=*/true);
+  }
+  void on_exit(uint32_t now_ms) noexcept override {
+    auto &rs = runtime_state();
+    touch_detail::stop_broadcast_dictation_if_active(rs, touch_engine().runtime(), now_ms);
+    home_hub_state().more_open = false;
+  }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
     const auto &hh = home_hub_state();
-    uint32_t hh_sig = 2166136261U;
-    hh_sig = (hh_sig ^ (hh.catalog_rev ^ hh.live_rev)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(effective_alarm_caps(hh))) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.alarm_idx + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.thermostat_idx + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.entry_page + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.broadcast_page + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.intercom.subtab + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(rs.intercom.peer_page + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ (intercom_peers_state().state_rev + 1U)) * 16777619U;
-    hh_sig = (hh_sig ^ (intercom_call_state().state_rev + 1U)) * 16777619U;
-    hh_sig = (hh_sig ^ static_cast<uint32_t>(hh.vacuum_idx + 1)) * 16777619U;
-    hh_sig = (hh_sig ^ hh.local_mutation_seq) * 16777619U;
+    Fnv1a32 h;
+    h.add_u32(hh.catalog_rev ^ hh.live_rev);
+    h.add_u32(static_cast<uint32_t>(effective_alarm_caps(hh)));
+    h.add_i32(hh.alarm_idx + 1);
+    h.add_i32(hh.thermostat_idx + 1);
+    h.add_i32(hh.entry_page + 1);
+    h.add_i32(hh.broadcast_page + 1);
+    h.add_i32(rs.intercom.subtab + 1);
+    h.add_i32(rs.intercom.peer_page + 1);
+    h.add_u32(intercom_peers_state().state_rev + 1U);
+    h.add_u32(intercom_call_state().state_rev + 1U);
+    h.add_i32(hh.vacuum_idx + 1);
+    h.add_u32(hh.local_mutation_seq);
     const uint32_t flags =
         (rs.intercom.cam_call_active ? 1U : 0U) |
         (rs.intercom.cam_listen_active ? 2U : 0U) |
@@ -1007,8 +1071,8 @@ class HomeHubAppModule final : public IApp {
         (rs.intercom.broadcast_dictation_active ? (1U << 17) : 0U) |
         (hh.more_open ? (1U << 20) : 0U) |
         (static_cast<uint32_t>(prefs.nav_bar_overflow & 1U) << 21);
-    hh_sig = (hh_sig ^ flags) * 16777619U;
-    return hh_sig | 1U;
+    h.add_u32(flags);
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_home_hub_page(it, ctx);
@@ -1122,9 +1186,304 @@ class HomeHubAppModule final : public IApp {
     }
     return home_hub_tab() == HomeHubTab::INTERCOM && rs.intercom.broadcast_dictation_active;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    if (home_hub_state().more_open && ev.widget_id == WidgetId::BACK_BUTTON) {
+      const uint32_t tkey = make_tap_target_key(PageId::HOME_HUB, ev.widget_id, ev.param);
+      if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        home_hub_state().more_open = false;
+        mark_dirty_full();
+        ev.engine->runtime().schedule_disp();
+      }
+      return true;
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t tkey = make_tap_target_key(PageId::HOME_HUB, wid, ev.param);
+    static constexpr const char *kClimModes[6] = {"heat", "cool", "heat_cool", "off", "fan_only", "dry"};
+    static constexpr const char *kClimLabels[6] = {"Heat", "Cool", "Auto", "Off", "Fan", "Dry"};
+
+    if (home_hub_state().more_open) {
+      if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE &&
+          wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8 &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int target_tab = (ev.hit != nullptr) ? static_cast<int>(ev.param) : -1;
+        if (target_tab >= 0) {
+          touch_detail::enter_home_hub_tab(target_tab, rs, rt, ev.now_ms);
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      }
+      return true;
+    }
+
+    int hh_tabs[kMaxHomeHubTabs]{};
+    const int hh_tab_cnt = collect_home_hub_tabs(hh_tabs);
+    if (hh_tab_cnt <= 0) return true;
+
+    int cur_hh_slot = -1;
+    for (int i = 0; i < hh_tab_cnt; ++i) {
+      if (hh_tabs[i] == home_hub_tab()) { cur_hh_slot = i; break; }
+    }
+    const int hh_max_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+    const bool hh_use_more =
+        (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+    const bool hh_has_more = hh_use_more && (hh_tab_cnt > hh_max_slots);
+    const int hh_bar_slots = hh_has_more ? hh_max_slots : hh_tab_cnt;
+    const int hh_more_slot = hh_has_more ? (hh_max_slots - 1) : -1;
+    const int hh_vis_active = (hh_has_more && cur_hh_slot >= hh_more_slot) ? hh_more_slot : cur_hh_slot;
+    if (hh_tab_cnt > 1 &&
+        touch_detail::handle_mode_bar_tap(
+            wid, ev.hit, ev.now_ms, PageId::HOME_HUB, hh_bar_slots, hh_vis_active,
+            hh_has_more ? nullptr : &home_hub_mode_bar_page(), rt,
+            [&](int slot) {
+              if (hh_has_more && slot == hh_more_slot) {
+                home_hub_state().more_open = true;
+                mark_dirty_full();
+                rt.schedule_disp();
+                return;
+              }
+              if (slot >= 0 && slot < hh_tab_cnt) {
+                touch_detail::enter_home_hub_tab(hh_tabs[slot], rs, rt, ev.now_ms);
+                mark_dirty_full();
+                rt.schedule_disp();
+              }
+            })) {
+      return true;
+    }
+    if (home_hub_tab() == HomeHubTab::ALARM && !home_hub_state().alarms.empty()) {
+      auto &hub = home_hub_state();
+      const int alarm_cnt = hub.alarm_count();
+      hub.alarm_idx = std::clamp(hub.alarm_idx, 0, alarm_cnt - 1);
+      if ((wid == WidgetId::ALARM_PREV_BTN || wid == WidgetId::ALARM_NEXT_BTN) &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        if (alarm_cnt > 1) {
+          hub.alarm_idx = step_wrap(hub.alarm_idx, (wid == WidgetId::ALARM_NEXT_BTN) ? 1 : -1, alarm_cnt);
+          if (const auto *ap = hub.active_alarm()) {
+            rs.area.alarm_state = ap->state;
+          }
+          ++hub.local_mutation_seq;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if (wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5 &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        static constexpr const char *kAlarmActs[5] = {
+            "disarm", "arm_home", "arm_away", "arm_night", "arm_vacation"};
+        static constexpr const char *kAlarmFb[5] = {
+            "Disarming System...", "Arming Home...", "Arming Away...", "Arming Night...", "Arming Vacation..."};
+        const int mode_i = static_cast<int>(wid - WidgetId::ALARM_MODE_BASE);
+        ev.engine->gate_or_dispatch_alarm_action(kAlarmActs[mode_i], ev.now_ms, kAlarmFb[mode_i]);
+      }
+    } else if (home_hub_tab() == HomeHubTab::INTERCOM) {
+      if (wid == WidgetId::HUB_INTERCOM_TAB_CALL &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::stop_broadcast_dictation_if_active(rs, rt, ev.now_ms);
+        rs.intercom.subtab = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::HUB_INTERCOM_TAB_BROADCAST &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.intercom.subtab = 1;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::INTERCOM_PEER_BASE &&
+                 wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto &peers = intercom_peers_state().peers;
+        const int peer_idx = (ev.hit != nullptr) ? static_cast<int>(ev.param) : -1;
+        if (peer_idx >= 0 && peer_idx < static_cast<int>(peers.size())) {
+          const auto &p = peers[static_cast<size_t>(peer_idx)];
+          if (p.is_callable()) {
+            if (p.is_area()) {
+              latter_runtime().intercom_call_area(p.id, ev.now_ms);
+            } else {
+              latter_runtime().intercom_call_device(p.id, ev.now_ms);
+            }
+            mark_dirty_full();
+            rt.schedule_disp();
+          } else {
+            rs.intercom.broadcast_feedback =
+                (p.status == 'b') ? "Device Busy" : ((p.status == 'd') ? "Do Not Disturb" : "Device Offline");
+            rs.intercom.broadcast_feedback_ms = ev.now_ms;
+            mark_dirty_full();
+            rt.schedule_disp();
+          }
+        }
+      } else if (wid == WidgetId::INTERCOM_SPEAK_BTN &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (broadcast_dictation_active(rs)) {
+          touch_detail::stop_broadcast_dictation_if_active(rs, rt, ev.now_ms, "Cancelled");
+        } else {
+          start_broadcast_dictation(ev.now_ms, rs);
+          latter_runtime().start_dictation(DictationTarget::Broadcast);
+        }
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+                 !broadcast_dictation_active(rs) &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const bool has_peers = !intercom_peers_state().peers.empty();
+        const int delta = (wid == WidgetId::CHEVRON_LEFT) ? -1 : 1;
+        if (has_peers && rs.intercom.subtab == 0) {
+          const int peer_cnt = static_cast<int>(intercom_peers_state().peers.size());
+          const int per_pg = intercom_call_grid_per_page();
+          const int max_pg = std::max(0, (peer_cnt - 1) / per_pg);
+          rs.intercom.peer_page = std::clamp(rs.intercom.peer_page + delta, 0, max_pg);
+        } else {
+          const int total_cnt = home_hub_state().broadcast_phrase_count();
+          const int per_pg = intercom_broadcast_grid_per_page(has_peers);
+          const int max_pg = std::max(0, (total_cnt - 1) / per_pg);
+          home_hub_broadcast_page() = std::clamp(home_hub_broadcast_page() + delta, 0, max_pg);
+        }
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::stop_broadcast_dictation_if_active(rs, rt, ev.now_ms);
+        const auto &phrases = home_hub_state().broadcast_phrase_list;
+        const int cnt = static_cast<int>(phrases.size());
+        const int phrase_idx = (ev.hit != nullptr) ? static_cast<int>(ev.param) : -1;
+        if (phrase_idx >= 0 && phrase_idx < cnt) {
+          const std::string &phrase = phrases[static_cast<size_t>(phrase_idx)];
+          rs.intercom.broadcast_message = phrase;
+          rs.intercom.broadcast_feedback = std::string("Sent: ") + phrase;
+          rs.intercom.broadcast_feedback_ms = ev.now_ms;
+          latter_core::emit_intercom_broadcast(rs.intercom.broadcast_message);
+          rt.schedule_disp();
+        }
+      }
+    } else if (home_hub_tab() == HomeHubTab::THERMOSTAT && !home_hub_state().thermostats.empty()) {
+      auto &hub = home_hub_state();
+      const int th_cnt = hub.thermostat_count();
+      int &z_idx = hub.thermostat_idx;
+      z_idx = std::clamp(z_idx, 0, th_cnt - 1);
+      if ((wid == WidgetId::THERMOSTAT_PREV_BTN || wid == WidgetId::THERMOSTAT_NEXT_BTN) &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        if (th_cnt > 1) {
+          z_idx = step_wrap(z_idx, (wid == WidgetId::THERMOSTAT_NEXT_BTN) ? 1 : -1, th_cnt);
+          ++hub.local_mutation_seq;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if ((wid == WidgetId::CLIMATE_MINUS_BTN || wid == WidgetId::CLIMATE_PLUS_BTN) &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        auto &z = hub.thermostats[static_cast<size_t>(z_idx)];
+        const uint16_t c_caps = (z.caps != 0U) ? z.caps : kClimateCapDefault;
+        const bool is_c = (c_caps & kClimateCapCelsius) != 0U;
+        z.target_temp = step_thermostat_setpoint(
+            z.target_temp, (wid == WidgetId::CLIMATE_PLUS_BTN) ? 1 : -1, c_caps);
+        for (auto &ac_item : hub.area_climates) {
+          if (ac_item.entity_id == z.entity_id) ac_item.target_temp = z.target_temp;
+        }
+        hub.note_local_edit(z.entity_id, ev.now_ms);
+        rs.area.target_entity_id = z.entity_id;
+        rs.area.target_action = "set_temperature";
+        rs.area.target_level = z.target_temp;
+        char fb[36];
+        std::snprintf(fb, sizeof(fb), "Setpoint -> %d\xC2\xB0%c", z.target_temp, is_c ? 'C' : 'F');
+        rs.area.action_feedback = fb;
+        rs.area.feedback_timer = ev.now_ms;
+        TouchGestureEngine::execute_area_action();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6 &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int m_i = static_cast<int>(wid - WidgetId::CLIMATE_MODE_BASE);
+        auto &z = hub.thermostats[static_cast<size_t>(z_idx)];
+        z.mode = kClimModes[m_i];
+        for (auto &ac_item : hub.area_climates) {
+          if (ac_item.entity_id == z.entity_id) ac_item.mode = kClimModes[m_i];
+        }
+        hub.note_local_edit(z.entity_id, ev.now_ms);
+        rs.area.target_entity_id = z.entity_id;
+        rs.area.target_action = std::string("hvac_") + kClimModes[m_i];
+        rs.area.target_level = z.target_temp;
+        rs.area.action_feedback = std::string("HVAC: ") + kClimLabels[m_i];
+        rs.area.feedback_timer = ev.now_ms;
+        mark_dirty_full();
+        TouchGestureEngine::execute_area_action();
+        rt.schedule_disp();
+      }
+    } else if (home_hub_tab() == HomeHubTab::ENTRY && !home_hub_state().entries.empty()) {
+      auto &hub = home_hub_state();
+      const int ent_cnt = hub.entry_count();
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int per_pg = control_tile_grid_per_page();
+        const int max_pg = std::max(0, (ent_cnt - 1) / per_pg);
+        hub.entry_page = std::clamp(hub.entry_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        ++hub.local_mutation_seq;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9 &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int e_idx = (ev.hit != nullptr) ? static_cast<int>(ev.param) : -1;
+        if (e_idx >= 0 && e_idx < ent_cnt) {
+          auto &item = hub.entries[static_cast<size_t>(e_idx)];
+          rs.area.target_entity_id = item.entity_id;
+          if (item.is_lock) {
+            const bool want_lock = (item.lock_state == LockState::UNLOCKED);
+            const std::string ok_fb =
+                (!item.name.empty() ? item.name : std::string("Door Lock")) +
+                (want_lock ? ": Locked" : ": Unlocked");
+            (void)ev.engine->gate_or_dispatch_area_action(
+                item.entity_id, want_lock ? "lock" : "unlock",
+                want_lock ? 100 : 0, "UNLOCK DOOR PIN", ev.now_ms, ok_fb);
+          } else {
+            const bool want_open = (item.garage_state != GarageState::OPEN);
+            const std::string g_lbl = !item.name.empty() ? item.name : std::string("Garage Door");
+            const std::string ok_fb = (want_open ? "Opening " : "Closing ") + g_lbl + "...";
+            (void)ev.engine->gate_or_dispatch_area_action(
+                item.entity_id, want_open ? "open_cover" : "close_cover",
+                want_open ? 100 : 0, "GARAGE DOOR PIN", ev.now_ms, ok_fb);
+          }
+        }
+      }
+    } else if (home_hub_tab() == HomeHubTab::VACUUM && !home_hub_state().vacuums.empty()) {
+      auto &hub = home_hub_state();
+      const int vac_cnt = hub.vacuum_count();
+      int &v_idx = hub.vacuum_idx;
+      v_idx = std::clamp(v_idx, 0, vac_cnt - 1);
+      if ((wid == WidgetId::VACUUM_PREV_BTN || wid == WidgetId::VACUUM_NEXT_BTN) &&
+          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        if (vac_cnt > 1) {
+          v_idx = step_wrap(v_idx, (wid == WidgetId::VACUUM_NEXT_BTN) ? 1 : -1, vac_cnt);
+          ++hub.local_mutation_seq;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if (wid >= WidgetId::VACUUM_ACTION_BASE && wid < WidgetId::VACUUM_ACTION_BASE + 6 &&
+                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        static constexpr const char *kVacActs[6] = {
+            "start", "pause", "return_to_base", "stop", "clean_spot", "locate"};
+        static constexpr const char *kVacStates[6] = {
+            "Cleaning", "Paused", "Returning", "Idle", "Cleaning", nullptr};
+        static constexpr const char *kVacFb[6] = {
+            "Vacuum Started", "Vacuum Paused", "Returning to Dock",
+            "Vacuum Stopped", "Spot Cleaning", "Locating Vacuum..."};
+        auto &v = hub.vacuums[static_cast<size_t>(v_idx)];
+        const int v_act = static_cast<int>(wid - WidgetId::VACUUM_ACTION_BASE);
+        rs.area.target_entity_id = v.entity_id;
+        if (kVacStates[v_act] != nullptr) {
+          v.state = kVacStates[v_act];
+          hub.note_local_edit(v.entity_id, ev.now_ms);
+        } else {
+          ++hub.local_mutation_seq;
+        }
+        rs.area.target_action = kVacActs[v_act];
+        rs.area.action_feedback = kVacFb[v_act];
+        rs.area.feedback_timer = ev.now_ms;
+        mark_dirty_full();
+        TouchGestureEngine::execute_area_action();
+        rt.schedule_disp();
+      }
+    }
+    return true;
   }
 };
 

@@ -832,7 +832,9 @@ void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState
   } else if (profile_opt == "bloom") {
     render_va_bloom(it, vc);
   } else if (profile_opt == "jazzy") {
-    render_va_jazzy(it, vc);
+    if (!render_va_jazzy(it, vc)) {
+      render_va_nebula(it, vc);
+    }
   } else {
     render_va_nebula(it, vc);
   }

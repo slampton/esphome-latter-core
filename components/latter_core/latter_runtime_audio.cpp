@@ -32,37 +32,16 @@ namespace latter_core {
 namespace {
 
 void log_chime_prof_(const char *event, int id, int hw_st, int snd_st, uint32_t dt_ms, int sp_st,
-                     const SpeakerAdapter &snd_mix, const SpeakerAdapter &phys_spk,
+                     const SpeakerBinding &snd_mix, const SpeakerBinding &phys_spk,
                      int extra = 0) noexcept {
   if (!profiler_enabled()) return;
-  const int m_run = (snd_mix.ctx != nullptr && snd_mix.is_running_fn != nullptr &&
-                     snd_mix.is_running_fn(snd_mix.ctx))
-                        ? 1
-                        : 0;
-  const int m_stop = (snd_mix.ctx != nullptr && snd_mix.is_stopped_fn != nullptr &&
-                      snd_mix.is_stopped_fn(snd_mix.ctx))
-                         ? 1
-                         : 0;
-  const int m_pl = (snd_mix.ctx != nullptr && snd_mix.is_played_out_fn != nullptr &&
-                    snd_mix.is_played_out_fn(snd_mix.ctx))
-                       ? 1
-                       : 0;
-  const int m_buf = (snd_mix.ctx != nullptr && snd_mix.has_buffered_fn != nullptr &&
-                     snd_mix.has_buffered_fn(snd_mix.ctx))
-                        ? 1
-                        : 0;
-  const int p_run = (phys_spk.ctx != nullptr && phys_spk.is_running_fn != nullptr &&
-                     phys_spk.is_running_fn(phys_spk.ctx))
-                        ? 1
-                        : 0;
-  const int p_pl = (phys_spk.ctx != nullptr && phys_spk.is_played_out_fn != nullptr &&
-                    phys_spk.is_played_out_fn(phys_spk.ctx))
-                       ? 1
-                       : 0;
-  const int p_buf = (phys_spk.ctx != nullptr && phys_spk.has_buffered_fn != nullptr &&
-                     phys_spk.has_buffered_fn(phys_spk.ctx))
-                        ? 1
-                        : 0;
+  const int m_run = (snd_mix.ctx != nullptr && snd_mix.is_running()) ? 1 : 0;
+  const int m_stop = (snd_mix.ctx != nullptr && snd_mix.is_stopped()) ? 1 : 0;
+  const int m_pl = (snd_mix.ctx != nullptr && snd_mix.is_played_out()) ? 1 : 0;
+  const int m_buf = (snd_mix.ctx != nullptr && snd_mix.has_buffered()) ? 1 : 0;
+  const int p_run = (phys_spk.ctx != nullptr && phys_spk.is_running()) ? 1 : 0;
+  const int p_pl = (phys_spk.ctx != nullptr && phys_spk.is_played_out()) ? 1 : 0;
+  const int p_buf = (phys_spk.ctx != nullptr && phys_spk.has_buffered()) ? 1 : 0;
   LATTER_PROF_LOGI(
       "[PROF:AUDIO] event=%s id=%d hw=%d snd=%d dt=%lums sp=%d mix=%d/%d/%d/%d phys=%d/%d/%d x=%d",
       event, id, hw_st, snd_st, static_cast<unsigned long>(dt_ms), sp_st, m_run, m_stop, m_pl,
@@ -88,10 +67,9 @@ void LatterRuntime::on_sound_player_play() noexcept {
       (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
   if (chime_running) {
     const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-    const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
     log_chime_prof_("CHIME_SP_PLAY", static_cast<int>(this->pending_chime_),
                     static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp_st,
+                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp.state(),
                     this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_);
   }
   this->sync_output_volume(0);
@@ -108,10 +86,9 @@ void LatterRuntime::on_sound_player_idle() noexcept {
       (this->audio_hw_cont_ == AudioHwCont::StartChimeClip);
   if (chime_running || runtime_state().alert.chime_active) {
     const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-    const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
     log_chime_prof_("CHIME_SP_IDLE", static_cast<int>(this->pending_chime_),
                     static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp_st,
+                    monotonic_elapsed_ms(::esphome::millis(), this->sound_stage_ms_), sp.state(),
                     this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
                     chime_running ? 1 : 0);
   }
@@ -122,8 +99,8 @@ void LatterRuntime::on_sound_player_idle() noexcept {
 }
 
 void LatterRuntime::on_sendspin_group_state() noexcept {
-  const auto &ss = this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)];
-  const int cur_ss = (ss.state_fn != nullptr) ? ss.state_fn(ss.ctx) : kMpIdle;
+  const int cur_ss =
+      this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)].state();
   if (cur_ss == kMpPlaying) {
     if (this->last_ss_state_ != cur_ss) {
       audio_arbitrator().cancel_media_idle_debounce();
@@ -141,8 +118,8 @@ void LatterRuntime::on_sendspin_group_state() noexcept {
 void LatterRuntime::on_local_mp_state() noexcept {
   auto &rs = runtime_state();
   const auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  const int cur_st = (mp.state_fn != nullptr) ? mp.state_fn(mp.ctx) : kMpIdle;
-  const float v = (mp.volume_fn != nullptr) ? mp.volume_fn(mp.ctx) : NAN;
+  const int cur_st = mp.state();
+  const float v = mp.volume();
   const bool vol_valid = !std::isnan(v) && v >= 0.0f;
   const bool state_changed = (cur_st != this->last_mp_state_);
   const bool vol_changed =
@@ -194,8 +171,7 @@ void LatterRuntime::on_local_mp_state() noexcept {
 
 void LatterRuntime::on_local_mp_announcement() noexcept {
   if (is_any_dictation_or_ptt_active()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
     return;
   }
   const uint32_t now_ms = ::esphome::millis();
@@ -275,14 +251,13 @@ void LatterRuntime::on_local_mp_pause() noexcept {
     display_lifecycle().note_activity(now_pause_ms);
   }
   audio_arbitrator().arm_media_pause_settle(now_pause_ms);
-  auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-  if (mm.stop_fn != nullptr) mm.stop_fn(mm.ctx);
+  this->mixers_[static_cast<size_t>(MixerSlot::Media)].stop();
 }
 
 void LatterRuntime::on_local_mp_idle() noexcept {
   const uint32_t now_idle_ms = ::esphome::millis();
-  const auto &ss = this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)];
-  const bool ss_playing = (ss.state_fn != nullptr && ss.state_fn(ss.ctx) == kMpPlaying);
+  const bool ss_playing =
+      this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)].state() == kMpPlaying;
   if (should_drain_va_on_media_idle()) {
     this->start_va_tts_drain_();
     const auto &ms = media_state();
@@ -293,8 +268,7 @@ void LatterRuntime::on_local_mp_idle() noexcept {
     return;
   }
   if (audio_arbitrator().in_explicit_pause_window(now_idle_ms)) {
-    auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-    if (mm.stop_fn != nullptr) mm.stop_fn(mm.ctx);
+    this->mixers_[static_cast<size_t>(MixerSlot::Media)].stop();
   }
   const auto &ms = media_state();
   if (!ms.is_local || (ms.state != "playing" && ms.state != "buffering" && !ss_playing)) {
@@ -352,15 +326,21 @@ void LatterRuntime::on_mww_detected_sv_(std::string_view wake_word) noexcept {
   ui_bridge().cancel_ambient_weather_step();
   this->cancel_va_subflows_();
   const uint32_t now_ms = ::esphome::millis();
-  const bool ww_audio =
-      this->va_.is_ww_audio_active_fn != nullptr && this->va_.is_ww_audio_active_fn(this->va_.ctx);
+#if LATTER_HAS_VA_HDR
+  const bool ww_audio = this->va_ != nullptr && this->va_->is_wake_word_audio_active();
+#else
+  const bool ww_audio = false;
+#endif
   if (ww_audio) {
     log_audio_profile("WW_VERIFY_START", rs.voice.last_detected_wake_word.c_str());
     begin_va_wake_word_verify_state(now_ms);
     this->apply_power_policy();
-    if (this->va_.start_fn != nullptr) {
-      this->va_.start_fn(this->va_.ctx, &rs.voice.last_detected_wake_word);
+#if LATTER_HAS_VA_HDR
+    if (this->va_ != nullptr) {
+      this->va_->set_wake_word(rs.voice.last_detected_wake_word);
+      this->va_->request_start(false, true);
     }
+#endif
     return;
   }
   const bool wake = begin_va_session_state(now_ms, this->panel_is_on(), false);
@@ -440,9 +420,7 @@ void LatterRuntime::finish_va_listening_after_pause_() noexcept {
   const uint32_t now_ms = ::esphome::millis();
   audio_arbitrator().cancel_media_idle_debounce();
   display_lifecycle().disarm_idle();
-  const bool mic_muted =
-      this->mic_resampled_.get_mute_fn != nullptr &&
-      this->mic_resampled_.get_mute_fn(this->mic_resampled_.ctx);
+  const bool mic_muted = this->mic_resampled_.get_mute();
   if (mic_muted ||
       spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]) ||
       spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
@@ -515,8 +493,7 @@ void LatterRuntime::on_va_stt_end_sv_(std::string_view stt_text) noexcept {
 void LatterRuntime::on_va_intent_progress_sv_(std::string_view text) noexcept {
   if (text.empty()) return;
   if (is_any_dictation_or_ptt_active()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
     return;
   }
   this->begin_va_tts_response_();
@@ -530,8 +507,7 @@ void LatterRuntime::on_va_tts_start() noexcept {
 
 void LatterRuntime::on_va_tts_end_sv_(std::string_view url) noexcept {
   if (is_any_dictation_or_ptt_active()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
     return;
   }
   ESP_LOGD("va", "TTS URL ready: %.*s", static_cast<int>(url.size()), url.data());
@@ -573,10 +549,8 @@ void LatterRuntime::on_va_error_sv_(std::string_view code, std::string_view mess
     return;
   }
   if (this->is_local_mp_announcing() && !cam_call_active() && !cam_listen_active()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
-    auto &ann = this->mixers_[static_cast<size_t>(MixerSlot::Announcement)];
-    if (ann.stop_fn != nullptr) ann.stop_fn(ann.ctx);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
+    this->mixers_[static_cast<size_t>(MixerSlot::Announcement)].stop();
   }
   this->abort_va();
   (void)handle_va_error_state(now_ms);
@@ -638,7 +612,7 @@ void LatterRuntime::on_va_end() noexcept {
 // ==============================================================================
 
 void LatterRuntime::sync_output_volume(int mode_hint) noexcept {
-  if (this->phys_spk_.set_volume_fn == nullptr) return;
+  if (this->phys_spk_.ctx == nullptr) return;
   const auto &rs = runtime_state();
   const bool mp_announcing = this->is_local_mp_announcing();
   const bool cam_listen = cam_call_active() || cam_listen_active();
@@ -656,7 +630,7 @@ void LatterRuntime::sync_output_volume(int mode_hint) noexcept {
       (mode_hint == 1) || ic_active ||
       (!cam_listen && !media_draining_for_unsolicited_ann &&
        (rs.voice.tts_received || mp_announcing || this->is_announcement_running()));
-  this->phys_spk_.set_volume_fn(this->phys_spk_.ctx, resolve_output_dac_volume(in));
+  this->phys_spk_.set_volume(resolve_output_dac_volume(in));
 }
 
 void LatterRuntime::sync_audio_hw(int hint_flags) noexcept {
@@ -691,18 +665,14 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
       (!d.media_ducked && (hint_flags & kHwHintSlowUnduck) != 0)) {
     this->last_ducked_ = want_duck;
     auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-    if (mm.duck_fn != nullptr) {
-      if (d.media_ducked) {
-        mm.duck_fn(mm.ctx, 50U, (d.duck_duration_ms <= 50U) ? 50U : 100U);
-      } else {
-        mm.duck_fn(mm.ctx, 0U, (d.duck_duration_ms >= 1000U) ? 1000U : 200U);
-      }
+    if (d.media_ducked) {
+      mm.duck(50U, (d.duck_duration_ms <= 50U) ? 50U : 100U);
+    } else {
+      mm.duck(0U, (d.duck_duration_ms >= 1000U) ? 1000U : 200U);
     }
   }
 
-  if (this->mic_resampled_.set_mute_fn != nullptr) {
-    this->mic_resampled_.set_mute_fn(this->mic_resampled_.ctx, d.mic_muted);
-  }
+  this->mic_resampled_.set_mute(d.mic_muted);
   if (!d.mww_should_run && this->is_mww_running()) {
     this->stop_mww();
     ESP_LOGD("mww", "Wake word detection PAUSED (mode='%s', usb=%d)",
@@ -711,27 +681,22 @@ void LatterRuntime::start_sync_audio_hw_(int hint_flags, AudioHwCont cont) noexc
   if (d.dac_muted) {
     hal::hal_audio_codec().set_dac_mute(true);
   }
-  if (!d.speaker_path_on && this->spk_en_.turn_off_fn != nullptr) {
-    this->spk_en_.turn_off_fn(this->spk_en_.ctx);
+  if (!d.speaker_path_on) {
+    this->spk_en_.turn_off();
   }
   hal::hal_audio_codec().set_standby(d.codecs_standby);
 
   if (!audio_codec_wake_retry_pending() && d.speaker_path_on) {
-    const bool spk_run =
-        this->phys_spk_.is_running_fn != nullptr && this->phys_spk_.is_running_fn(this->phys_spk_.ctx);
-    if (!spk_run) {
-      if (this->spk_en_.turn_off_fn != nullptr) this->spk_en_.turn_off_fn(this->spk_en_.ctx);
-      if (this->phys_spk_.start_with_info_fn != nullptr) {
-        this->phys_spk_.start_with_info_fn(
-            this->phys_spk_.ctx, static_cast<uint8_t>(LATTER_AUDIO_OUT_BITS),
-            static_cast<uint8_t>(LATTER_AUDIO_OUT_CH),
-            static_cast<uint32_t>(LATTER_AUDIO_OUT_RATE));
-      }
+    if (!this->phys_spk_.is_running()) {
+      this->spk_en_.turn_off();
+      this->phys_spk_.start_with_info(static_cast<uint8_t>(LATTER_AUDIO_OUT_BITS),
+                                      static_cast<uint8_t>(LATTER_AUDIO_OUT_CH),
+                                      static_cast<uint32_t>(LATTER_AUDIO_OUT_RATE));
       this->audio_hw_stage_ = AudioHwStage::WaitSpeakerStart;
       this->audio_hw_stage_ms_ = now_ms;
       return;
     }
-    if (this->spk_en_.turn_on_fn != nullptr) this->spk_en_.turn_on_fn(this->spk_en_.ctx);
+    this->spk_en_.turn_on();
     if (!d.dac_muted) {
       this->sync_output_volume(d.volume_mode_hint);
       hal::hal_audio_codec().set_dac_mute(false);
@@ -752,10 +717,12 @@ void LatterRuntime::finish_audio_hw_mww_stage_(uint32_t now_ms) noexcept {
     this->apply_wake_word_sensitivities();
     if (this->mww_start_guard_.can_start(this->is_mww_running(), now_ms) &&
         should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
-      if (this->mww_.start_fn != nullptr) {
-        this->mww_.start_fn(this->mww_.ctx);
+#if LATTER_HAS_MWW_HDR
+      if (this->mww_ != nullptr) {
+        this->mww_->start();
         this->mww_start_guard_.note_started(now_ms);
       }
+#endif
       this->audio_hw_stage_ = AudioHwStage::WaitMicRunning;
       this->audio_hw_stage_ms_ = now_ms;
       return;
@@ -774,12 +741,20 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
       break;
     case AudioHwCont::StartVaNow:
     case AudioHwCont::StartDictationVa:
-      if (this->va_.start_fn != nullptr) this->va_.start_fn(this->va_.ctx, nullptr);
+#if LATTER_HAS_VA_HDR
+      if (this->va_ != nullptr) {
+        this->va_->set_wake_word(std::string{});
+        this->va_->request_start(false, true);
+      }
+#endif
       break;
     case AudioHwCont::StartVaWakeWord:
-      if (this->va_.start_fn != nullptr) {
-        this->va_.start_fn(this->va_.ctx, &runtime_state().voice.last_detected_wake_word);
+#if LATTER_HAS_VA_HDR
+      if (this->va_ != nullptr) {
+        this->va_->set_wake_word(runtime_state().voice.last_detected_wake_word);
+        this->va_->request_start(false, true);
       }
+#endif
       break;
     case AudioHwCont::FinishBeginVaTts:
       ui_bridge().schedule_disp_update();
@@ -812,13 +787,12 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
         break;
       }
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-      const bool sp_playing = sp.state_fn != nullptr && sp.state_fn(sp.ctx) == kMpPlaying;
-      if (!sp_playing && sp.play_media_fn != nullptr) {
+      if (sp.state() != kMpPlaying) {
         std::string url = rs.alarms.find_my_active
                               ? "audio-file://sound_find_my"
                               : (rs.alarms.ringing ? "audio-file://sound_alarm"
                                                    : "audio-file://sound_timer");
-        sp.play_media_fn(sp.ctx, url);
+        sp.play_media(url);
       }
       this->sound_stage_ = SoundStage::AlarmWaitPlayStart;
       this->sound_stage_ms_ = now_ms;
@@ -831,12 +805,11 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
         break;
       }
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
       log_chime_prof_("CHIME_START", static_cast<int>(this->pending_chime_),
                       static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                      0U, sp_st, this->mixers_[static_cast<size_t>(MixerSlot::Sound)],
+                      0U, sp.state(), this->mixers_[static_cast<size_t>(MixerSlot::Sound)],
                       this->phys_spk_, this->is_speaker_enabled() ? 1 : 0);
-      if (sp.play_media_fn != nullptr) {
+      {
         std::string url = "audio-file://sound_notify";
         if (this->pending_chime_ == AlertChimeId::Doorbell) {
           url = "audio-file://sound_doorbell";
@@ -845,7 +818,7 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
         } else if (this->pending_chime_ == AlertChimeId::NotifyUrgent) {
           url = "audio-file://sound_notify_urgent";
         }
-        sp.play_media_fn(sp.ctx, url);
+        sp.play_media(url);
       }
       this->sound_stage_ = SoundStage::ChimeWaitPlayStart;
       this->sound_stage_ms_ = now_ms;
@@ -854,12 +827,10 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
     case AudioHwCont::StartGameSfxClip: {
 #if LATTER_HAS_GAMES
       auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-      if (sp.play_media_fn != nullptr) {
-        const int n = (this->pending_sfx_id_ >= 1 && this->pending_sfx_id_ <= 10)
-                          ? this->pending_sfx_id_
-                          : 1;
-        sp.play_media_fn(sp.ctx, "audio-file://sound_sfx_" + std::to_string(n));
-      }
+      const int n = (this->pending_sfx_id_ >= 1 && this->pending_sfx_id_ <= 10)
+                        ? this->pending_sfx_id_
+                        : 1;
+      sp.play_media("audio-file://sound_sfx_" + std::to_string(n));
       if (!ui_bridge().active_app_needs_audio_path()) {
         audio_arbitrator().arm_media_idle_debounce(now_ms);
       }
@@ -884,28 +855,45 @@ void LatterRuntime::run_audio_hw_cont_(AudioHwCont cont) noexcept {
 }
 
 void LatterRuntime::apply_wake_word_sensitivities() noexcept {
-  if (this->mww_.apply_cutoffs_fn == nullptr) return;
-  const bool verified =
-      this->va_.is_ww_audio_active_fn != nullptr && this->va_.is_ww_audio_active_fn(this->va_.ctx);
+#if LATTER_HAS_MWW_HDR
+  if (this->mww_ == nullptr) return;
+#if LATTER_HAS_VA_HDR
+  const bool verified = this->va_ != nullptr && this->va_->is_wake_word_audio_active();
+#else
+  const bool verified = false;
+#endif
   const auto c = resolve_wake_word_cutoffs(verified);
-  this->mww_.apply_cutoffs_fn(this->mww_.ctx, c.okay_nabu, c.hey_jarvis, c.hey_mycroft);
+  for (auto *m : this->mww_->get_wake_words()) {
+    if (m == nullptr) continue;
+    const auto &id = m->get_id();
+    if (id == "okay_nabu") m->set_probability_cutoff(c.okay_nabu);
+    else if (id == "hey_jarvis") m->set_probability_cutoff(c.hey_jarvis);
+    else if (id == "hey_mycroft") m->set_probability_cutoff(c.hey_mycroft);
+  }
+#endif
 }
 
 void LatterRuntime::stop_mww() noexcept {
   const bool was_pending = this->mww_start_guard_.pending;
   this->mww_start_guard_.clear();
-  if ((this->is_mww_running() || was_pending) && this->mww_.stop_fn != nullptr) {
-    this->mww_.stop_fn(this->mww_.ctx);
+#if LATTER_HAS_MWW_HDR
+  if ((this->is_mww_running() || was_pending) && this->mww_ != nullptr) {
+    this->mww_->stop();
   }
+#else
+  (void)was_pending;
+#endif
   if (audio_session().phase() == AudioSessionPhase::WakeWordArmed) {
     audio_session().note_va_phase(AudioSessionPhase::Idle);
   }
 }
 
 void LatterRuntime::cycle_primary_wake_word() noexcept {
-  if (this->va_.cycle_primary_ww_fn != nullptr) {
-    this->va_.cycle_primary_ww_fn(this->va_.ctx, this->mww_.ctx);
+#if LATTER_HAS_VA_HDR && LATTER_HAS_MWW_HDR
+  if (this->va_ != nullptr && this->mww_ != nullptr) {
+    ::latter_core::cycle_primary_wake_word(this->va_, this->mww_);
   }
+#endif
 }
 
 void LatterRuntime::cancel_va_subflows_() noexcept {
@@ -938,7 +926,7 @@ void LatterRuntime::begin_pause_music_then_(AudioHwCont next_cont, uint32_t now_
   }
   this->pause_local_mp();
   auto &mm = this->mixers_[static_cast<size_t>(MixerSlot::Media)];
-  if (mm.stop_fn != nullptr) mm.stop_fn(mm.ctx);
+  mm.stop();
   this->sync_audio_hw(kHwHintCaptureMute);
   emit_media_command("pause");
   if (spk_running_unplayed_(mm)) {
@@ -1016,18 +1004,20 @@ void LatterRuntime::cancel_va() noexcept {
   ui_bridge().schedule_disp_update();
   this->sync_audio_hw(kHwHintForceMute);
   if (this->is_local_mp_announcing() || this->is_local_mp_playing()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
   }
-  auto &ann = this->mixers_[static_cast<size_t>(MixerSlot::Announcement)];
-  if (ann.stop_fn != nullptr) ann.stop_fn(ann.ctx);
-  if (this->va_.stop_fn != nullptr) this->va_.stop_fn(this->va_.ctx);
+  this->mixers_[static_cast<size_t>(MixerSlot::Announcement)].stop();
+#if LATTER_HAS_VA_HDR
+  if (this->va_ != nullptr) this->va_->request_stop();
+#endif
   this->va_lifecycle_stage_ = VaLifecycleStage::CancelWaitIdle;
   this->va_lifecycle_stage_ms_ = ::esphome::millis();
 }
 
 void LatterRuntime::abort_va() noexcept {
-  if (this->va_.abort_fn != nullptr) this->va_.abort_fn(this->va_.ctx);
+#if LATTER_HAS_VA_HDR
+  if (this->va_ != nullptr) abort_voice_assistant(this->va_);
+#endif
 }
 
 void LatterRuntime::preempt_va_for_alert() noexcept {
@@ -1038,11 +1028,9 @@ void LatterRuntime::preempt_va_for_alert() noexcept {
     this->abort_va();
   }
   if (this->is_local_mp_announcing()) {
-    auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-    if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, true);
+    this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, true);
   }
-  auto &ann = this->mixers_[static_cast<size_t>(MixerSlot::Announcement)];
-  if (ann.stop_fn != nullptr) ann.stop_fn(ann.ctx);
+  this->mixers_[static_cast<size_t>(MixerSlot::Announcement)].stop();
   this->sync_audio_hw(kHwHintNone);
 }
 
@@ -1073,8 +1061,7 @@ void LatterRuntime::stop_alarm_sound() noexcept {
     audio_arbitrator().arm_dma_drain_mute(now_ms);
     this->sync_audio_hw(kHwHintNone);
   }
-  auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-  if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
+  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)].command(kMpCmdStop, false);
   runtime_state().alert.chime_active = false;
   this->sound_stage_ = SoundStage::Idle;
   if (this->audio_hw_cont_ == AudioHwCont::StartAlarmClip ||
@@ -1103,9 +1090,8 @@ void LatterRuntime::play_alert_chime(AlertChimeId chime_id) noexcept {
     return;
   }
   const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-  const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
   log_chime_prof_("CHIME_REQ", static_cast<int>(chime_id), static_cast<int>(this->audio_hw_stage_),
-                  static_cast<int>(this->sound_stage_), 0U, sp_st,
+                  static_cast<int>(this->sound_stage_), 0U, sp.state(),
                   this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
                   this->is_mww_running() ? 1 : 0);
   this->pending_chime_ = chime_id;
@@ -1140,13 +1126,12 @@ void LatterRuntime::stop_alert_chime() noexcept {
   }
   const uint32_t now_ms = ::esphome::millis();
   auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-  const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
   log_chime_prof_("CHIME_STOP", static_cast<int>(this->pending_chime_),
                   static_cast<int>(this->audio_hw_stage_), static_cast<int>(this->sound_stage_),
-                  monotonic_elapsed_ms(now_ms, this->sound_stage_ms_), sp_st,
+                  monotonic_elapsed_ms(now_ms, this->sound_stage_ms_), sp.state(),
                   this->mixers_[static_cast<size_t>(MixerSlot::Sound)], this->phys_spk_,
                   pending_chime_cont ? 1 : 0);
-  if (sp.command_fn != nullptr) sp.command_fn(sp.ctx, kMpCmdStop, false);
+  sp.command(kMpCmdStop, false);
   if (in_chime_stage) this->sound_stage_ = SoundStage::Idle;
   if (pending_chime_cont) this->audio_hw_cont_ = AudioHwCont::None;
   this->pending_chime_ = AlertChimeId::None;
@@ -1167,9 +1152,7 @@ void LatterRuntime::play_game_sfx(int sfx_id) noexcept {
   }
   this->pending_sfx_id_ = sfx_id;
   audio_arbitrator().cancel_media_idle_debounce();
-  const bool spk_run =
-      this->phys_spk_.is_running_fn != nullptr && this->phys_spk_.is_running_fn(this->phys_spk_.ctx);
-  if (!spk_run || !this->is_speaker_enabled()) {
+  if (!this->phys_spk_.is_running() || !this->is_speaker_enabled()) {
     this->start_sync_audio_hw_(kHwHintForceSpeaker, AudioHwCont::StartGameSfxClip);
     return;
   }
@@ -1219,8 +1202,8 @@ void LatterRuntime::media_idle_finish() noexcept {
 }
 
 void LatterRuntime::set_local_volume(float vol_0_to_1, bool update_player, bool un_duck) noexcept {
-  auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  if (mp.set_volume_fn != nullptr) mp.set_volume_fn(mp.ctx, vol_0_to_1, update_player);
+  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].set_volume(vol_0_to_1,
+                                                                               update_player);
   this->sync_output_volume(0);
   if (un_duck) {
     this->sync_audio_hw(kHwHintNone);
@@ -1243,13 +1226,11 @@ void LatterRuntime::set_local_speaker_vol_pct(int pct) noexcept {
 }
 
 void LatterRuntime::pause_local_mp() noexcept {
-  auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdPause, false);
+  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdPause, false);
 }
 
 void LatterRuntime::stop_local_mp() noexcept {
-  auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  if (mp.command_fn != nullptr) mp.command_fn(mp.ctx, kMpCmdStop, false);
+  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdStop, false);
 }
 
 void LatterRuntime::clear_local_track_meta() noexcept {
@@ -1258,9 +1239,7 @@ void LatterRuntime::clear_local_track_meta() noexcept {
   m.last_sendspin_artist.clear();
   m.last_sendspin_album.clear();
   for (size_t i = 0; i < static_cast<size_t>(TrackMetaSlot::COUNT); ++i) {
-    if (this->track_meta_[i].publish_fn != nullptr) {
-      this->track_meta_[i].publish_fn(this->track_meta_[i].ctx, "");
-    }
+    this->track_meta_[i].publish("");
   }
 }
 
@@ -1339,12 +1318,11 @@ void LatterRuntime::stop_doorbell_audio() noexcept {
     this->audio_hw_stage_ = AudioHwStage::Idle;
   }
   intercom_audio_client().stop();
-  auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
-  if (ic_mix.stop_fn != nullptr) ic_mix.stop_fn(ic_mix.ctx);
+  this->mixers_[static_cast<size_t>(MixerSlot::Intercom)].stop();
   if (this->intercom_mic_owned_) {
     this->intercom_mic_owned_ = false;
-    if (!this->is_mww_running() && !this->is_va_running() && this->mic_resampled_.stop_fn != nullptr) {
-      this->mic_resampled_.stop_fn(this->mic_resampled_.ctx);
+    if (!this->is_mww_running() && !this->is_va_running()) {
+      this->mic_resampled_.stop();
     }
   }
   if (this->intercom_paused_music_) {
@@ -1352,10 +1330,7 @@ void LatterRuntime::stop_doorbell_audio() noexcept {
     const auto &rs = runtime_state();
     if (!rs.nav.is_hibernating && !rs.nav.ota_in_progress && !rs.nav.is_restarting &&
         !this->is_local_mp_playing()) {
-      auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-      if (mp.command_fn != nullptr) {
-        mp.command_fn(mp.ctx, kMpCmdPlay, false);
-      }
+      this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].command(kMpCmdPlay, false);
     }
   }
 }
@@ -1459,16 +1434,13 @@ void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
   }
 
   auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
-  if (ic_mix.start_with_info_fn != nullptr) {
-    ic_mix.start_with_info_fn(ic_mix.ctx, static_cast<uint8_t>(LATTER_AUDIO_OUT_BITS),
-                              static_cast<uint8_t>(LATTER_AUDIO_OUT_CH),
-                              static_cast<uint32_t>(LATTER_AUDIO_OUT_RATE));
-  }
+  ic_mix.start_with_info(static_cast<uint8_t>(LATTER_AUDIO_OUT_BITS),
+                         static_cast<uint8_t>(LATTER_AUDIO_OUT_CH),
+                         static_cast<uint32_t>(LATTER_AUDIO_OUT_RATE));
   const IntercomDuplexMode mode = parse_intercom_duplex_mode(ic.duplex);
   if (mode != IntercomDuplexMode::Listen && mode != IntercomDuplexMode::Idle) {
-    const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
-                         this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-    if (this->intercom_mic_owned_ && mic_run && !this->is_mww_running() && !this->is_va_running()) {
+    if (this->intercom_mic_owned_ && this->mic_resampled_.is_running() &&
+        !this->is_mww_running() && !this->is_va_running()) {
       this->sync_audio_hw(kHwHintForceSpeaker | kHwHintVoiceVol);
     } else {
       // Wait for async MWW/VA teardown and ES7210 settle via AudioHwFSM before starting mic
@@ -1484,9 +1456,8 @@ void LatterRuntime::sync_intercom_call_audio(uint32_t /*now_ms*/) noexcept {
     }
     if (this->intercom_mic_owned_) {
       this->intercom_mic_owned_ = false;
-      if (!this->is_mww_running() && !this->is_va_running() &&
-          this->mic_resampled_.stop_fn != nullptr) {
-        this->mic_resampled_.stop_fn(this->mic_resampled_.ctx);
+      if (!this->is_mww_running() && !this->is_va_running()) {
+        this->mic_resampled_.stop();
       }
     }
     this->sync_audio_hw(kHwHintForceSpeaker | kHwHintVoiceVol);
@@ -1514,10 +1485,8 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
     case AudioHwStage::Idle:
       return;
     case AudioHwStage::WaitSpeakerStart: {
-      const bool spk_run =
-          this->phys_spk_.is_running_fn != nullptr &&
-          this->phys_spk_.is_running_fn(this->phys_spk_.ctx);
-      if (spk_run || (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) >= 200U)) {
+      if (this->phys_spk_.is_running() ||
+          (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) >= 200U)) {
         this->audio_hw_stage_ = AudioHwStage::WaitPaBiasSettle;
         this->audio_hw_stage_ms_ = now_ms;
       }
@@ -1528,7 +1497,7 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       this->audio_hw_desired_ =
           resolve_audio_hw_state(now_ms, capture_audio_hw_snapshot(), this->audio_hw_flags_);
       if (!audio_codec_wake_retry_pending() && this->audio_hw_desired_.speaker_path_on) {
-        if (this->spk_en_.turn_on_fn != nullptr) this->spk_en_.turn_on_fn(this->spk_en_.ctx);
+        this->spk_en_.turn_on();
         if (!this->audio_hw_desired_.dac_muted) {
           this->sync_output_volume(this->audio_hw_desired_.volume_mode_hint);
           hal::hal_audio_codec().set_dac_mute(false);
@@ -1541,10 +1510,12 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       this->apply_wake_word_sensitivities();
       if (this->mww_start_guard_.can_start(this->is_mww_running(), now_ms) &&
           should_wake_word_run(now_ms, capture_audio_hw_snapshot())) {
-        if (this->mww_.start_fn != nullptr) {
-          this->mww_.start_fn(this->mww_.ctx);
+#if LATTER_HAS_MWW_HDR
+        if (this->mww_ != nullptr) {
+          this->mww_->start();
           this->mww_start_guard_.note_started(now_ms);
         }
+#endif
         this->audio_hw_stage_ = AudioHwStage::WaitMicRunning;
         this->audio_hw_stage_ms_ = now_ms;
         return;
@@ -1557,9 +1528,10 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
       }
       return;
     case AudioHwStage::WaitMicRunning: {
-      const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
-                           this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-      if (!mic_run && (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) return;
+      if (!this->mic_resampled_.is_running() &&
+          (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) {
+        return;
+      }
       hal::hal_audio_codec().latch_adc_csm();
       boot_timing_note(BootMilestone::MWW_ARMED, now_ms);
       if (audio_session().phase() == AudioSessionPhase::Idle) {
@@ -1591,13 +1563,9 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
         return;
       }
       audio_codecs_just_woke() = false;
-      if (this->mic_resampled_.set_mute_fn != nullptr) {
-        this->mic_resampled_.set_mute_fn(this->mic_resampled_.ctx, false);
-      }
-      const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
-                           this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-      if (!mic_run && this->mic_resampled_.start_fn != nullptr) {
-        this->mic_resampled_.start_fn(this->mic_resampled_.ctx);
+      this->mic_resampled_.set_mute(false);
+      if (!this->mic_resampled_.is_running()) {
+        this->mic_resampled_.start();
       }
       this->intercom_mic_owned_ = true;
       this->audio_hw_stage_ = AudioHwStage::WaitIntercomMicRunning;
@@ -1612,9 +1580,10 @@ void LatterRuntime::step_audio_hw_fsm_(uint32_t now_ms) noexcept {
         this->audio_hw_stage_ = AudioHwStage::Idle;
         return;
       }
-      const bool mic_run = this->mic_resampled_.is_running_fn != nullptr &&
-                           this->mic_resampled_.is_running_fn(this->mic_resampled_.ctx);
-      if (!mic_run && (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) return;
+      if (!this->mic_resampled_.is_running() &&
+          (monotonic_elapsed_ms(now_ms, this->audio_hw_stage_ms_) < 100U)) {
+        return;
+      }
       hal::hal_audio_codec().latch_adc_csm();
       this->audio_hw_stage_ = AudioHwStage::Idle;
       return;
@@ -1822,7 +1791,8 @@ void LatterRuntime::step_va_flow_fsm_(uint32_t now_ms) noexcept {
 
 void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
   const auto &sp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)];
-  const bool sp_playing = sp.state_fn != nullptr && sp.state_fn(sp.ctx) == kMpPlaying;
+  const int sp_st = sp.state();
+  const bool sp_playing = (sp_st == kMpPlaying);
   switch (this->sound_stage_) {
     case SoundStage::Idle:
       return;
@@ -1877,7 +1847,6 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       const bool sound_active = sp_playing || spk_running_unplayed_(snd_mix);
       const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (sound_active || (dt >= 1500U)) {
-        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
         log_chime_prof_("CHIME_WAIT_START_DONE", static_cast<int>(this->pending_chime_),
                         static_cast<int>(this->audio_hw_stage_),
                         static_cast<int>(this->sound_stage_), dt, sp_st, snd_mix, this->phys_spk_,
@@ -1895,7 +1864,6 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       }
       const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (!sp_playing || (dt >= 5000U)) {
-        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
         log_chime_prof_("CHIME_CLIP_END", static_cast<int>(this->pending_chime_),
                         static_cast<int>(this->audio_hw_stage_),
                         static_cast<int>(this->sound_stage_), dt, sp_st,
@@ -1923,7 +1891,6 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
             intercom_call_state().is_ringing_in() && !prefs.do_not_disturb &&
             !prefs.bedtime_active && !rs.alarms.ringing && !rs.timers.ringing &&
             !rs.alarms.find_my_active;
-        const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
         log_chime_prof_("CHIME_DRAIN_DONE", static_cast<int>(this->pending_chime_),
                         static_cast<int>(this->audio_hw_stage_),
                         static_cast<int>(this->sound_stage_), dt, sp_st, snd_mix, this->phys_spk_,
@@ -1952,7 +1919,6 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       // 1.42 s intercom chime (fully drained out of mixer) + 2.4 s quiet pause between rings
       const uint32_t dt = monotonic_elapsed_ms(now_ms, this->sound_stage_ms_);
       if (dt < 2400U) return;
-      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
       log_chime_prof_("CHIME_GAP_FIRE", static_cast<int>(this->pending_chime_),
                       static_cast<int>(this->audio_hw_stage_),
                       static_cast<int>(this->sound_stage_), dt, sp_st,
@@ -1967,7 +1933,6 @@ void LatterRuntime::step_sound_fsm_(uint32_t now_ms) noexcept {
       } else {
         if (spk_unplayed_(this->phys_spk_) && (dt < 300U)) return;
       }
-      const int sp_st = (sp.state_fn != nullptr) ? sp.state_fn(sp.ctx) : 0;
       log_chime_prof_("CHIME_TAIL_DONE", static_cast<int>(this->pending_chime_),
                       static_cast<int>(this->audio_hw_stage_),
                       static_cast<int>(this->sound_stage_), dt, sp_st,
@@ -2013,19 +1978,15 @@ void LatterRuntime::tick_audio_arbitrator_(uint32_t now_ms) noexcept {
     this->media_idle_finish();
   }
   if (out.log_announce_stall) {
-    auto st = [](const SpeakerAdapter &s) -> const char * {
+    auto st = [](const SpeakerBinding &s) -> const char * {
       if (s.ctx == nullptr) return "none";
-      if (s.is_running_fn != nullptr && s.is_running_fn(s.ctx)) return "run";
-      if (s.is_stopped_fn != nullptr && s.is_stopped_fn(s.ctx)) return "stop";
+      if (s.is_running()) return "run";
+      if (s.is_stopped()) return "stop";
       return "trans";
     };
-    const bool spk_buf = this->phys_spk_.has_buffered_fn != nullptr &&
-                         this->phys_spk_.has_buffered_fn(this->phys_spk_.ctx);
-    const float spk_vol = this->phys_spk_.get_volume_fn != nullptr
-                              ? this->phys_spk_.get_volume_fn(this->phys_spk_.ctx)
-                              : 0.0f;
-    const bool mic_mute = this->mic_resampled_.get_mute_fn != nullptr &&
-                          this->mic_resampled_.get_mute_fn(this->mic_resampled_.ctx);
+    const bool spk_buf = this->phys_spk_.has_buffered();
+    const float spk_vol = this->phys_spk_.get_volume();
+    const bool mic_mute = this->mic_resampled_.get_mute();
     ESP_LOGW("PROF",
              "[PROF:AUDIO_STALL] announcing 6s, no buffered audio: ann=%s snd=%s media=%s "
              "spk=%s spk_buf=%d vol=%.2f va=%d mic_mute=%d",

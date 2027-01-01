@@ -9,7 +9,7 @@
 #include "esphome/core/defines.h"
 #endif
 
-#include "hal/hal_registry.h"
+#include "hal/hal_drivers.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 #include "latter_runtime_iface.h"

@@ -232,8 +232,8 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     };
     const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
 
-    ui::draw_icon_intercom_handset(it, st.cx, vs.cy[0], icon_r,
-                                   pulse ? ctx.col_green : ctx.col_white, true);
+    render_mdi_icon(it, "mdi:bullhorn", st.cx, vs.cy[0], std::max(12, 2 * icon_r),
+                    pulse ? ctx.col_green : ctx.col_white, true, "mdi:bullhorn");
 
     const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
     const UiFontView name_font = ui::pick_fitting_font(
@@ -276,8 +276,8 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     };
     const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
 
-    ui::draw_icon_intercom_handset(it, st.cx, vs.cy[0], icon_r,
-                                   pulse ? ctx.theme_primary : ctx.col_silver, true);
+    render_mdi_icon(it, "mdi:bullhorn", st.cx, vs.cy[0], std::max(12, 2 * icon_r),
+                    pulse ? ctx.theme_primary : ctx.col_silver, true, "mdi:bullhorn");
 
     const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
     const UiFontView name_font = ui::pick_fitting_font(

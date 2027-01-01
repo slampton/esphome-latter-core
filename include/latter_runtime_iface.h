@@ -79,35 +79,25 @@ class ILatterRuntime {
   virtual std::string fw_release_summary() const = 0;
   virtual RuntimeTimeSnapshot current_time() const noexcept = 0;
   virtual bool panel_is_on() const noexcept = 0;
-  virtual float panel_brightness() const noexcept = 0;
-  virtual bool wifi_connected() const noexcept = 0;
   virtual float wifi_rssi() const noexcept = 0;
   virtual std::string_view wifi_ip_addr() const noexcept = 0;
   virtual bool ble_active() const noexcept = 0;
-  virtual bool api_connected_with_state_sub() const noexcept = 0;
-  virtual bool va_has_api_connection() const noexcept = 0;
 
   // Audio / media / wake-word live queries
   virtual bool is_mww_running() const noexcept = 0;
   virtual bool is_va_running() const noexcept = 0;
   virtual bool is_local_mp_playing() const noexcept = 0;
   virtual bool is_local_mp_paused() const noexcept = 0;
-  virtual bool is_local_mp_announcing() const noexcept = 0;
-  virtual bool is_local_mp_not_idle() const noexcept = 0;
   virtual float local_mp_volume() const noexcept = 0;
   virtual bool is_speaker_enabled() const noexcept = 0;
   virtual bool is_speaker_busy() const noexcept = 0;
   virtual bool is_tts_active() const noexcept = 0;
   virtual bool is_announcement_running() const noexcept = 0;
-  virtual bool is_audio_busy_for_pm() const noexcept = 0;
-  virtual bool is_resume_music_running() const noexcept = 0;
   virtual std::string primary_wake_word() const = 0;
   virtual bool read_local_album_art(const uint16_t *&data, int &w, int &h) const noexcept = 0;
   virtual int local_album_art_w() const noexcept = 0;
   virtual bool remote_art_fetch_running() const noexcept = 0;
   virtual bool home_wallpaper_loaded() const noexcept = 0;
-  virtual bool screensaver_photo_loaded() const noexcept = 0;
-  virtual bool camera_snapshot_loaded() const noexcept = 0;
   virtual void fill_audio_hw_snapshot(AudioHwSnapshot &out) const noexcept = 0;
 
   // Display, power, sleep & device lifecycle actions
@@ -139,13 +129,10 @@ class ILatterRuntime {
   virtual void on_boot_sync_settled(uint32_t now_ms) noexcept = 0;
 
   // Audio, Voice Assistant, Media & Intercom actions
-  virtual void sync_output_volume(int mode_hint = 0) noexcept = 0;
   virtual void sync_audio_hw(int hint_flags = 0) noexcept = 0;
   virtual void apply_wake_word_sensitivities() noexcept = 0;
-  virtual void stop_mww() noexcept = 0;
   virtual void cycle_primary_wake_word() noexcept = 0;
   virtual void start_va() noexcept = 0;
-  virtual void toggle_va() noexcept = 0;
   virtual void cancel_va() noexcept = 0;
   virtual void abort_va() noexcept = 0;
   virtual void preempt_va_for_alert() noexcept = 0;
@@ -159,8 +146,6 @@ class ILatterRuntime {
   virtual void set_local_volume(float vol_0_to_1, bool update_player, bool un_duck) noexcept = 0;
   virtual void set_local_speaker_vol_pct(int pct) noexcept = 0;
   virtual void pause_local_mp() noexcept = 0;
-  virtual void stop_local_mp() noexcept = 0;
-  virtual void clear_local_track_meta() noexcept = 0;
   virtual void toggle_ha_music(uint32_t now_ms) noexcept = 0;
   virtual void clear_ha_music_queue(uint32_t now_ms) noexcept = 0;
   virtual void step_music_local_volume_pct(int vol_pct) noexcept = 0;
@@ -168,7 +153,6 @@ class ILatterRuntime {
   virtual void speaker_activate_target(bool transfer_queue, uint32_t now_ms) noexcept = 0;
   virtual void speaker_join_target(uint32_t now_ms) noexcept = 0;
   virtual void speaker_unjoin_target(uint32_t now_ms) noexcept = 0;
-  virtual void stop_doorbell_audio() noexcept = 0;
   virtual void intercom_call_device(std::string_view target_slug, uint32_t now_ms) noexcept = 0;
   virtual void intercom_call_area(std::string_view area_id, uint32_t now_ms) noexcept = 0;
   virtual void intercom_call_doorbell(bool listen_only, uint32_t now_ms) noexcept = 0;
@@ -194,18 +178,10 @@ class ILatterRuntime {
   virtual void release_hidden_camera() noexcept = 0;
   virtual void sync_camera_stream() noexcept = 0;
   virtual void stop_camera_stream() noexcept = 0;
-  virtual void stop_and_release_all_fetchers(bool keep_wallpaper) noexcept = 0;
 
-  // HAL hardware event callbacks (invoked by PMU / IMU / button drivers)
+  // Hardware button callbacks (invoked from YAML binary_sensor hooks)
   virtual void on_pwr_key_press(uint32_t now_ms) noexcept = 0;
   virtual void on_pwr_key_release(uint32_t now_ms) noexcept = 0;
-  virtual void on_usb_power_changed(bool usb_connected, uint32_t now_ms) noexcept = 0;
-  virtual void on_battery_status_updated(bool is_charging, const char *charge_state_text,
-                                         uint32_t now_ms) noexcept = 0;
-  virtual void on_battery_sample_updated(bool cutoff_tripped, uint32_t now_ms) noexcept = 0;
-  virtual void update_battery_level_sensor() noexcept = 0;
-  virtual void on_imu_wom_wake(uint32_t now_ms) noexcept = 0;
-  virtual void on_motion_poller_changed(bool active) noexcept = 0;
 };
 
 class IUiBridge {
@@ -302,27 +278,19 @@ class NullLatterRuntime : public ILatterRuntime {
   std::string fw_release_summary() const override { return ""; }
   RuntimeTimeSnapshot current_time() const noexcept override { return RuntimeTimeSnapshot{}; }
   bool panel_is_on() const noexcept override { return true; }
-  float panel_brightness() const noexcept override { return 0.8f; }
-  bool wifi_connected() const noexcept override { return false; }
   float wifi_rssi() const noexcept override { return NAN; }
   std::string_view wifi_ip_addr() const noexcept override { return {}; }
   bool ble_active() const noexcept override { return false; }
-  bool api_connected_with_state_sub() const noexcept override { return false; }
-  bool va_has_api_connection() const noexcept override { return false; }
 
   bool is_mww_running() const noexcept override { return false; }
   bool is_va_running() const noexcept override { return false; }
   bool is_local_mp_playing() const noexcept override { return false; }
   bool is_local_mp_paused() const noexcept override { return false; }
-  bool is_local_mp_announcing() const noexcept override { return false; }
-  bool is_local_mp_not_idle() const noexcept override { return false; }
   float local_mp_volume() const noexcept override { return 0.6f; }
   bool is_speaker_enabled() const noexcept override { return false; }
   bool is_speaker_busy() const noexcept override { return false; }
   bool is_tts_active() const noexcept override { return false; }
   bool is_announcement_running() const noexcept override { return false; }
-  bool is_audio_busy_for_pm() const noexcept override { return false; }
-  bool is_resume_music_running() const noexcept override { return false; }
   std::string primary_wake_word() const override { return "None"; }
   bool read_local_album_art(const uint16_t *&data, int &w, int &h) const noexcept override {
     data = nullptr;
@@ -333,8 +301,6 @@ class NullLatterRuntime : public ILatterRuntime {
   int local_album_art_w() const noexcept override { return 0; }
   bool remote_art_fetch_running() const noexcept override { return false; }
   bool home_wallpaper_loaded() const noexcept override { return false; }
-  bool screensaver_photo_loaded() const noexcept override { return false; }
-  bool camera_snapshot_loaded() const noexcept override { return false; }
   void fill_audio_hw_snapshot(AudioHwSnapshot &) const noexcept override {}
 
   void note_wake_reason(WakeReason) noexcept override {}
@@ -363,13 +329,10 @@ class NullLatterRuntime : public ILatterRuntime {
   void schedule_throttled_disp_update() noexcept override {}
   void on_boot_sync_settled(uint32_t) noexcept override {}
 
-  void sync_output_volume(int) noexcept override {}
   void sync_audio_hw(int) noexcept override {}
   void apply_wake_word_sensitivities() noexcept override {}
-  void stop_mww() noexcept override {}
   void cycle_primary_wake_word() noexcept override {}
   void start_va() noexcept override {}
-  void toggle_va() noexcept override {}
   void cancel_va() noexcept override {}
   void abort_va() noexcept override {}
   void preempt_va_for_alert() noexcept override {}
@@ -383,8 +346,6 @@ class NullLatterRuntime : public ILatterRuntime {
   void set_local_volume(float, bool, bool) noexcept override {}
   void set_local_speaker_vol_pct(int) noexcept override {}
   void pause_local_mp() noexcept override {}
-  void stop_local_mp() noexcept override {}
-  void clear_local_track_meta() noexcept override {}
   void toggle_ha_music(uint32_t) noexcept override {}
   void clear_ha_music_queue(uint32_t) noexcept override {}
   void step_music_local_volume_pct(int) noexcept override {}
@@ -392,7 +353,6 @@ class NullLatterRuntime : public ILatterRuntime {
   void speaker_activate_target(bool, uint32_t) noexcept override {}
   void speaker_join_target(uint32_t) noexcept override {}
   void speaker_unjoin_target(uint32_t) noexcept override {}
-  void stop_doorbell_audio() noexcept override {}
   void intercom_call_device(std::string_view, uint32_t) noexcept override {}
   void intercom_call_area(std::string_view, uint32_t) noexcept override {}
   void intercom_call_doorbell(bool, uint32_t) noexcept override {}
@@ -417,16 +377,9 @@ class NullLatterRuntime : public ILatterRuntime {
   void release_hidden_camera() noexcept override {}
   void sync_camera_stream() noexcept override {}
   void stop_camera_stream() noexcept override {}
-  void stop_and_release_all_fetchers(bool) noexcept override {}
 
   void on_pwr_key_press(uint32_t) noexcept override {}
   void on_pwr_key_release(uint32_t) noexcept override {}
-  void on_usb_power_changed(bool, uint32_t) noexcept override {}
-  void on_battery_status_updated(bool, const char *, uint32_t) noexcept override {}
-  void on_battery_sample_updated(bool, uint32_t) noexcept override {}
-  void update_battery_level_sensor() noexcept override {}
-  void on_imu_wom_wake(uint32_t) noexcept override {}
-  void on_motion_poller_changed(bool) noexcept override {}
 };
 
 class NullUiBridge : public IUiBridge {

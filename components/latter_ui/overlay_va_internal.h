@@ -472,13 +472,11 @@ void render_va_ridge(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_rim_aura(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc);
 void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc);
-void render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc);
-void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
+bool render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc);
+bool render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
                               const uint8_t *pack_bytes, size_t pack_len);
 bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
                                    bool apply_all_layers = true) noexcept;
-const uint8_t *va_jazzy_lpk2_data() noexcept;
-size_t va_jazzy_lpk2_size() noexcept;
 void drop_va_waves_buffers() noexcept;
 void drop_va_volumetric_buffers() noexcept;
 void drop_va_character_buffers() noexcept;

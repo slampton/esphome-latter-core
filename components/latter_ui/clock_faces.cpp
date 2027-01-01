@@ -265,51 +265,18 @@ inline int measure_clock_text_w(UiFontView font, int fallback_font_h, const char
 }
 
 inline void measure_clock_tabular_metrics(UiFontView font, int &digit_w, int &colon_w) {
-  digit_w = 12;
-  colon_w = 6;
-  if (font == nullptr) return;
-  int max_d = 0;
-  for (char c = '0'; c <= '9'; ++c) {
-    char s[2] = {c, '\0'};
-    int w = 0, xo = 0, bl = 0, th = 0;
-    font->measure(s, &w, &xo, &bl, &th);
-    const int span = std::max(w, xo + w);
-    if (span > max_d) max_d = span;
-  }
-  if (max_d > 0) digit_w = max_d;
-  int cw = 0, cxo = 0, cbl = 0, cth = 0;
-  font->measure(":", &cw, &cxo, &cbl, &cth);
-  colon_w = std::max(4, std::max(cw, cxo + cw));
+  ui::measure_tabular_font_metrics(font, digit_w, colon_w);
 }
 
 inline int measure_clock_tabular_width(const char *str, int digit_w, int colon_w) noexcept {
-  if (str == nullptr) return 0;
-  int total = 0;
-  for (const char *p = str; *p != '\0'; ++p) {
-    total += (*p >= '0' && *p <= '9') ? digit_w : colon_w;
-  }
-  return total;
+  return ui::measure_tabular_width(str, digit_w, colon_w);
 }
 
 inline void draw_clock_tabular_digits(Rgb565Surface &it, int x_left, int cy,
                                       UiFontView font, UiColor col, const char *str,
                                       int digit_w, int colon_w,
                                       bool shadow = false, bool double_shadow = false) {
-  if (str == nullptr) return;
-  int cur_x = x_left;
-  for (const char *p = str; *p != '\0'; ++p) {
-    const int cw = (*p >= '0' && *p <= '9') ? digit_w : colon_w;
-    char glyph[2] = {*p, '\0'};
-    const int g_cx = cur_x + cw / 2;
-    if (shadow) {
-      if (double_shadow) {
-        fast_print(it, g_cx + 2, cy + 2, font, kChromeShadow, UiTextAlign::CENTER, glyph);
-      }
-      fast_print(it, g_cx + 1, cy + 1, font, kChromeShadow, UiTextAlign::CENTER, glyph);
-    }
-    fast_print(it, g_cx, cy, font, col, UiTextAlign::CENTER, glyph);
-    cur_x += cw;
-  }
+  ui::draw_tabular_digits(it, x_left, cy, font, col, str, digit_w, colon_w, -1, shadow, double_shadow);
 }
 
 LATTER_CF_NOINLINE void draw_clock_time_lockup(

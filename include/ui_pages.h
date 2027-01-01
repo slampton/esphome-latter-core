@@ -77,7 +77,8 @@ void render_cameras_page(Rgb565Surface &it, const UiFrameContext &ctx);
 // Shared live-video blitter & camera placeholder
 bool blit_rgb565_fitted_frame(Rgb565Surface &it, const uint16_t *src,
                               int src_w, int src_h, const CameraRect &dst_rect,
-                              bool fill, bool clip_round_bezel = false);
+                              bool fill, bool clip_round_bezel = false,
+                              uint16_t zoom_q8 = 256U, int pan_x_q8 = 0, int pan_y_q8 = 0);
 void render_camera_video_placeholder(Rgb565Surface &it, const UiFrameContext &ctx,
                                      const CameraRect &vp, const char *title, const char *subtitle,
                                      UiColor icon_col);

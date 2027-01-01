@@ -17,7 +17,7 @@ UiColor render_card_box(Rgb565Surface &it, int x0, int y0, int w, int h,
                         UiColor bg_c, UiColor border_c, int r,
                         GlassVariant variant, UiColor ref_text,
                         bool sample_surface) {
-  if (w <= 4 || h <= 4 || (y0 + h) <= clip_y0() || y0 > clip_y1()) return bg_c;
+  if (w <= 4 || h <= 4 || !clip_intersects_y(y0, y0 + h - 1)) return bg_c;
   if (r > h / 2) r = h / 2;
   if (r > w / 2) r = w / 2;
   if (r < 2) r = 2;
@@ -39,7 +39,7 @@ UiColor render_glass_circle(Rgb565Surface &it, int cx_btn, int cy_btn, int r,
                             int inner_hole_r, GlassVariant variant,
                             UiColor ref_text,
                             bool sample_surface) {
-  if (r <= 1 || (cy_btn + r) < clip_y0() || (cy_btn - r) > clip_y1()) return bg_c;
+  if (r <= 1 || !clip_intersects_y(cy_btn - r, cy_btn + r)) return bg_c;
   const int d = 2 * r + 1;
   GlassBackdrop bd{};
   UiColor eff_tint{}, rim_col{};
@@ -288,7 +288,7 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
   const int y0 = y_mid - eff_h / 2;
   const int cx = x0 + eff_w / 2;
 
-  if ((y0 + eff_h) > clip_y0() && y0 <= clip_y1()) {
+  if (clip_intersects_y(y0, y0 + eff_h - 1)) {
     GlassBackdrop bd{};
     UiColor eff_tint{}, rim_col{};
     int a_top = 0, a_bot = 0, rim_top = 0, rim_bot = 0;
@@ -427,7 +427,7 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
   const int pill_r = eff_h / 2;
 
   // Two distinct side-by-side frosted glass pills with an explicit center gap (D-110).
-  if ((y0 + eff_h) > clip_y0() && y0 <= clip_y1()) {
+  if (clip_intersects_y(y0, y0 + eff_h - 1)) {
     const int max_txt_w = std::max(24, seg_w - dp_px(12));
     render_card_box(it, left_x0, y0, seg_w, eff_h,
                     !right_active ? chrome_card_bg_on() : chrome_card_bg_off(),
@@ -483,8 +483,9 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
 
   if (enabled) {
     const int chv_r = std::max(5, dp_px(7));
-    draw_icon_chevron(it, x0 + chv_inset, cy, chv_r, false, chevron_col, true);
-    draw_icon_chevron(it, x0 + eff_w - chv_inset, cy, chv_r, true, chevron_col, true);
+    const int chv_px = std::max(12, 2 * chv_r);
+    render_mdi_icon(it, "mdi:chevron-left", x0 + chv_inset, cy, chv_px, chevron_col, true, "mdi:chevron-right");
+    render_mdi_icon(it, "mdi:chevron-right", x0 + eff_w - chv_inset, cy, chv_px, chevron_col, true, "mdi:chevron-right");
     if (widget_id != WidgetId::NONE) {
       const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
       frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad);
@@ -564,7 +565,7 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
   const float bar_r = 0.5f * static_cast<float>(bar_h);
   const float cl_f = std::clamp(frac, 0.0f, 1.0f);
 
-  if ((cy + eff_hit_h / 2) > clip_y0() && (cy - eff_hit_h / 2) <= clip_y1()) {
+  if (clip_intersects_y(cy - eff_hit_h / 2, cy + eff_hit_h / 2)) {
     if (left_ic_w > 0) {
       render_mdi_icon(it, left_mdi, x0 + left_ic_w / 2, cy, ic_px, text_col, true);
     }
@@ -657,7 +658,7 @@ void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
   for (int i = 0; i < n; ++i) {
     const int sx = start_x + i * stride;
     const bool act = (i == active_idx);
-    if ((cy + r + 4) > clip_y0() && (cy - r - 4) <= clip_y1()) {
+    if (clip_intersects_y(cy - r - 4, cy + r + 4)) {
       fast_filled_circle_aa(it, sx + 1, cy + 1, r + 1, kChromeShadow);
       fast_filled_circle_aa(it, sx, cy, r, colors[i]);
       fast_circle_aa(it, sx, cy, static_cast<float>(r),
@@ -1236,6 +1237,7 @@ void hsv_color_wheel(Rgb565Surface &it, const ColorWheelGeom &geom,
     const int x_hi = std::min(side - 1, (SCREEN_W - 1) - x0_box);
     for (int sy = y_lo; sy <= y_hi; ++sy) {
       const int dy_scr = y0_box + sy;
+      if (!row_in_clip_band(dy_scr)) continue;
       const uint16_t *const rgb_row = c.rgb + static_cast<size_t>(sy) * static_cast<size_t>(side);
       const uint8_t *const alpha_row = c.alpha + static_cast<size_t>(sy) * static_cast<size_t>(side);
       uint16_t *const dst_row =

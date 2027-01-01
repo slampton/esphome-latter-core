@@ -274,7 +274,7 @@ LATTER_HOT_PIXEL void blit_text_spans_mode(uint16_t *fb, const TextSpan *spans, 
   for (int i = 0; i < span_count; ++i) {
     const TextSpan &sp = spans[i];
     const int py = y_start + sp.y;
-    if (py < eff_cy0 || py > eff_cy1) continue;
+    if (py < eff_cy0 || py > eff_cy1 || !row_in_clip_band(py)) continue;
     int px = x_start + sp.x;
     int len = sp.len;
     if (px > cx1 || len <= 0) continue;
@@ -356,7 +356,7 @@ LATTER_HOT_PIXEL void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &fon
       uint8_t pixel_data = 0;
       for (int gy = 0; gy < glyph.height; gy++) {
         const int py = gy0 + gy;
-        uint16_t *row = (py >= eff_cy0 && py <= eff_cy1)
+        uint16_t *row = (py >= eff_cy0 && py <= eff_cy1 && row_in_clip_band(py))
                             ? (fb + static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W))
                             : nullptr;
         for (int gx = 0; gx < glyph.width; gx++) {
@@ -677,7 +677,9 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
     if (it.fallback_print_fn != nullptr) {
       const UiColor fg_fb = map_panel_color(color);
       const UiColor bg_fb = background.is_on() ? map_panel_color(background) : background;
-      it.fallback_print_fn(it.native_display, x, y, font, fg_fb, align, text, bg_fb, cy0, cy1);
+      for_each_clip_y_band(0, SCREEN_H - 1, [&](int by0, int by1) {
+        it.fallback_print_fn(it.native_display, x, y, font, fg_fb, align, text, bg_fb, by0, by1);
+      });
     }
     return;
   }
@@ -1492,7 +1494,7 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
     !LATTER_ROUND_DISPLAY
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
-        clip_y0() <= 0 && clip_y1() >= SCREEN_H - 1) {
+        is_clip_full_screen()) {
       const int uni_mul = uniform_art_dim_q8(apply_scrim, show_metadata, dim_level);
       const size_t frame_bytes =
           static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) * sizeof(uint16_t);
@@ -1575,7 +1577,7 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
     !LATTER_ROUND_DISPLAY
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
-        clip_y0() <= 0 && clip_y1() >= SCREEN_H - 1) {
+        is_clip_full_screen()) {
       const int crop_w = std::clamp(vis_src_w_fp >> 12, 1, src_w);
       const int crop_h = std::clamp(vis_src_h_fp >> 12, 1, src_h);
       const int crop_x0 = std::clamp((src_w - crop_w) / 2, 0, src_w - crop_w);
@@ -2294,6 +2296,7 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   const int raw_hi = dirty_band().is_full() ? (SCREEN_H - 1) : std::min(SCREEN_H - 1, dirty_band().band_y1());
   const int y_lo = std::max(clip_y0(), raw_lo);
   const int y_hi = std::min(clip_y1(), raw_hi);
+  const bool single_band_mirror = (clip_y_band_count() == 1U);
   bool mirrored_to_fb = false;
 
   if (hit == nullptr) {
@@ -2368,9 +2371,9 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
     }
 #endif
     uint16_t *const mirror_dst =
-        ((ips_lut == nullptr || ips_pregraded) && full_bleed && y_hi >= y_lo) ? fb : nullptr;
+        ((ips_lut == nullptr || ips_pregraded) && full_bleed && single_band_mirror && y_hi >= y_lo) ? fb : nullptr;
 #else
-    uint16_t *const mirror_dst = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
+    uint16_t *const mirror_dst = (full_bleed && single_band_mirror && y_hi >= y_lo) ? fb : nullptr;
 #endif
     bool psram_coherent = false;
     const char *path_tag = "other";
@@ -2391,7 +2394,7 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
 #if LATTER_FB_PPA && !LATTER_ROUND_DISPLAY
       uint16_t *const lut_mirror = nullptr;
 #else
-      uint16_t *const lut_mirror = (full_bleed && y_hi >= y_lo) ? fb : nullptr;
+      uint16_t *const lut_mirror = (full_bleed && single_band_mirror && y_hi >= y_lo) ? fb : nullptr;
 #endif
       apply_ips_rgb565_lut_art_region(victim->px, ips_lut, victim, cx, src_w, src_h,
                                       is_standard, is_letterbox, apply_scrim, show_metadata,
@@ -2422,16 +2425,18 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   hit->last_use = use_seq;
 
   if (!mirrored_to_fb && y_hi >= y_lo) {
-    if (full_bleed && LATTER_ROUND_DISPLAY == 0) {
-      blit_psram_band_fast(fb, hit->px, y_lo, y_hi, true);
-    } else {
-      for (int y = y_lo; y <= y_hi; y++) {
-        const int len = hit->row_len[y];
-        if (len <= 0) continue;
-        const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(hit->row_x0[y]);
-        std::memcpy(fb + off, hit->px + off, static_cast<size_t>(len) * sizeof(uint16_t));
+    for_each_clip_y_band(raw_lo, raw_hi, [&](int by0, int by1) {
+      if (full_bleed && LATTER_ROUND_DISPLAY == 0) {
+        blit_psram_band_fast(fb, hit->px, by0, by1, true);
+      } else {
+        for (int y = by0; y <= by1; y++) {
+          const int len = hit->row_len[y];
+          if (len <= 0) continue;
+          const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(hit->row_x0[y]);
+          std::memcpy(fb + off, hit->px + off, static_cast<size_t>(len) * sizeof(uint16_t));
+        }
       }
-    }
+    });
   }
   frame_base_claim();
   backdrop_active() = true;

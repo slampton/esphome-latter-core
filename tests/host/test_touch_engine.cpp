@@ -688,9 +688,8 @@ void test_live_touch_engine_end_to_end_5geom() {
       render_active_page(fix.surf, fix.ctx);
     };
 
-    // Ambient mode (D-126): no MUSIC_ART_TAP, no transport yet, bottom-right menu circle + direct tap-to-seek lyrics active
+    // Ambient mode (D-126): no transport yet, bottom-right menu circle + direct tap-to-seek lyrics active
     render_lyrics_frame(13000U);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_ART_TAP) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) == nullptr);
     const HitRegion *hud_btn = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
     const HitRegion *lyric_hit = frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE);
@@ -805,7 +804,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(dismiss_x >= 0 && dismiss_y >= 0);
       const int scroll_before_dismiss = rs.music.lyrics.scroll_px;
       eng.on_touch_down(dismiss_x, dismiss_y, 13900U);
-      (void)frame_cadence().step_250ms(13920U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(13920U, false, false, "", 10000U);
       eng.on_touch_move(dismiss_x, dismiss_y + wobble_dy, 13935U);
       eng.on_touch_up(13960U);
       LATTER_CHECK(!rs.music.hud_active);
@@ -833,7 +832,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       const bool saved_ms_local = ms.is_local;
       const bool saved_ms_def = ms.is_default_speaker;
 
-      frame_cadence().reset();
+      reset_ui_cadence();
       touch_gesture() = TouchGestureState{};
       clear_remote_play_override();
       prefs.music_overlay_style = 0U;  // "Art Only"
@@ -851,8 +850,8 @@ void test_live_touch_engine_end_to_end_5geom() {
       rs.music.hud_timer = 20000U;
       ms.state = "paused";
       ms.playing = false;
-      (void)frame_cadence().step_250ms(20250U, false, false, "", 10000U);
-      (void)frame_cadence().step_250ms(45000U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(20250U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(45000U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
       LATTER_CHECK(rs.music.view == MusicView::LYRICS);
 
@@ -864,19 +863,19 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(!ao_lyr.opened);
       LATTER_CHECK(rs.music.view == MusicView::LYRICS);
       LATTER_CHECK(rs.music.hud_active);
-      (void)frame_cadence().step_250ms(45250U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(45250U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
-      (void)frame_cadence().step_250ms(51000U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(51000U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
-      (void)frame_cadence().step_250ms(51300U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(51300U, false, false, "", 10000U);
       LATTER_CHECK(!rs.music.hud_active);
 
       // (c) External playing -> paused while on ambient LYRICS edge-wakes HUD and keeps it up
       ms.state = "paused";
       ms.playing = false;
-      const auto wake_act = frame_cadence().step_250ms(51600U, false, false, "", 10000U);
+      const auto wake_act = step_ui_cadence_250ms(51600U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active && wake_act.schedule_disp_now);
-      (void)frame_cadence().step_250ms(70000U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(70000U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
 
       // (d) Now Playing paused with HUD up -> stays up past 6 s; resuming with music_auto_open==Lyrics
@@ -886,7 +885,7 @@ void test_live_touch_engine_end_to_end_5geom() {
       rs.music.clear_lyrics_auto_state();
       rs.music.hud_active = true;
       rs.music.hud_timer = 70000U;
-      (void)frame_cadence().step_250ms(90000U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(90000U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
       ms.state = "playing";
       ms.playing = true;
@@ -895,12 +894,12 @@ void test_live_touch_engine_end_to_end_5geom() {
       LATTER_CHECK(!ao_np.opened);
       LATTER_CHECK(rs.music.view == MusicView::NOW_PLAYING);
       LATTER_CHECK(rs.music.hud_active);
-      (void)frame_cadence().step_250ms(90250U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(90250U, false, false, "", 10000U);
       LATTER_CHECK(rs.music.hud_active);
-      (void)frame_cadence().step_250ms(96300U, false, false, "", 10000U);
+      (void)step_ui_cadence_250ms(96300U, false, false, "", 10000U);
       LATTER_CHECK(!rs.music.hud_active);
 
-      frame_cadence().reset();
+      reset_ui_cadence();
       touch_gesture() = TouchGestureState{};
       clear_remote_play_override();
       prefs.music_auto_open = saved_auto_open;
@@ -4273,12 +4272,13 @@ void test_phase3_multitouch_frame_and_pinch_suppression() {
     LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
     LATTER_CHECK(touch_gesture().pinch_cx == pcx && touch_gesture().pinch_cy == pcy + 10);
 
-    // Drop back to 1 finger without full lift -> stays suppressed (no spurious swipe or tap)
+    // Drop back to 1 finger without full lift -> continues multitouch pan session (no spurious swipe or tap)
     eng.on_touch_frame(make_frame(32100U, {
         {0U, static_cast<int16_t>(pcx - 60), static_cast<int16_t>(pcy + 10), true},
     }));
     LATTER_CHECK(!touch_gesture().pinch_active && touch_gesture().active_points == 1U);
-    LATTER_CHECK(touch_gesture().tap_cancelled && touch_gesture().swipe_committed);
+    LATTER_CHECK(touch_gesture().multitouch_session && touch_gesture().tap_cancelled &&
+                 !touch_gesture().swipe_committed);
 
     // Lift last finger -> clean idle, ZERO Play/Pause or RPC side effects
     eng.on_touch_frame(make_frame(32140U, {}));
@@ -4731,8 +4731,9 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
     reset_runtime_state();
   }
 
-  // 3. FrameHitTable::dropped_max tracks high-water overflow across frames
+  // 3. FrameHitTable::dropped_max tracks high-water overflow across frames (kMaxRegions == 192)
   {
+    static_assert(FrameHitTable::kMaxRegions == 192, "FrameHitTable::kMaxRegions must be 192");
     FrameHitTable ht{};
     ht.clear();
     for (int i = 0; i < FrameHitTable::kMaxRegions + 3; ++i) {
@@ -4741,6 +4742,91 @@ void test_settings_access_policy_remote_eviction_and_hit_overflow() {
     LATTER_CHECK(ht.dropped_count == 3U && ht.dropped_max == 3U);
     ht.clear();
     LATTER_CHECK(ht.dropped_count == 0U && ht.dropped_max == 3U);
+
+    // Composable (slot_idx, WidgetPart) hit registration & lookup
+    ht.add_rect(10, 10, 60, 40, WidgetId::PINNED_CARD_BASE, kHitTap, 3, 0, 3, WidgetPart::Primary);
+    ht.add_rect(14, 14, 18, 18, WidgetId::PINNED_CARD_BASE, kHitTap, 3, 0, 3, WidgetPart::Medallion);
+    ht.add_rect(36, 14, 18, 18, WidgetId::PINNED_CARD_BASE, kHitTap, 3, 0, 3, WidgetPart::Increment);
+    ht.add_rect(12, 34, 52, 12, WidgetId::PINNED_CARD_BASE, kHitTap | kHitHorizSlider, 3, 0, 3,
+                WidgetPart::Slider);
+    LATTER_CHECK(ht.find_by_slot_part(WidgetId::PINNED_CARD_BASE, 3, WidgetPart::Medallion) != nullptr);
+    LATTER_CHECK(ht.find_by_slot_part(WidgetId::PINNED_CARD_BASE, 3, WidgetPart::Increment) != nullptr);
+    LATTER_CHECK(ht.find_by_slot_part(WidgetId::PINNED_CARD_BASE, 3, WidgetPart::Slider) != nullptr);
+    LATTER_CHECK(ht.find_by_slot_part(WidgetId::PINNED_CARD_BASE, 4, WidgetPart::Medallion) == nullptr);
+  }
+
+  // 4. Horizontal slider thumb-capture arbitration (slider_capture_wid) & 2->1 finger pan continuation
+  {
+    reset_runtime_state();
+    reset_test_spies();
+    touch_gesture() = TouchGestureState{};
+    auto &rs = runtime_state();
+    auto &eng = touch_engine();
+
+    // (a) Horizontal slider capture prevents vertical finger drift from breaking slider drag or swiping
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::NOW_PLAYING;
+    rs.music.hud_active = true;
+    frame_hits().clear();
+    const int sl_cx = SCREEN_CX;
+    const int sl_cy = SCREEN_CY;
+    frame_hits().add_centered_rect(
+        sl_cx, sl_cy, 160, 28, WidgetId::MUSIC_SCRUB_BAR,
+        kHitTap | kHitHorizSlider, 0, 0, 0, WidgetPart::Slider);
+    eng.on_touch_down(sl_cx - 40, sl_cy, 70000U);
+    LATTER_CHECK(touch_gesture().slider_capture_wid == WidgetId::MUSIC_SCRUB_BAR);
+    eng.on_touch_move(sl_cx + 35, sl_cy + 45, 70030U);
+    LATTER_CHECK(touch_gesture().axis_lock == GestureAxisLock::Slider);
+    LATTER_CHECK(!touch_gesture().swipe_committed);
+    eng.on_touch_up(70060U);
+    LATTER_CHECK(touch_gesture().slider_capture_wid == 0U);
+
+    // (b) Persistent touch-ID 2->1 finger pan continuation (zero midpoint jump on finger lift!)
+    rs.nav.gui_page = PageId::HOME;
+    auto make_frame = [](uint32_t ts, std::initializer_list<TouchPointState> pts) {
+      TouchFrame f{};
+      f.ts_ms = ts;
+      for (const auto &pt : pts) {
+        if (f.count < TouchFrame::kMaxPoints) f.points[f.count++] = pt;
+      }
+      return f;
+    };
+    const int16_t pcx = static_cast<int16_t>(SCREEN_CX);
+    const int16_t pcy = static_cast<int16_t>(SCREEN_CY);
+    eng.on_touch_frame(make_frame(80000U, {
+        {0U, static_cast<int16_t>(pcx - 30), pcy, true},
+        {1U, static_cast<int16_t>(pcx + 30), pcy, true},
+    }));
+    // Spread 2x (dist 60 -> 120) + shift centroid (+10, +6)
+    eng.on_touch_frame(make_frame(80030U, {
+        {0U, static_cast<int16_t>(pcx - 50), static_cast<int16_t>(pcy + 6), true},
+        {1U, static_cast<int16_t>(pcx + 70), static_cast<int16_t>(pcy + 6), true},
+    }));
+    LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
+    LATTER_CHECK(touch_gesture().pinch_pan_dx == 10 && touch_gesture().pinch_pan_dy == 6);
+
+    // Lift finger 1 (2 -> 1 drop): zero midpoint jump on drop frame, scale & pan preserved!
+    eng.on_touch_frame(make_frame(80060U, {
+        {0U, static_cast<int16_t>(pcx - 50), static_cast<int16_t>(pcy + 6), true},
+    }));
+    LATTER_CHECK(touch_gesture().multitouch_session && touch_gesture().active_points == 1U);
+    LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
+    LATTER_CHECK(touch_gesture().pinch_pan_dx == 10 && touch_gesture().pinch_pan_dy == 6);
+
+    // Drag remaining finger 0 by (-24, +14) -> 1-finger pan shifts smoothly without resetting scale!
+    eng.on_touch_frame(make_frame(80090U, {
+        {0U, static_cast<int16_t>(pcx - 74), static_cast<int16_t>(pcy + 20), true},
+    }));
+    LATTER_CHECK(std::fabs(touch_gesture().pinch_scale - 2.0f) < 0.05f);
+    LATTER_CHECK(touch_gesture().pinch_pan_dx == -14 && touch_gesture().pinch_pan_dy == 20);
+    LATTER_CHECK(!touch_gesture().swipe_committed);
+
+    // Lift last finger (1 -> 0) -> ends multitouch session cleanly
+    eng.on_touch_frame(make_frame(80120U, {}));
+    LATTER_CHECK(!touch_gesture().multitouch_session && !touch_gesture().active);
+
+    touch_gesture() = TouchGestureState{};
+    reset_runtime_state();
   }
 }
 

@@ -160,7 +160,6 @@ inline void register_music_now_playing_hits(
     bool allow_speaker_picker = true) {
   if (takeover != latter_core::MusicTakeover::NONE) return;
   if (!show_metadata && !show_controls) {
-    ht.add_rect(0, 0, g.w, g.h, WidgetId::MUSIC_ART_TAP, kHitTap);
     return;
   }
   if (show_metadata) {
@@ -654,9 +653,31 @@ class TouchGestureEngine {
     blocks_drag_active_ = false;
     blocks_drag_stepped_ = false;
   }
+  void set_wheel_drag_dirty(bool v = true) noexcept { wheel_drag_dirty_ = v; }
+  void begin_blocks_drag(int x, int y) noexcept {
+    blocks_drag_x_ = x;
+    blocks_drag_y_ = y;
+    blocks_drag_active_ = true;
+    blocks_drag_stepped_ = false;
+  }
+  bool blocks_drag_stepped() const noexcept { return blocks_drag_stepped_; }
   void scrub_security_modals(bool schedule_redraw = false);
 
-  // Internal cross-TU helpers (implemented in touch_engine.cpp / touch_dispatch_*.cpp / showcase_engine.cpp)
+  // Navigation, shortcut & security action entry points shared with IApp modules
+  void launch_dock_app(int chosen_app, uint32_t now_ms) {
+    launch_dock_app_(chosen_app, latter_core::runtime_state(), rt_, now_ms);
+  }
+  bool return_from_shortcut_origin(uint32_t now_ms) {
+    return return_from_shortcut_origin_(latter_core::runtime_state(), rt_, now_ms);
+  }
+  void activate_shortcut_item(const latter_core::ShortcutItem &item,
+                              latter_core::ShortcutOrigin origin,
+                              uint32_t now_ms) {
+    activate_shortcut_item_(item, origin, latter_core::runtime_state(), rt_, now_ms);
+  }
+  static void execute_area_action() { do_execute_area_action_(); }
+
+  // Internal cross-TU helpers (implemented in touch_engine.cpp / touch_dispatch_nav.cpp / showcase_engine.cpp)
   void teardown_before_remote_nav_(latter_core::DeviceRuntimeState &rs, uint32_t now_ms, bool target_is_camera);
   bool execute_device_ui_command_impl_(std::string_view cmd, uint32_t now_ms, bool from_reel);
   bool try_commit_long_press_(uint32_t now_ms);
@@ -672,32 +693,14 @@ class TouchGestureEngine {
   bool gate_or_dispatch_doorbell_unlock(uint32_t now_ms);
 
   bool handle_tap_nav_and_takeovers_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  bool handle_tap_music_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  bool handle_tap_home_area_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  bool handle_tap_time_cal_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  bool handle_tap_system_tools_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  bool handle_tap_cameras_games_(int tx, int ty, uint32_t now_ms, const HitRegion *hit, uint16_t hit_wid);
-  static int fetch_music_browse_for_current_view_(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
-  static void do_fetch_area_browse_();
-  static void do_fetch_area_list_browse_();
   static bool open_entity_inspector_from_shortcut_(const latter_core::ShortcutItem &item,
                                                    latter_core::ShortcutOrigin origin,
                                                    latter_core::DeviceRuntimeState &rs,
                                                    const UiTouchRuntime &rt,
                                                    uint32_t now_ms);
-  static bool open_music_row_action_sheet_(int slot_idx, latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
-  static void do_music_toggle_mute_(const UiTouchRuntime &rt,
-                                    uint32_t now_ms, bool from_popover);
-  static int remote_key_for_widget_(uint16_t wid) noexcept;
-  static void do_remote_send_key_(int key_idx, int target_slot, bool long_press = false,
-                                  uint32_t now_override_ms = 0U);
-  static void do_remote_toggle_mute_(int act_slot, const UiTouchRuntime &rt,
-                                     uint32_t now_ms, bool from_popover);
 
  private:
   friend struct UiTouchRuntime;
-  friend void activate_music_peer_tab(latter_core::MusicView target, uint32_t now_ms, bool immediate_fetch);
-  friend void enter_music_drilldown(latter_core::MusicView tab, latter_core::MusicDrilldown drill, uint32_t now_ms);
 
   struct ScopedRemoteSessionSync {
     TouchGestureEngine &eng;
@@ -716,29 +719,6 @@ class TouchGestureEngine {
     }
   };
 
-  static uint32_t now_or_hal_ms_(uint32_t fallback_ms = 0U) noexcept {
-    const uint32_t h = latter_core::hal_millis_now();
-    return (h != 0U) ? h : fallback_ms;
-  }
-
-  static latter_core::PrefKey brightness_pref_key_for_kind_(
-      latter_core::ActiveBrightnessTargetKind kind) noexcept {
-    switch (kind) {
-      case latter_core::ActiveBrightnessTargetKind::DAY:     return latter_core::PrefKey::DAY_BRIGHTNESS;
-      case latter_core::ActiveBrightnessTargetKind::NIGHT:   return latter_core::PrefKey::NIGHT_BRIGHTNESS;
-      case latter_core::ActiveBrightnessTargetKind::BEDTIME: return latter_core::PrefKey::BEDTIME_BRIGHTNESS;
-      case latter_core::ActiveBrightnessTargetKind::MANUAL:
-      default:                                               return latter_core::PrefKey::MANUAL_BRIGHTNESS;
-    }
-  }
-
-  static int32_t resolve_touch_today_ymd_(const UiTouchRuntime &rt) noexcept {
-    if (rt.time_valid && rt.time_year >= 2020) {
-      return latter_core::make_ymd(rt.time_year, rt.time_month, rt.time_day);
-    }
-    return 20260101;
-  }
-
   static void scrub_pin_and_pending_(TouchGestureEngine &eng, latter_core::DeviceRuntimeState &rs,
                                      bool clear_feedback_and_shortcut = true);
   static bool allow_active_touch_down_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms);
@@ -746,12 +726,6 @@ class TouchGestureEngine {
   static void handle_quick_actions_release_(TouchGestureEngine &eng, uint32_t now_ms,
                                             const HitRegion *start_slider);
   static void handle_down_alert_overlay_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms);
-  static bool handle_down_cameras_games_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms,
-                                         uint16_t wid);
-  static bool handle_down_system_tools_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms,
-                                        const HitRegion *hit, uint16_t wid, uint32_t tkey);
-  static bool handle_down_time_cal_(TouchGestureEngine &eng, int tx, int ty, uint32_t now_ms,
-                                    const HitRegion *hit, uint16_t wid, uint32_t tkey);
 
   static void do_execute_area_action_();
   static void apply_optimistic_shortcut_feedback_(const std::string &entity_id,
@@ -779,34 +753,10 @@ class TouchGestureEngine {
   static bool return_from_shortcut_origin_(latter_core::DeviceRuntimeState &rs,
                                            const UiTouchRuntime &rt,
                                            uint32_t now_ms);
-  static void handle_home_activity_action_(const HomeActivityItem *items, int count, int item_idx,
-                                           bool quick_btn_tap, uint32_t now_ms,
-                                           latter_core::DeviceRuntimeState &rs,
-                                           latter_core::PersistedDevicePrefs &prefs,
-                                           const UiTouchRuntime &rt);
-  static void dispatch_music_play_item_(const std::string &media_id, const std::string &media_type,
-                                        const std::string &item_name, std::string_view enqueue,
-                                        bool radio_mode, latter_core::DeviceRuntimeState &rs,
-                                        uint32_t now_ms);
-  static std::string resolve_music_speaker_entity_(const latter_core::DeviceRuntimeState &rs);
-  static bool handle_music_back_step_(latter_core::DeviceRuntimeState &rs, const UiTouchRuntime &rt,
-                                      uint32_t now_ms);
-  static void do_music_step_volume_(int dir, const UiTouchRuntime &rt,
-                                    uint32_t now_ms, bool from_render_frame = false);
-  static void enter_home_hub_tab_(int target_tab, latter_core::DeviceRuntimeState &rs,
-                                  const UiTouchRuntime &rt, uint32_t now_ms);
-  static const HomeActivityItem *resolve_home_activities_(
-      uint32_t now_ms, const latter_core::DeviceRuntimeState &rs,
-      const latter_core::PersistedDevicePrefs &prefs,
-      const UiTouchRuntime &rt, int &out_count,
-      std::vector<HomeActivityItem> &fallback_buf);
-  static void do_remote_step_volume_(int dir, int act_slot, const UiTouchRuntime &rt,
-                                     uint32_t now_ms, bool from_render_frame = false);
 
   UiTouchRuntime rt_{};
   uint32_t last_touch_activity_ms_{0};
   uint32_t last_drag_sleep_rst_ms_{0};
-  uint32_t hud_just_woken_ms_{0};
   bool wheel_drag_dirty_{false};
   bool pending_doorbell_unlock_{false};
   int music_scroll_last_y_{0};

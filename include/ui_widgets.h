@@ -135,50 +135,19 @@ inline constexpr int inline_icon_px(int font_em_px = kAutoFonts.small) noexcept 
   return inline_icon_px_for(font_em_px);
 }
 
-void draw_icon_clock_solid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_hourglass(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_alarm_clock(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_stopwatch(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_shield_home(Rgb565Surface &it, int cx, int cy, int r, UiColor col,
-                           bool shadow = false, bool is_armed = true);
-void draw_icon_camera(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_speaker(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool waves = true,
-                       bool shadow = false, bool muted = false);
-void draw_icon_thermometer(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_lock(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_locked = true, bool shadow = false);
-void draw_icon_garage_door(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_open = false, bool shadow = false);
-void draw_icon_robot_vacuum(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_eighth_notes(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_calendar(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_cal_agenda(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_cal_day(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_cal_week(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_mic(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_lightbulb(Rgb565Surface &it, int cx, int cy, int r, UiColor col,
-                         bool shadow = false, bool is_on = true);
-void draw_icon_ceiling_fan(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_blinds_slats(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_open = false, bool shadow = false);
-void draw_icon_switch_pill(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool is_on = true, bool shadow = false);
-void draw_icon_sparkle(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_bento_grid(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_droplet(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_intercom_handset(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_bell(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_play_pause(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_hamburger(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_grid_2x2(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_carousel(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_chevron(Rgb565Surface &it, int cx, int cy, int r, bool is_right, UiColor col, bool shadow = false);
-void draw_icon_plus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_minus(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_forecast_chart(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_sun(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_crescent_moon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_wind(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow = false);
-void draw_icon_arrow_v(Rgb565Surface &it, int cx, int cy, int r, bool is_up, UiColor col, bool shadow = false);
 const char *route_icon_slug(latter_core::RouteId route) noexcept;
 void draw_route_icon(Rgb565Surface &it, latter_core::RouteId route, int cx, int cy, int r,
                      UiColor col, bool shadow = false);
+
+// Shared tabular clock & stopwatch digit measurement / rendering helpers
+void measure_tabular_font_metrics(UiFontView font, int &digit_w, int &colon_w,
+                                  int *out_dot_w = nullptr);
+int measure_tabular_width(const char *str, int digit_w, int colon_w,
+                          int dot_w = -1) noexcept;
+void draw_tabular_digits(Rgb565Surface &it, int x_left, int cy,
+                         UiFontView font, UiColor col, const char *str,
+                         int digit_w, int colon_w, int dot_w = -1,
+                         bool shadow = false, bool double_shadow = false);
 
 // ------------------------------------------------------------------------------
 // 4. Canonical Text, Stack Width & Functional Component Library (D-070)

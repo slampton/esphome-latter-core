@@ -41,10 +41,10 @@ enum class ShortcutAccent : uint8_t {
 struct ShortcutItem {
   ShortcutKind kind = ShortcutKind::ROUTE;
   RouteId route_id = RouteId::NONE;
-  std::string target = "";
-  std::string action = "";
-  std::string label = "";
-  std::string icon = "";   // empty = native bespoke glyph (for ROUTE), or "mdi:<slug>"
+  PsramString target = "";
+  PsramString action = "";
+  PsramString label = "";
+  PsramString icon = "";   // empty = native bespoke glyph (for ROUTE), or "mdi:<slug>"
   bool confirm = false;
   int8_t state = -1;       // -1 = stateless/route, 0 = off/closed/locked, 1 = on/open/unlocked, 2 = unavailable
   ShortcutBadgeStyle badge_style = ShortcutBadgeStyle::GLASS;
@@ -55,7 +55,7 @@ struct ShortcutItem {
   uint8_t col_span = 1;    // 1..4 column span
   uint8_t row_span = 1;    // 1..3 row span
   int8_t page_target = -1; // 0..31 when kind == ShortcutKind::PAGE
-  std::string value_text = "";  // Optional live formatted readout (up to 24 UTF-8 bytes)
+  PsramString value_text = "";  // Optional live formatted readout (up to 24 UTF-8 bytes)
   uint32_t custom_accent_rgb = 0U;  // 0x00RRGGBB when accent == ShortcutAccent::CUSTOM
 };
 
@@ -73,7 +73,10 @@ inline constexpr bool is_inspectable_shortcut_entity(std::string_view target) no
 
 struct PinnedPageTitle {
   uint8_t page = 0;
-  std::string title = "";
+  PsramString title = "";
+
+  PinnedPageTitle() = default;
+  PinnedPageTitle(uint8_t pg, std::string_view ti) : page(pg), title(ti) {}
 };
 
 struct ShortcutsState {
@@ -85,18 +88,18 @@ struct ShortcutsState {
   bool dock_configured = false;
   bool live_received = false;
   uint16_t cold_pinned_total = 0;
-  std::vector<ShortcutItem> dock_items{};
-  std::vector<ShortcutItem> pinned_items{};
-  std::vector<PinnedPageTitle> pinned_page_titles{};
+  PsramVector<ShortcutItem> dock_items{};
+  PsramVector<ShortcutItem> pinned_items{};
+  PsramVector<PinnedPageTitle> pinned_page_titles{};
   // Multi-chunk assembly buffer (commits atomically when chunk_index + 1 == chunk_count)
   uint32_t staging_epoch = 0;
   uint32_t staging_rev = 0;
   uint16_t staging_chunk_count = 0;
   uint16_t staging_next_chunk = 0;
   uint16_t staging_pinned_total = 0;
-  std::vector<ShortcutItem> staging_dock_items{};
-  std::vector<ShortcutItem> staging_pinned_items{};
-  std::vector<PinnedPageTitle> staged_pinned_page_titles{};
+  PsramVector<ShortcutItem> staging_dock_items{};
+  PsramVector<ShortcutItem> staging_pinned_items{};
+  PsramVector<PinnedPageTitle> staged_pinned_page_titles{};
 
   void clear() {
     *this = ShortcutsState{};
@@ -184,9 +187,18 @@ inline constexpr bool is_route_supported_on_board(RouteId id) noexcept {
 
 bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item);
 void append_shortcut_records_blob(std::string_view blob,
-                                  std::vector<ShortcutItem> &dst,
+                                  PsramVector<ShortcutItem> &dst,
                                   size_t max_total,
                                   bool is_pinned_list);
+inline void append_shortcut_records_blob(std::string_view blob,
+                                         std::vector<ShortcutItem> &dst,
+                                         size_t max_total,
+                                         bool is_pinned_list) {
+  PsramVector<ShortcutItem> tmp;
+  tmp.assign(dst.begin(), dst.end());
+  append_shortcut_records_blob(blob, tmp, max_total, is_pinned_list);
+  dst.assign(tmp.begin(), tmp.end());
+}
 bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st = shortcuts_state());
 void build_shortcut_confirm_copy(const ShortcutItem &item,
                                  std::string &out_title,
@@ -244,7 +256,7 @@ inline uint32_t compute_shortcuts_ui_sig(const ShortcutsState &st = shortcuts_st
 inline constexpr int kMaxEffectiveDockItems = 25;
 
 inline ShortcutItem *dock_items_scratch() {
-  static std::vector<ShortcutItem> s_buf(static_cast<size_t>(kMaxEffectiveDockItems));
+  static PsramVector<ShortcutItem> s_buf(static_cast<size_t>(kMaxEffectiveDockItems));
   return s_buf.data();
 }
 

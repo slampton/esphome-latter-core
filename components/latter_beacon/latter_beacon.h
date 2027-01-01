@@ -10,6 +10,7 @@
 #include "esphome/core/component.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -19,8 +20,22 @@
 
 namespace esphome::latter_beacon {
 
+// Compact fixed-size entry for raw-HCI passive iBeacon observation (< 512 B total budget, zero heap).
+struct ObservedIBeacon {
+  uint16_t major{0};
+  uint16_t minor{0};
+  int8_t rssi{-127};
+  int8_t rssi_ema{-127};
+  int8_t measured_power{-59};
+  uint8_t hit_count{0};
+  uint32_t last_seen_ms{0};
+};
+static_assert(sizeof(ObservedIBeacon) <= 16U, "ObservedIBeacon must stay <= 16 B");
+
 class LatterBeacon : public Component {
  public:
+  static constexpr size_t kMaxObservedBeacons = 8U;
+
   explicit LatterBeacon(const std::array<uint8_t, 16> &uuid) : uuid_(uuid) {}
 
   void setup() override;
@@ -66,6 +81,20 @@ class LatterBeacon : public Component {
   /// Format the active 128-bit iBeacon UUID into a NUL-terminated uppercase canonical UUID string (`36` chars + NUL).
   void format_uuid_cstr(char out[37]) const;
 
+  // --- Stationary Anchor Raw-HCI Passive iBeacon Observer Seam (0x200B / 0x200C / 0x3E:0x02) ---
+  /// Enable or disable low-duty passive BLE scanning for iBeacons matching `uuid_` (zero NimBLE/Bluedroid stack).
+  void set_passive_scan_enabled(bool enabled, uint16_t window_ms = 30U, uint16_t interval_ms = 300U);
+  bool is_passive_scan_wanted() const noexcept { return this->scan_wanted_; }
+  bool is_passive_scan_active() const noexcept { return this->scan_enabled_; }
+  /// Drain any pending lock-free VHCI/esp_hosted advertising reports into the bounded 8-entry observer table.
+  size_t harvest_scan_reports(uint32_t now_ms = 0U) noexcept;
+  /// Evict observed iBeacons older than `max_age_ms` and return remaining entry count.
+  size_t prune_stale_observed(uint32_t now_ms, uint32_t max_age_ms = 15000U) noexcept;
+  void clear_observed() noexcept;
+  size_t observed_count() noexcept;
+  const ObservedIBeacon *observed_beacons() noexcept;
+  const ObservedIBeacon *strongest_observed(uint32_t now_ms = 0U, uint32_t max_age_ms = 15000U) noexcept;
+
  protected:
   // Transport (one implementation per build).
   int transport_up_();
@@ -75,6 +104,9 @@ class LatterBeacon : public Component {
 
   bool send_step_(uint8_t step);
   bool send_adv_enable_(bool enable, uint32_t now_ms);
+  bool send_scan_params_(uint32_t now_ms);
+  bool send_scan_enable_(bool enable, uint32_t now_ms);
+  void publish_scan_filter_uuid_() const noexcept;
   bool harvest_cmd_complete_();
   void fail_(const char *what, int err);
   void stop_(const char *log_what);
@@ -109,6 +141,15 @@ class LatterBeacon : public Component {
   bool wake_burst_active_{false};
   bool relax_params_pending_{false};
   bool burst_timer_armed_{false};
+
+  bool reset_done_{false};
+  bool scan_wanted_{false};
+  bool scan_enabled_{false};
+  bool scan_params_dirty_{false};
+  uint16_t scan_window_ms_{30U};
+  uint16_t scan_interval_ms_{300U};
+  uint8_t observed_count_{0U};
+  std::array<ObservedIBeacon, kMaxObservedBeacons> observed_{};
 };
 
 }  // namespace esphome::latter_beacon

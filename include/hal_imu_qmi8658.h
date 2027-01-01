@@ -14,7 +14,7 @@
 #include "esphome/components/i2c/i2c_bus.h"
 #endif
 
-#include "hal/hal_registry.h"
+#include "hal/hal_drivers.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 #include "state/device_runtime_state.h"

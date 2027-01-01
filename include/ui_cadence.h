@@ -15,58 +15,6 @@
 
 namespace latter_ui {
 
-struct Cadence20msInputs {
-  uint32_t now_ms = 0U;
-  bool panel_on = true;
-  int display_power_state = 0;
-  int gui_page = 1;
-  int home_subpage = 0;
-  int active_game = 0;
-  bool game_anim_active = true;
-  bool game_sfx_enabled = true;
-  int pending_game_sfx = 0;
-  bool tools_anim_active = false;
-  bool time_anim_active = false;
-  bool clock_smooth_sweep = false;
-  bool interactive_slide = false;
-  bool dock_anim_active = false;
-  int dock_y0 = 0;
-  int dock_y1 = 0;
-  bool find_my_active = false;
-  bool ringing_or_critical = false;
-  bool va_visible = false;
-  bool va_running = false;
-  bool tts_received = false;
-  bool tts_audio_active = false;
-  bool touch_active = false;
-  bool menu_scroll_active = false;
-  bool mww_running = false;
-  bool is_chip_p4 = false;
-  bool is_dsi_panel = false;
-  bool speaker_audio_busy = false;
-  bool render_in_flight = false;
-  uint32_t last_ambient_ms = 0U;
-  uint32_t last_disp_end_ms = 0U;
-  bool weather_step_pending = false;
-  bool sky_enabled = false;
-  bool sky_stepping = false;
-  bool sky_fast_motion = true;
-  bool sky_is_fog = false;
-  bool sim_just_changed = false;
-  float motion_mag = 0.0f;
-  uint32_t home_rotate_due_ms = 0U;
-  uint32_t rotate_period_ms = 8000U;
-  uint32_t pause_exp_due_ms = 0U;
-  bool has_act_band = false;
-  int act_y0 = 0;
-  int act_y1 = 0;
-  bool greet_fading = false;
-  bool act_sliding = false;
-  bool act_fade_settle = false;
-  bool video_stream_active = false;
-  bool overlay_occludes_page = false;
-};
-
 struct Cadence20msActions {
   bool enable_game_audio_path = false;
   int play_game_sfx_id = 0;
@@ -88,40 +36,6 @@ struct Cadence20msActions {
   bool anim_driving_disp = false;
 };
 
-struct Cadence250msInputs {
-  uint32_t now_ms = 0U;
-  int display_power_state = 0;
-  bool is_hibernating = false;
-  int gui_page = 1;
-  int home_subpage = 0;
-  int system_menu_mode = 0;
-  int active_game = 0;
-  bool game_anim_due = true;
-  uint8_t activity_mask = 0U;
-  uint32_t rotate_period_ms = 8000U;
-  uint32_t home_rotate_due_ms = 0U;
-  uint32_t pause_exp_due_ms = 0U;
-  bool has_act_band = false;
-  int act_y0 = 0;
-  int act_y1 = 0;
-  bool sky_canvas_active = false;
-  float motion_mag = 0.0f;
-  bool anim_poller_running = false;
-  bool sky_motion_due = false;
-  bool greet_fade_due = false;
-  bool tool_anim_due = false;
-  bool time_anim_due = false;
-  bool clock_sweep_due = false;
-  bool va_busy = false;
-  bool alert_or_critical_busy = false;
-  bool home_overlay_motion_due = false;
-  bool nav_scroll_or_sim_dirty = false;
-  bool pending_wallpaper_fetch = false;
-  bool video_stream_active = false;
-  bool overlay_occludes_page = false;
-  std::string_view latest_fw_version{};
-};
-
 struct Cadence250msActions {
   bool ensure_anim_poller = false;
   bool schedule_disp_now = false;
@@ -133,25 +47,6 @@ struct Cadence250msActions {
   bool bump_user_touch_ms = false;
   bool fetch_wallpaper = false;
   bool fw_version_changed = false;
-};
-
-struct CadenceScreensaverInputs {
-  uint32_t now_ms = 0U;
-  int display_power_state = 0;
-  bool is_hibernating = false;
-  bool va_visible = false;
-  bool wake_word_verifying = false;
-  std::string_view screensaver_style{};
-  bool clock_face_anim = false;
-  bool usb_or_stationary = true;
-  bool speaker_audio_busy = false;
-  bool alert_ringing = false;
-  bool mww_running = false;
-  bool is_chip_p4 = false;
-  bool render_in_flight = false;
-  bool weather_step_pending = false;
-  uint32_t last_ambient_ms = 0U;
-  uint32_t last_disp_end_ms = 0U;
 };
 
 struct CadenceScreensaverActions {
@@ -332,94 +227,69 @@ inline bool is_weather_step_pending(uint32_t now_ms) noexcept {
   return due != 0U && static_cast<int32_t>(due + 24U - now_ms) > 0;
 }
 
-class FrameCadenceController {
- public:
-  static constexpr uint32_t interactive_gap_for(bool is_chip_p4, bool mww_running) noexcept {
-    return is_chip_p4 ? 36U : (mww_running ? 54U : 36U);
+inline constexpr uint32_t interactive_frame_gap_for(bool is_chip_p4, bool mww_running) noexcept {
+  return is_chip_p4 ? 36U : (mww_running ? 54U : 36U);
+}
+
+inline constexpr uint32_t va_frame_gap_for(bool is_chip_p4, bool speaking_audio) noexcept {
+  return is_chip_p4 ? (speaking_audio ? 38U : 34U) : (speaking_audio ? 94U : 54U);
+}
+
+inline constexpr uint32_t screensaver_frame_gap_for(bool is_chip_p4,
+                                                    bool usb_or_stationary,
+                                                    bool speaker_audio_busy,
+                                                    bool alert_ringing) noexcept {
+  if (alert_ringing) return 120U;
+  if (speaker_audio_busy) return 74U;
+  if (!usb_or_stationary) return 94U;
+  return is_chip_p4 ? 38U : 54U;
+}
+
+inline constexpr bool screensaver_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
+                                             uint32_t last_disp_end_ms, bool render_in_flight,
+                                             bool is_chip_p4, bool usb_or_stationary,
+                                             bool speaker_audio_busy, bool va_busy,
+                                             bool alert_busy, bool mww_running) noexcept {
+  if (va_busy || render_in_flight) return false;
+  uint32_t min_post_idle = 18U;
+  uint32_t min_period = screensaver_frame_gap_for(
+      is_chip_p4, usb_or_stationary, speaker_audio_busy, alert_busy);
+  if (is_chip_p4) {
+    min_post_idle = speaker_audio_busy ? 26U : 20U;
+  } else {
+    min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 18U);
+    if (speaker_audio_busy && min_period < 74U) min_period = 74U;
   }
+  if (now_ms - last_disp_end_ms < min_post_idle) return false;
+  return (now_ms - last_ambient_ms >= min_period);
+}
 
-  static constexpr uint32_t va_frame_gap_for(bool is_chip_p4, bool speaking_audio) noexcept {
-    return is_chip_p4 ? (speaking_audio ? 38U : 34U) : (speaking_audio ? 94U : 54U);
-  }
+inline constexpr bool ambient_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
+                                         uint32_t last_disp_end_ms, bool render_in_flight,
+                                         bool is_chip_p4, bool speaker_audio_busy,
+                                         bool va_busy, bool alert_busy,
+                                         bool mww_running,
+                                         bool is_dsi_panel = false) noexcept {
+  if (va_busy || render_in_flight) return false;
+  const uint32_t min_post_idle = compute_weather_post_idle_ms(
+      is_chip_p4, is_dsi_panel, speaker_audio_busy, mww_running, 0U);
+  const uint32_t min_period = ambient_frame_gap_for(
+      is_chip_p4, is_dsi_panel, speaker_audio_busy, va_busy, alert_busy,
+      !speaker_audio_busy && !is_chip_p4 && mww_running);
+  if (now_ms - last_disp_end_ms < min_post_idle) return false;
+  return (now_ms - last_ambient_ms >= min_period);
+}
 
-  static constexpr uint32_t screensaver_frame_gap_for(bool is_chip_p4,
-                                                      bool usb_or_stationary,
-                                                      bool speaker_audio_busy,
-                                                      bool alert_ringing) noexcept {
-    if (alert_ringing) return 120U;
-    if (speaker_audio_busy) return 74U;
-    if (!usb_or_stationary) return 94U;
-    return is_chip_p4 ? 38U : 54U;
-  }
-
-  static constexpr bool screensaver_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
-                                               uint32_t last_disp_end_ms, bool render_in_flight,
-                                               bool is_chip_p4, bool usb_or_stationary,
-                                               bool speaker_audio_busy, bool va_busy,
-                                               bool alert_busy, bool mww_running) noexcept {
-    if (va_busy || render_in_flight) return false;
-    uint32_t min_post_idle = 18U;
-    uint32_t min_period = screensaver_frame_gap_for(
-        is_chip_p4, usb_or_stationary, speaker_audio_busy, alert_busy);
-    if (is_chip_p4) {
-      min_post_idle = speaker_audio_busy ? 26U : 20U;
-    } else {
-      min_post_idle = speaker_audio_busy ? 32U : (mww_running ? 20U : 18U);
-      if (speaker_audio_busy && min_period < 74U) min_period = 74U;
-    }
-    if (now_ms - last_disp_end_ms < min_post_idle) return false;
-    return (now_ms - last_ambient_ms >= min_period);
-  }
-
-  static constexpr bool ambient_step_ready(uint32_t now_ms, uint32_t last_ambient_ms,
-                                           uint32_t last_disp_end_ms, bool render_in_flight,
-                                           bool is_chip_p4, bool speaker_audio_busy,
-                                           bool va_busy, bool alert_busy,
-                                           bool mww_running,
-                                           bool is_dsi_panel = false) noexcept {
-    if (va_busy || render_in_flight) return false;
-    const uint32_t min_post_idle = compute_weather_post_idle_ms(
-        is_chip_p4, is_dsi_panel, speaker_audio_busy, mww_running, 0U);
-    const uint32_t min_period = ambient_frame_gap_for(
-        is_chip_p4, is_dsi_panel, speaker_audio_busy, va_busy, alert_busy,
-        !speaker_audio_busy && !is_chip_p4 && mww_running);
-    if (now_ms - last_disp_end_ms < min_post_idle) return false;
-    return (now_ms - last_ambient_ms >= min_period);
-  }
-
-  void reset();
-  Cadence20msActions evaluate_20ms(const Cadence20msInputs &in);
-  Cadence250msActions evaluate_250ms(const Cadence250msInputs &in);
-  CadenceScreensaverActions evaluate_screensaver_20ms(const CadenceScreensaverInputs &in) const;
-
-  Cadence20msActions step_20ms(uint32_t now_ms, bool panel_on, bool wallpaper_loaded,
-                               bool mww_running, bool va_running, bool tts_audio_active,
-                               bool speaker_audio_busy, uint32_t rotate_period_ms);
-  Cadence250msActions step_250ms(uint32_t now_ms, bool wallpaper_loaded, bool va_running,
-                                 std::string_view latest_fw_version, uint32_t rotate_period_ms);
-  CadenceScreensaverActions step_screensaver_20ms(uint32_t now_ms, bool speaker_audio_busy,
-                                                  bool mww_running) const;
-
- private:
-  int prev_audio_game_ = 0;
-  uint32_t last_va_anim_ms_ = 0U;
-  bool prev_tts_active_ = false;
-  bool prev_pause_exp_pending_20ms_ = false;
-  uint32_t last_cond_eval_ms_ = 0U;
-  bool last_sky_enabled_ = false;
-  bool cached_has_motion_ = false;
-  bool cached_has_fast_motion_ = false;
-  bool cached_sky_is_fog_ = false;
-  uint8_t idle_anim_ticks_ = 0U;
-
-  uint32_t prev_home_slot_ = 0U;
-  bool prev_pause_exp_pending_250ms_ = false;
-  bool prev_music_playing_250ms_ = false;
-  int prev_disp_pwr_ = -1;
-  std::string prev_fw_ver_{};
-};
-
-FrameCadenceController &frame_cadence();
+void reset_ui_cadence() noexcept;
+Cadence20msActions step_ui_cadence_20ms(
+    uint32_t now_ms, bool panel_on, bool wallpaper_loaded,
+    bool mww_running, bool va_running, bool tts_audio_active,
+    bool speaker_audio_busy, uint32_t rotate_period_ms);
+Cadence250msActions step_ui_cadence_250ms(
+    uint32_t now_ms, bool wallpaper_loaded, bool va_running,
+    std::string_view latest_fw_version, uint32_t rotate_period_ms);
+CadenceScreensaverActions step_ui_cadence_screensaver_20ms(
+    uint32_t now_ms, bool speaker_audio_busy, bool mww_running) noexcept;
 
 struct MusicHudAutoFadeResult {
   bool changed{false};

@@ -9,7 +9,7 @@
 //     `edge_count`) is written in IRAM GPIO ISR context and consumed on the main
 //     ESPHome loop(); `wake_isr_fn` is bound before attaching the interrupt.
 //   - Main-loop only: `LatterTouchscreen` methods, `TouchHalTelemetry`, and
-//     `hal_registry().touch()` / `touch_wake_bridge()`.
+//     `hal_touch()` / `touch_wake_bridge()`.
 // ------------------------------------------------------------------------------
 // Unifies FocalTech (FT6336 / FT3168), Goodix (GT911), and Hynitron (CST9217 /
 // CST816S) capacitive touch controllers behind one deterministic multi-touch
@@ -35,7 +35,7 @@
 #include <esp_attr.h>
 #endif
 
-#include "hal/hal_registry.h"
+#include "hal/hal_drivers.h"
 #include "latter_touch_types.h"
 
 namespace latter_core {
@@ -540,23 +540,22 @@ static_assert(sizeof(LatterTouchIrqStore::wake_isr_fn) <= 4U,
 #endif
 
 class LatterTouchscreen : public ::esphome::touchscreen::Touchscreen,
-                          public ::esphome::i2c::I2CDevice,
-                          public hal::ITouchDriver {
+                          public ::esphome::i2c::I2CDevice {
  public:
   void set_protocol(TouchHalProtocol proto);
   void set_interrupt_pin(::esphome::InternalGPIOPin *pin) { this->interrupt_pin_ = pin; }
   void set_reset_pin(::esphome::GPIOPin *pin) { this->reset_pin_ = pin; }
   void set_active_poll_ms(uint16_t ms);
 
-  // hal::ITouchDriver implementation
-  const char *name() const noexcept override { return touch_hal_protocol_name(this->protocol_); }
-  uint8_t max_points() const noexcept override { return touch_protocol_max_points(this->protocol_); }
-  bool is_ready() const noexcept override { return this->setup_complete_ && !this->is_failed(); }
-  void pump() noexcept override { this->pump_from_host(); }
-  void set_sleep_mode(bool sleep) noexcept override;
-  void recover_if_failed(uint32_t now_ms) noexcept override;
-  void prepare_for_restart() noexcept override;
-  TouchFrame last_frame() const noexcept override { return this->last_frame_; }
+  // hal::TouchDriver concept interface (zero virtual indirection)
+  const char *name() const noexcept { return touch_hal_protocol_name(this->protocol_); }
+  uint8_t max_points() const noexcept { return touch_protocol_max_points(this->protocol_); }
+  bool is_ready() const noexcept { return this->setup_complete_ && !this->is_failed(); }
+  void pump() noexcept { this->pump_from_host(); }
+  void set_sleep_mode(bool sleep) noexcept;
+  void recover_if_failed(uint32_t now_ms) noexcept;
+  void prepare_for_restart() noexcept;
+  TouchFrame last_frame() const noexcept { return this->last_frame_; }
 
   float get_setup_priority() const override;
   void setup() override;

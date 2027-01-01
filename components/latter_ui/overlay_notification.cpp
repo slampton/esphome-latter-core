@@ -274,7 +274,7 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   items[n++] = {dis_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)};
   const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true, kVStackOpticalTopPct);
 
-  ui::draw_icon_bell(it, cx, vs.cy[0], icon_r, accent_c, true);
+  render_mdi_icon(it, "mdi:bell-ring", cx, vs.cy[0], std::max(12, 2 * icon_r), accent_c, true, "mdi:bell-ring");
   ui::shadow_print(it, cx, vs.cy[1], ctx.font_date, st.col_white, UiTextAlign::CENTER, fit_title.c_str());
 
   if (l1_idx >= 0) {

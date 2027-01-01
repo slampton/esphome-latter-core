@@ -1,6 +1,9 @@
 #include "hal_imu_qmi8658.h"
 #include "hal_sleep_pm.h"
 #include "latter_runtime_iface.h"
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST)
+#include "latter_runtime.h"
+#endif
 
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
@@ -166,109 +169,108 @@ void hal_imu_qmi8658_hibernate(esphome::i2c::I2CBus *bus) {
 #endif
 }
 
-namespace {
-#if LATTER_DRV_IMU_QMI8658
-class Qmi8658ImuDriver final : public hal::IImuDriver {
- public:
-  void bind(esphome::i2c::I2CBus *bus, void *poller_ctx,
-            ImuPollerStartFn start_fn, ImuPollerStopFn stop_fn,
-            ImuPollerSetIntervalFn set_interval_fn) noexcept {
-    bus_ = bus;
-    poller_ctx_ = poller_ctx;
-    start_fn_ = start_fn;
-    stop_fn_ = stop_fn;
-    set_interval_fn_ = set_interval_fn;
-    last_mode_ = -1;
-    last_imu_ms_ = 100U;
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && LATTER_DRV_IMU_QMI8658
+namespace hal {
+
+void Qmi8658ImuDriver::bind(esphome::i2c::I2CBus *bus, void *poller_ctx,
+                            ImuPollerStartHookFn start_fn, ImuPollerStopHookFn stop_fn,
+                            ImuPollerIntervalHookFn set_interval_fn) noexcept {
+  bus_ = bus;
+  poller_ctx_ = poller_ctx;
+  start_fn_ = start_fn;
+  stop_fn_ = stop_fn;
+  set_interval_fn_ = set_interval_fn;
+  last_mode_ = -1;
+  last_imu_ms_ = 100U;
+}
+
+void Qmi8658ImuDriver::set_power_mode(ImuPowerMode mode, uint32_t now_ms,
+                                      bool speaker_enabled) noexcept {
+  if (bus_ == nullptr) return;
+  if (mode == ImuPowerMode::WakeOnMotion && imu_wom_in_backoff(now_ms)) {
+    mode = ImuPowerMode::AccelOnly;
   }
-
-  const char *name() const noexcept override { return "qmi8658"; }
-  bool present() const noexcept override { return bus_ != nullptr; }
-
-  void set_power_mode(ImuPowerMode mode, uint32_t now_ms, bool speaker_enabled) noexcept override {
-    if (bus_ == nullptr) return;
-    if (mode == ImuPowerMode::WakeOnMotion && imu_wom_in_backoff(now_ms)) {
-      mode = ImuPowerMode::AccelOnly;
+  const bool polled = (mode == ImuPowerMode::AccelOnly || mode == ImuPowerMode::AccelAndGyro);
+  const uint32_t want_imu_ms = (polled && imu_wom_qualifying(now_ms)) ? 50U : 100U;
+  if (polled && want_imu_ms != last_imu_ms_) {
+    last_imu_ms_ = want_imu_ms;
+    if (set_interval_fn_ != nullptr) set_interval_fn_(poller_ctx_, want_imu_ms);
+    if (static_cast<int>(mode) == last_mode_ && start_fn_ != nullptr) {
+      start_fn_(poller_ctx_);
     }
-    const bool polled = (mode == ImuPowerMode::AccelOnly || mode == ImuPowerMode::AccelAndGyro);
-    const uint32_t want_imu_ms = (polled && imu_wom_qualifying(now_ms)) ? 50U : 100U;
-    if (polled && want_imu_ms != last_imu_ms_) {
+  }
+  if (static_cast<int>(mode) == last_mode_) return;
+  auto &rs = runtime_state();
+  if (mode == ImuPowerMode::WakeOnMotion) {
+    rs.hw_motion_mag = 0.0f;
+    if (stop_fn_ != nullptr) stop_fn_(poller_ctx_);
+    if (auto *rt = global_latter_runtime_ptr(); rt != nullptr) {
+      rt->on_motion_poller_changed(false);
+    }
+    float thresh = get_pickup_motion_threshold(false);
+    if (speaker_enabled && thresh < 0.22f) thresh = 0.22f;
+    if (hal_imu_wom_enter(bus_, imu_wom_threshold_mg(thresh))) {
+      last_mode_ = static_cast<int>(ImuPowerMode::WakeOnMotion);
+      return;
+    }
+    mode = ImuPowerMode::AccelOnly;
+  }
+  hal_imu_wom_exit(bus_);
+  if (mode != ImuPowerMode::Off) {
+    if (want_imu_ms != last_imu_ms_) {
       last_imu_ms_ = want_imu_ms;
       if (set_interval_fn_ != nullptr) set_interval_fn_(poller_ctx_, want_imu_ms);
-      if (static_cast<int>(mode) == last_mode_ && start_fn_ != nullptr) {
-        start_fn_(poller_ctx_);
-      }
     }
-    if (static_cast<int>(mode) == last_mode_) return;
-    auto &rs = runtime_state();
-    if (mode == ImuPowerMode::WakeOnMotion) {
-      rs.hw_motion_mag = 0.0f;
-      if (stop_fn_ != nullptr) stop_fn_(poller_ctx_);
-      latter_runtime().on_motion_poller_changed(false);
-      float thresh = get_pickup_motion_threshold(false);
-      if (speaker_enabled && thresh < 0.22f) thresh = 0.22f;
-      if (hal_imu_wom_enter(bus_, imu_wom_threshold_mg(thresh))) {
-        last_mode_ = static_cast<int>(ImuPowerMode::WakeOnMotion);
-        return;
-      }
-      mode = ImuPowerMode::AccelOnly;
+    if (start_fn_ != nullptr) start_fn_(poller_ctx_);
+    if (auto *rt = global_latter_runtime_ptr(); rt != nullptr) {
+      rt->on_motion_poller_changed(true);
     }
-    hal_imu_wom_exit(bus_);
-    if (mode != ImuPowerMode::Off) {
-      if (want_imu_ms != last_imu_ms_) {
-        last_imu_ms_ = want_imu_ms;
-        if (set_interval_fn_ != nullptr) set_interval_fn_(poller_ctx_, want_imu_ms);
-      }
-      if (start_fn_ != nullptr) start_fn_(poller_ctx_);
-      latter_runtime().on_motion_poller_changed(true);
-    } else {
-      rs.hw_motion_mag = 0.0f;
-      if (stop_fn_ != nullptr) stop_fn_(poller_ctx_);
-      latter_runtime().on_motion_poller_changed(false);
-    }
-    const uint8_t ctrl7 = qmi8658_ctrl7_for_power_mode(mode);
-    if (qmi8658_wom::wr(bus_, qmi8658_wom::kCtrl7, ctrl7)) {
-      last_mode_ = static_cast<int>(mode);
+  } else {
+    rs.hw_motion_mag = 0.0f;
+    if (stop_fn_ != nullptr) stop_fn_(poller_ctx_);
+    if (auto *rt = global_latter_runtime_ptr(); rt != nullptr) {
+      rt->on_motion_poller_changed(false);
     }
   }
-
-  bool on_wom_interrupt(uint32_t now_ms) noexcept override {
-    if (bus_ == nullptr || !imu_wom().armed) return false;
-    if (!hal_imu_wom_event(bus_)) return false;
-    auto &wom = imu_wom();
-    wom.events++;
-    hal::hal_power_sleep().note_imu(wom.armed, wom.events);
-    // Poll orientation at 50 ms for a short window so RaiseToWakeDetector confirms fast pickups (< 200 ms).
-    wom.qualify_until_ms = (now_ms + 2500U) | 1U;
-    LATTER_PROF_LOGI("[PROF:IMU] wom=event n=%u", static_cast<unsigned>(wom.events));
-    set_power_mode(ImuPowerMode::AccelOnly, now_ms, latter_runtime().is_speaker_enabled());
-    latter_runtime().on_imu_wom_wake(now_ms);
-    return true;
+  const uint8_t ctrl7 = qmi8658_ctrl7_for_power_mode(mode);
+  if (qmi8658_wom::wr(bus_, qmi8658_wom::kCtrl7, ctrl7)) {
+    last_mode_ = static_cast<int>(mode);
   }
+}
 
-  void hibernate() noexcept override {
-    hal_imu_qmi8658_hibernate(bus_);
+bool Qmi8658ImuDriver::on_wom_interrupt(uint32_t now_ms) noexcept {
+  if (bus_ == nullptr || !imu_wom().armed) return false;
+  if (!hal_imu_wom_event(bus_)) return false;
+  auto &wom = imu_wom();
+  wom.events++;
+  hal::hal_power_sleep().note_imu(wom.armed, wom.events);
+  // Poll orientation at 50 ms for a short window so RaiseToWakeDetector confirms fast pickups (< 200 ms).
+  wom.qualify_until_ms = (now_ms + 2500U) | 1U;
+  LATTER_PROF_LOGI("[PROF:IMU] wom=event n=%u", static_cast<unsigned>(wom.events));
+  set_power_mode(ImuPowerMode::AccelOnly, now_ms, latter_runtime().is_speaker_enabled());
+  if (auto *rt = global_latter_runtime_ptr(); rt != nullptr) {
+    rt->on_imu_wom_wake(now_ms);
   }
+  return true;
+}
 
- private:
-  esphome::i2c::I2CBus *bus_{nullptr};
-  void *poller_ctx_{nullptr};
-  ImuPollerStartFn start_fn_{nullptr};
-  ImuPollerStopFn stop_fn_{nullptr};
-  ImuPollerSetIntervalFn set_interval_fn_{nullptr};
-  int last_mode_{-1};
-  uint32_t last_imu_ms_{100U};
-};
-#endif  // LATTER_DRV_IMU_QMI8658
-}  // namespace
+void Qmi8658ImuDriver::hibernate() noexcept {
+  hal_imu_qmi8658_hibernate(bus_);
+}
+
+ActiveImu &hal_imu() noexcept {
+  static ActiveImu s_drv{};
+  return s_drv;
+}
+
+}  // namespace hal
+#endif  // USE_ESP32 && !LATTER_HOST_TEST && LATTER_DRV_IMU_QMI8658
 
 void register_qmi8658_imu(esphome::i2c::I2CBus *bus, void *poller_ctx,
                           ImuPollerStartFn start_fn, ImuPollerStopFn stop_fn,
                           ImuPollerSetIntervalFn set_interval_fn) noexcept {
-#if LATTER_DRV_IMU_QMI8658
-  static Qmi8658ImuDriver s_drv{};
-  s_drv.bind(bus, poller_ctx, start_fn, stop_fn, set_interval_fn);
-  hal::hal_registry().set_imu(&s_drv);
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && LATTER_DRV_IMU_QMI8658
+  hal::hal_imu().bind(bus, poller_ctx, start_fn, stop_fn, set_interval_fn);
 #else
   (void)bus;
   (void)poller_ctx;

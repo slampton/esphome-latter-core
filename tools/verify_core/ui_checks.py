@@ -621,8 +621,9 @@ def _check_subset_font_host_parity(gui_uncommented: str, failures: list[str]) ->
 
 def _check_leave_active_app_guard(failures: list[str]) -> None:
     ui_dir = ROOT / "components" / "latter_ui"
-    for path in sorted(ui_dir.glob("touch_dispatch_*.cpp")):
-        if path.name == "touch_dispatch_nav.cpp":
+    scan_paths = sorted(ui_dir.glob("touch_*.cpp")) + sorted(ui_dir.glob("page_*.cpp"))
+    for path in scan_paths:
+        if path.name in {"touch_dispatch_nav.cpp", "page_router.cpp"}:
             continue
         rel = path.relative_to(ROOT).as_posix()
         lines = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8")).splitlines()

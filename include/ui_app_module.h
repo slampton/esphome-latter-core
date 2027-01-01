@@ -46,6 +46,8 @@ struct HitEvent {
   bool is_long_press{false};
   TouchGestureEngine *engine{nullptr};
   int16_t param{0};
+  int8_t slot_idx{-1};
+  WidgetPart part{WidgetPart::Primary};
 };
 
 struct PinchEvent {
@@ -57,6 +59,9 @@ struct PinchEvent {
   uint32_t now_ms{0U};
   bool ended{false};
   const UiTouchRuntime *rt{nullptr};
+  int16_t pan_dx{0};
+  int16_t pan_dy{0};
+  uint8_t finger_count{0U};
 };
 
 struct HardwareButtonEvent {
@@ -141,6 +146,10 @@ class IApp {
     out_sub = 0;
     out_drill = 0;
   }
+  virtual bool on_touch_down(const HitEvent &ev) {
+    (void)ev;
+    return false;
+  }
   virtual bool on_hit(const HitEvent &ev) {
     (void)ev;
     return false;
@@ -169,6 +178,11 @@ inline constexpr bool is_valid_page_id(int page_id) noexcept {
   return page_id >= 0 && page_id < static_cast<int>(kAppModuleCount);
 }
 
+inline constexpr uint32_t current_board_app_caps() noexcept {
+  return latter_core::kFirmwareProtoCapsMask |
+         (LATTER_HAS_GAMES ? latter_core::kProtoCapGames : 0U);
+}
+
 // Static zero-heap module singletons (each defined in its owning page_*.cpp TU)
 IApp &clock_app_module() noexcept;
 IApp &home_app_module() noexcept;
@@ -185,10 +199,14 @@ IApp &pinned_app_module() noexcept;
 IApp &calendar_app_module() noexcept;
 IApp &cameras_app_module() noexcept;
 
-// Static table lookup & lifecycle routing (implemented in page_router.cpp)
+// Static table lookup, capability/role gating & lifecycle routing (implemented in page_router.cpp)
 IApp &app_module(int page_id) noexcept;
 IApp &active_app_module(
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) noexcept;
+bool can_launch_app_module(int page_id,
+                           uint32_t device_caps = current_board_app_caps(),
+                           uint8_t role_bit = 0x01U) noexcept;
+void sync_tracked_active_page(int page_id) noexcept;
 void notify_active_app_transition(int prev_page, int next_page, uint32_t now_ms) noexcept;
 void evict_all_app_psram_caches() noexcept;
 

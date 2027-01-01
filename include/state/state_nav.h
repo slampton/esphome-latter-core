@@ -153,6 +153,8 @@ struct VoiceSessionState {
   int return_page = 0;
   std::string status_text = "";
   std::string last_detected_wake_word = "";
+  const uint8_t *dynamic_lpk2_data = nullptr;
+  uint32_t dynamic_lpk2_len = 0U;
 };
 
 

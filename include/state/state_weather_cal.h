@@ -7,17 +7,6 @@
 
 #include "state/state_common.h"
 
-#if defined(ESP_PLATFORM) && !defined(LATTER_HOST_TEST) && __has_include(<esp_heap_caps.h>)
-#include <esp_heap_caps.h>
-#ifndef LATTER_HAS_SPIRAM_ALLOC
-#define LATTER_HAS_SPIRAM_ALLOC 1
-#endif
-#else
-#ifndef LATTER_HAS_SPIRAM_ALLOC
-#define LATTER_HAS_SPIRAM_ALLOC 0
-#endif
-#endif
-
 namespace latter_core {
 
 struct WeatherState {
@@ -494,6 +483,7 @@ struct CalendarWindowStore {
  private:
   CalendarWindowStore() noexcept { reset_in_place(); }
   friend CalendarWindowStore &calendar_window_store() noexcept;
+  friend void evict_calendar_window_store() noexcept;
 };
 
 inline bool is_calendar_window_loading_active(const CalendarWindowStore &store,
@@ -513,30 +503,40 @@ static_assert(!std::is_default_constructible_v<CalendarWindowStore> &&
                   !std::is_move_assignable_v<CalendarWindowStore>,
               "CalendarWindowStore (~125 KB) must never be constructed on the stack or copied by value.");
 
+namespace cal_store_detail {
+inline CalendarWindowStore *&ptr() noexcept {
+  static CalendarWindowStore *s_ptr = nullptr;
+  return s_ptr;
+}
+}  // namespace cal_store_detail
+
+inline bool has_calendar_window_store() noexcept {
+  return cal_store_detail::ptr() != nullptr;
+}
+
 inline CalendarWindowStore &calendar_window_store() noexcept {
-#if LATTER_HAS_SPIRAM_ALLOC
-  static CalendarWindowStore *ptr = nullptr;
-  if (ptr == nullptr) {
-    void *raw = heap_caps_calloc(1, sizeof(CalendarWindowStore), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (raw == nullptr) {
-      raw = heap_caps_calloc(1, sizeof(CalendarWindowStore), MALLOC_CAP_8BIT);
-    }
-    if (raw != nullptr) {
-      ptr = reinterpret_cast<CalendarWindowStore *>(raw);
-      ptr->reset_in_place();
-    } else {
-      ptr = new CalendarWindowStore();
-    }
+  auto *&p = cal_store_detail::ptr();
+  if (p == nullptr) {
+    void *raw = psram_raw_calloc(1U, sizeof(CalendarWindowStore));
+    if (raw == nullptr) std::abort();
+    p = reinterpret_cast<CalendarWindowStore *>(raw);
+    p->reset_in_place();
   }
-  return *ptr;
-#else
-  static CalendarWindowStore store;
-  return store;
-#endif
+  return *p;
+}
+
+inline void evict_calendar_window_store() noexcept {
+  auto *&p = cal_store_detail::ptr();
+  if (p != nullptr) {
+    psram_raw_free(p);
+    p = nullptr;
+  }
 }
 
 inline void reset_calendar_window_store() noexcept {
-  calendar_window_store().reset_in_place();
+  if (has_calendar_window_store()) {
+    calendar_window_store().reset_in_place();
+  }
 }
 
 inline CalendarWindowEvent *calendar_summary_preview_scratch() noexcept {

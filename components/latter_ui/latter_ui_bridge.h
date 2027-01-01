@@ -56,7 +56,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
     };
     cadence_20ms_fn_ = +[](void *c, uint32_t now_ms) {
       auto &rt = ::latter_core::latter_runtime();
-      const auto act = ::latter_ui::frame_cadence().step_20ms(
+      const auto act = ::latter_ui::step_ui_cadence_20ms(
           now_ms, rt.panel_is_on(), rt.home_wallpaper_loaded(),
           rt.is_mww_running(), rt.is_va_running(), rt.is_tts_active(),
           rt.is_speaker_busy(), kHomeActivityRotateMs);
@@ -104,7 +104,7 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
           rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
         cur_fw = rt.fw_latest_version();
       }
-      const auto act = ::latter_ui::frame_cadence().step_250ms(
+      const auto act = ::latter_ui::step_ui_cadence_250ms(
           now_ms, rt.home_wallpaper_loaded(), rt.is_va_running(),
           cur_fw, kHomeActivityRotateMs);
       auto *d = static_cast<DispT *>(c);

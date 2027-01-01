@@ -275,8 +275,9 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
       }
 
       if (item.show_chevron) {
-        draw_icon_chevron(it, chev_x, content_cy, std::max(5, dp_px(7)),
-                          true, item.active ? ctx.col_white : ctx.col_slate, true);
+        const int chv_px = std::max(12, 2 * std::max(5, dp_px(7)));
+        render_mdi_icon(it, "mdi:chevron-right", chev_x, content_cy, chv_px,
+                        item.active ? ctx.col_white : ctx.col_slate, true, "mdi:chevron-right");
       }
 
       if (item.has_rail) {
@@ -290,12 +291,15 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
 
       if (two_zone) {
         frame_hits().add_rect(r_left, y0, left_w, r_card_h,
-                              item.medallion_wid, kHitTap, item.param, card_hit_pad);
+                              item.medallion_wid, kHitTap, item.param, card_hit_pad,
+                              static_cast<int8_t>(idx), WidgetPart::Medallion);
         frame_hits().add_rect(r_div_x + 1, y0, std::max(8, r_right - (r_div_x + 1)), r_card_h,
-                              item.primary_wid, kHitTap, item.param, card_hit_pad);
+                              item.primary_wid, kHitTap, item.param, card_hit_pad,
+                              static_cast<int8_t>(idx), WidgetPart::Primary);
       } else if (item.primary_wid != WidgetId::NONE) {
         frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                              item.primary_wid, kHitTap, item.param, card_hit_pad);
+                              item.primary_wid, kHitTap, item.param, card_hit_pad,
+                              static_cast<int8_t>(idx), WidgetPart::Primary);
       }
     } else {
       // Compact / Square Tile (Pocket 2x2, Wrist 2x2, Mobile 2x2..2x3, Remote 2x2)
@@ -351,7 +355,8 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
 
         if (item.primary_wid != WidgetId::NONE) {
           frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                                item.primary_wid, kHitTap, item.param, card_hit_pad);
+                                item.primary_wid, kHitTap, item.param, card_hit_pad,
+                                static_cast<int8_t>(idx), WidgetPart::Primary);
         }
       } else {
         // 2-Zone Compact Tile (D-116): compact top toggle strip (~38% height) with explicit
@@ -391,8 +396,8 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         const int chev_r = std::max(4, dp_px(5));
         const int chev_x = r_right - pad_x - chev_r;
         if (item.show_chevron) {
-          draw_icon_chevron(it, chev_x, txt_cy, chev_r, true,
-                            item.active ? ctx.col_white : ctx.col_slate, true);
+          render_mdi_icon(it, "mdi:chevron-right", chev_x, txt_cy, std::max(12, 2 * chev_r),
+                          item.active ? ctx.col_white : ctx.col_slate, true, "mdi:chevron-right");
         }
         const int name_right = item.show_chevron ? (chev_x - chev_r - dp_px(4)) : (r_right - pad_x);
         const int name_max_w = std::max(32, name_right - (r_left + pad_x));
@@ -424,9 +429,11 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         const int sub_pad_top = std::min(card_max_pad, std::max(0, (min_s5_h - top_h + 1) / 2));
         const int sub_pad_bot = std::min(card_max_pad, std::max(0, (min_s5_h - bot_h + 1) / 2));
         frame_hits().add_rect(r_left, y0, card_w, top_h,
-                              item.medallion_wid, kHitTap, item.param, sub_pad_top);
+                              item.medallion_wid, kHitTap, item.param, sub_pad_top,
+                              static_cast<int8_t>(idx), WidgetPart::Medallion);
         frame_hits().add_rect(r_left, bot_y0, card_w, bot_h,
-                              item.primary_wid, kHitTap, item.param, sub_pad_bot);
+                              item.primary_wid, kHitTap, item.param, sub_pad_bot,
+                              static_cast<int8_t>(idx), WidgetPart::Primary);
       }
     }
   }

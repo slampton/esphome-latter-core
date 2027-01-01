@@ -911,18 +911,18 @@ void test_bedtime_mode_d063() {
 
     // D-119: resolve_screensaver_camera_targets() unit tests
     {
-      const std::vector<CameraRecord> cams_empty{};
-      const std::vector<CameraRecord> cams5 = {
+      const PsramVector<CameraRecord> cams_empty{};
+      const PsramVector<CameraRecord> cams5 = {
           CameraRecord{"camera.front", "Front", "yard", 1U, ""},
           CameraRecord{"camera.driveway", "Driveway", "yard", 65U, ""},  // bit 6 = pinned (64) | rtsp (1)
           CameraRecord{"camera.back", "Back", "yard", 1U, ""},
           CameraRecord{"camera.garage", "Garage", "garage", 1U, ""},
           CameraRecord{"camera.side", "Side", "yard", 1U, ""},
       };
-      const std::vector<CameraRecord> cams1 = {
+      const PsramVector<CameraRecord> cams1 = {
           CameraRecord{"camera.front", "Front", "yard", 1U, ""},
       };
-      const std::vector<CameraRecord> cams2 = {
+      const PsramVector<CameraRecord> cams2 = {
           CameraRecord{"camera.front", "Front", "yard", 1U, ""},
           CameraRecord{"camera.back", "Back", "yard", 1U, ""},
       };

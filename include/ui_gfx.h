@@ -112,26 +112,21 @@ void ppa_host_mock_reset() noexcept;
 
 // Shared 257-entry .rodata LUT for exp(-x), x in [0..8] (~1 KB Flash, 0 B RAM).
 namespace detail {
-constexpr float ce_exp_neg_scalar(double x) noexcept {
-  // Range-reduced exp(-x) = (exp(-x/16))^16 via 8-term Taylor series (~1e-7 accuracy).
-  const double t = -x * (1.0 / 16.0);
-  double term = 1.0;
-  double sum = 1.0;
-  for (int k = 1; k <= 8; ++k) {
-    term *= t / static_cast<double>(k);
-    sum += term;
-  }
-  sum *= sum;
-  sum *= sum;
-  sum *= sum;
-  sum *= sum;
-  return static_cast<float>(sum);
-}
-
 constexpr std::array<float, 257> make_fast_exp_neg_lut() noexcept {
   std::array<float, 257> lut{};
   for (size_t i = 0; i < lut.size(); ++i) {
-    lut[i] = ce_exp_neg_scalar(static_cast<double>(i) * (8.0 / 256.0));
+    const double t = -static_cast<double>(i) * (8.0 / (256.0 * 16.0));
+    double term = 1.0;
+    double sum = 1.0;
+    for (int k = 1; k <= 8; ++k) {
+      term *= t / static_cast<double>(k);
+      sum += term;
+    }
+    sum *= sum;
+    sum *= sum;
+    sum *= sum;
+    sum *= sum;
+    lut[i] = static_cast<float>(sum);
   }
   return lut;
 }
@@ -151,86 +146,146 @@ inline float fast_exp_neg(float x) noexcept {
 }
 
 // ------------------------------------------------------------------------------
-// 2. Row-Major RGB565 Fast Drawing Primitives, Active X+Y Scissor & Bayer Dither
+// 2. Row-Major RGB565 Fast Drawing Primitives, 1-Pass 2-Band Y-Scissor & Bayer Dither
 // ------------------------------------------------------------------------------
-inline int &active_clip_x0_ref() {
-  static int x0 = 0;
-  return x0;
+struct ClipYBandState {
+  int frame_y0[2]{0, 0};
+  int frame_y1[2]{SCREEN_H - 1, -1};
+  uint8_t frame_count{1U};
+  int widget_y0{0};
+  int widget_y1{SCREEN_H - 1};
+  int eff_y0[2]{0, 0};
+  int eff_y1[2]{SCREEN_H - 1, -1};
+  uint8_t eff_count{1U};
+
+  constexpr void recompute() noexcept {
+    eff_count = 0U;
+    if (widget_y1 < widget_y0) return;
+    for (uint8_t i = 0U; i < frame_count && i < 2U; ++i) {
+      const int lo = (frame_y0[i] > widget_y0) ? frame_y0[i] : widget_y0;
+      const int hi = (frame_y1[i] < widget_y1) ? frame_y1[i] : widget_y1;
+      if (lo <= hi) {
+        eff_y0[eff_count] = lo;
+        eff_y1[eff_count] = hi;
+        ++eff_count;
+      }
+    }
+  }
+};
+
+inline ClipYBandState &active_clip_y_state_ref() noexcept {
+  static ClipYBandState s_st{};
+  return s_st;
 }
 
-inline int &active_clip_x1_ref() {
-  static int x1 = SCREEN_W - 1;
-  return x1;
+inline constexpr int clip_x0() noexcept { return 0; }
+inline constexpr int clip_x1() noexcept { return SCREEN_W - 1; }
+inline constexpr bool col_in_clip_rect(int x) noexcept { return x >= 0 && x < SCREEN_W; }
+
+inline int clip_y0() noexcept {
+  const auto &s = active_clip_y_state_ref();
+  return (s.eff_count > 0U) ? s.eff_y0[0] : 0;
 }
 
-inline int &active_clip_y0_ref() {
-  static int y0 = 0;
-  return y0;
+inline int clip_y1() noexcept {
+  const auto &s = active_clip_y_state_ref();
+  return (s.eff_count > 0U) ? s.eff_y1[s.eff_count - 1U] : -1;
 }
 
-inline int &active_clip_y1_ref() {
-  static int y1 = SCREEN_H - 1;
-  return y1;
+inline uint8_t clip_y_band_count() noexcept {
+  return active_clip_y_state_ref().eff_count;
 }
 
-inline int clip_x0() { return active_clip_x0_ref(); }
-inline int clip_x1() { return active_clip_x1_ref(); }
-inline int clip_y0() { return active_clip_y0_ref(); }
-inline int clip_y1() { return active_clip_y1_ref(); }
-
-inline void set_clip_rect(int x0, int y0, int x1, int y1) {
-  const int lx = std::max(0, std::min(SCREEN_W - 1, x0));
-  const int hx = std::max(-1, std::min(SCREEN_W - 1, x1));
-  const int ly = std::max(0, std::min(SCREEN_H - 1, y0));
-  const int hy = std::max(-1, std::min(SCREEN_H - 1, y1));
-  active_clip_x0_ref() = lx;
-  active_clip_x1_ref() = hx;
-  active_clip_y0_ref() = ly;
-  active_clip_y1_ref() = hy;
+inline bool is_clip_full_screen() noexcept {
+  const auto &s = active_clip_y_state_ref();
+  return s.eff_count == 1U && s.eff_y0[0] == 0 && s.eff_y1[0] == (SCREEN_H - 1);
 }
 
-inline void reset_clip_rect() {
-  active_clip_x0_ref() = 0;
-  active_clip_x1_ref() = SCREEN_W - 1;
-  active_clip_y0_ref() = 0;
-  active_clip_y1_ref() = SCREEN_H - 1;
+inline bool clip_band_contains_range(int y0, int y1) noexcept {
+  if (y1 < y0) return true;
+  const auto &s = active_clip_y_state_ref();
+  for (uint8_t i = 0U; i < s.eff_count; ++i) {
+    if (y0 >= s.eff_y0[i] && y1 <= s.eff_y1[i]) return true;
+  }
+  return false;
 }
 
-inline void set_clip_y_band(int y0, int y1) {
-  set_clip_rect(active_clip_x0_ref(), y0, active_clip_x1_ref(), y1);
+inline bool clip_intersects_y(int y0, int y1) noexcept {
+  if (y1 < y0) return false;
+  const auto &s = active_clip_y_state_ref();
+  for (uint8_t i = 0U; i < s.eff_count; ++i) {
+    if (y0 <= s.eff_y1[i] && y1 >= s.eff_y0[i]) return true;
+  }
+  return false;
 }
 
-inline void reset_clip_y_band() {
+inline bool row_in_clip_band(int y) noexcept {
+  const auto &s = active_clip_y_state_ref();
+  if (s.eff_count == 0U) return false;
+  if (y >= s.eff_y0[0] && y <= s.eff_y1[0]) return true;
+  return (s.eff_count > 1U) && (y >= s.eff_y0[1] && y <= s.eff_y1[1]);
+}
+
+template <typename Fn>
+inline void for_each_clip_y_band(int min_y, int max_y, Fn &&fn) {
+  const auto s = active_clip_y_state_ref();
+  for (uint8_t i = 0U; i < s.eff_count; ++i) {
+    const int lo = (min_y > s.eff_y0[i]) ? min_y : s.eff_y0[i];
+    const int hi = (max_y < s.eff_y1[i]) ? max_y : s.eff_y1[i];
+    if (lo <= hi) fn(lo, hi);
+  }
+}
+
+inline void set_frame_clip_y_bands(int b0_y0, int b0_y1,
+                                   int b1_y0 = 0, int b1_y1 = -1,
+                                   uint8_t count = 1U) noexcept {
+  auto &s = active_clip_y_state_ref();
+  s.frame_count = 0U;
+  if (count >= 1U) {
+    const int ly0 = std::max(0, std::min(SCREEN_H - 1, b0_y0));
+    const int hy0 = std::max(-1, std::min(SCREEN_H - 1, b0_y1));
+    if (ly0 <= hy0) {
+      s.frame_y0[s.frame_count] = ly0;
+      s.frame_y1[s.frame_count] = hy0;
+      ++s.frame_count;
+    }
+  }
+  if (count >= 2U) {
+    const int ly1 = std::max(0, std::min(SCREEN_H - 1, b1_y0));
+    const int hy1 = std::max(-1, std::min(SCREEN_H - 1, b1_y1));
+    if (ly1 <= hy1) {
+      s.frame_y0[s.frame_count] = ly1;
+      s.frame_y1[s.frame_count] = hy1;
+      ++s.frame_count;
+    }
+  }
+  s.widget_y0 = 0;
+  s.widget_y1 = SCREEN_H - 1;
+  s.recompute();
+}
+
+inline void set_clip_y_band(int y0, int y1) noexcept {
+  auto &s = active_clip_y_state_ref();
+  s.widget_y0 = std::max(0, std::min(SCREEN_H - 1, y0));
+  s.widget_y1 = std::max(-1, std::min(SCREEN_H - 1, y1));
+  s.recompute();
+}
+
+inline void reset_clip_rect() noexcept {
+  set_frame_clip_y_bands(0, SCREEN_H - 1);
+}
+
+inline void reset_clip_y_band() noexcept {
   reset_clip_rect();
 }
 
 struct ScopedClipRect {
-  int x0;
-  int y0;
-  int x1;
-  int y1;
-  ScopedClipRect() noexcept
-      : x0(active_clip_x0_ref()),
-        y0(active_clip_y0_ref()),
-        x1(active_clip_x1_ref()),
-        y1(active_clip_y1_ref()) {}
-  ~ScopedClipRect() noexcept {
-    active_clip_x0_ref() = x0;
-    active_clip_y0_ref() = y0;
-    active_clip_x1_ref() = x1;
-    active_clip_y1_ref() = y1;
-  }
+  ClipYBandState saved;
+  ScopedClipRect() noexcept : saved(active_clip_y_state_ref()) {}
+  ~ScopedClipRect() noexcept { active_clip_y_state_ref() = saved; }
   ScopedClipRect(const ScopedClipRect &) = delete;
   ScopedClipRect &operator=(const ScopedClipRect &) = delete;
 };
-
-inline bool row_in_clip_band(int y) {
-  return y >= active_clip_y0_ref() && y <= active_clip_y1_ref();
-}
-
-inline bool col_in_clip_rect(int x) {
-  return x >= active_clip_x0_ref() && x <= active_clip_x1_ref();
-}
 
 inline constexpr uint8_t kBayer4[4][4] = {
     {0, 8, 2, 10},
@@ -329,31 +384,29 @@ inline void fast_hline(DisplayT &it, int x, int y, int w, UiColor c) {
 template <typename DisplayT>
 inline void fill_rect_row_major(DisplayT &it, int x, int y, int w, int h, UiColor c) {
   if (w <= 0 || h <= 0) return;
-  const int cy0 = std::max(y, clip_y0());
-  const int cy1 = std::min(y + h - 1, clip_y1());
-  for (int row = cy0; row <= cy1; row++) {
-    fast_hline(it, x, row, w, c);
-  }
+  for_each_clip_y_band(y, y + h - 1, [&](int cy0, int cy1) {
+    for (int row = cy0; row <= cy1; ++row) {
+      fast_hline(it, x, row, w, c);
+    }
+  });
 }
 
 template <typename DisplayT>
 inline void fast_vline(DisplayT &it, int x, int y, int h, UiColor c) {
   if (h <= 0 || !col_in_clip_rect(x)) return;
-  const int cy0 = std::max(y, clip_y0());
-  const int cy1 = std::min(y + h - 1, clip_y1());
-  if (cy1 < cy0) return;
-  y = cy0;
-  h = cy1 - cy0 + 1;
   uint16_t *fb = active_frame_buf16();
-  if (fb != nullptr) {
-    const uint16_t px = encode_hw_rgb565(c);
-    uint16_t *dst = fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
-    for (int i = 0; i < h; i++, dst += SCREEN_W) {
-      *dst = px;
+  const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0U;
+  for_each_clip_y_band(y, y + h - 1, [&](int cy0, int cy1) {
+    const int bh = cy1 - cy0 + 1;
+    if (fb != nullptr) {
+      uint16_t *dst = fb + static_cast<size_t>(cy0) * SCREEN_W + static_cast<size_t>(x);
+      for (int i = 0; i < bh; ++i, dst += SCREEN_W) {
+        *dst = px;
+      }
+    } else {
+      it.vertical_line(x, cy0, bh, c);
     }
-    return;
-  }
-  it.vertical_line(x, y, h, c);
+  });
 }
 
 template <typename DisplayT>
@@ -395,15 +448,13 @@ inline void fast_filled_circle(DisplayT &it, int cx, int cy, int r, UiColor c) {
 
 template <typename DisplayT>
 inline void fast_circle(DisplayT &it, int cx, int cy, int r, UiColor c) {
-  if (r < 0 || cy + r < clip_y0() || cy - r > clip_y1()) return;
+  if (r < 0 || !clip_intersects_y(cy - r, cy + r)) return;
   uint16_t *fb = active_frame_buf16();
   const int cx0 = clip_x0();
   const int cx1 = clip_x1();
-  const int cy0 = clip_y0();
-  const int cy1 = clip_y1();
   const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0;
   auto put = [&](int x, int y) {
-    if (x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1) {
+    if (x >= cx0 && x <= cx1 && row_in_clip_band(y)) {
       if (fb != nullptr) fb[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] = px;
       else it.draw_pixel_at(x, y, c);
     }
@@ -432,9 +483,7 @@ inline void fast_circle(DisplayT &it, int cx, int cy, int r, UiColor c) {
 
 template <typename DisplayT>
 inline void fast_line(DisplayT &it, int x1, int y1, int x2, int y2, UiColor c) {
-  const int cy0 = clip_y0();
-  const int cy1 = clip_y1();
-  if (std::max(y1, y2) < cy0 || std::min(y1, y2) > cy1) return;
+  if (!clip_intersects_y(std::min(y1, y2), std::max(y1, y2))) return;
   if (y1 == y2) {
     fast_hline(it, std::min(x1, x2), y1, std::abs(x2 - x1) + 1, c);
     return;
@@ -451,7 +500,7 @@ inline void fast_line(DisplayT &it, int x1, int y1, int x2, int y2, UiColor c) {
   const int32_t dy = -std::abs(y2 - y1), sy = y1 < y2 ? 1 : -1;
   int32_t err = dx + dy;
   while (true) {
-    if (x1 >= cx0 && x1 <= cx1 && y1 >= cy0 && y1 <= cy1) {
+    if (x1 >= cx0 && x1 <= cx1 && row_in_clip_band(y1)) {
       if (fb != nullptr) fb[static_cast<size_t>(y1) * SCREEN_W + static_cast<size_t>(x1)] = px;
       else it.draw_pixel_at(x1, y1, c);
     }
@@ -484,75 +533,6 @@ inline void draw_glow_line(DisplayT &it, int x0, int y0, int x1, int y1,
 }
 
 template <typename DisplayT>
-inline void fast_filled_flat_side_triangle(DisplayT &it, int x1, int y1, int x2, int y2, int x3, int y3,
-                                           UiColor c) {
-  uint16_t *const fb = active_frame_buf16();
-  const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0U;
-  const int cx0 = clip_x0();
-  const int cx1 = clip_x1();
-  const int cy0 = clip_y0();
-  const int cy1 = clip_y1();
-  auto draw_span = [&](int x_a, int x_b, int y) noexcept {
-    if (y < cy0 || y > cy1) return;
-    int lx = (x_a <= x_b) ? x_a : x_b;
-    int rx = (x_a <= x_b) ? x_b : x_a;
-    if (fb != nullptr) {
-      if (lx < cx0) lx = cx0;
-      if (rx > cx1) rx = cx1;
-      if (lx <= rx) {
-        fill_hw16_span(fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(lx), rx - lx + 1, px);
-      }
-    } else {
-      fast_hline(it, lx, y, rx - lx + 1, c);
-    }
-  };
-
-  int s1_x = x1, s1_y = y1;
-  bool s1_swap = false;
-  int s1_dx = std::abs(x2 - x1), s1_dy = std::abs(y2 - y1);
-  const int s1_sx = ((x2 - x1) >= 0) ? 1 : -1;
-  const int s1_sy = ((y2 - y1) >= 0) ? 1 : -1;
-  if (s1_dy > s1_dx) {
-    std::swap(s1_dx, s1_dy);
-    s1_swap = true;
-  }
-  int s1_err = 2 * s1_dy - s1_dx;
-
-  int s2_x = x1, s2_y = y1;
-  bool s2_swap = false;
-  int s2_dx = std::abs(x3 - x1), s2_dy = std::abs(y3 - y1);
-  const int s2_sx = ((x3 - x1) >= 0) ? 1 : -1;
-  const int s2_sy = ((y3 - y1) >= 0) ? 1 : -1;
-  if (s2_dy > s2_dx) {
-    std::swap(s2_dx, s2_dy);
-    s2_swap = true;
-  }
-  int s2_err = 2 * s2_dy - s2_dx;
-
-  for (int i = 0; i <= s1_dx; i++) {
-    draw_span(s1_x, s2_x, s1_y);
-    while (s1_err >= 0) {
-      if (s1_swap) s1_x += s1_sx;
-      else s1_y += s1_sy;
-      s1_err -= 2 * s1_dx;
-    }
-    if (s1_swap) s1_y += s1_sy;
-    else s1_x += s1_sx;
-    s1_err += 2 * s1_dy;
-    while (s2_y != s1_y) {
-      while (s2_err >= 0) {
-        if (s2_swap) s2_x += s2_sx;
-        else s2_y += s2_sy;
-        s2_err -= 2 * s2_dx;
-      }
-      if (s2_swap) s2_y += s2_sy;
-      else s2_x += s2_sx;
-      s2_err += 2 * s2_dy;
-    }
-  }
-}
-
-template <typename DisplayT>
 inline void fast_filled_triangle(DisplayT &it, int x1, int y1, int x2, int y2, int x3, int y3,
                                  UiColor c) {
   if (y1 > y2) {
@@ -567,19 +547,84 @@ inline void fast_filled_triangle(DisplayT &it, int x1, int y1, int x2, int y2, i
     std::swap(x2, x3);
     std::swap(y2, y3);
   }
-  if (y3 < clip_y0() || y1 > clip_y1()) return;
+  if (!clip_intersects_y(y1, y3)) return;
   if (y1 == y3 && x1 == x2) {
     fast_hline(it, std::min(x1, x3), y1, std::abs(x3 - x1) + 1, c);
     return;
   }
+  auto fill_flat_side = [&](int fx1, int fy1, int fx2, int fy2, int fx3, int fy3) {
+    uint16_t *const fb = active_frame_buf16();
+    const uint16_t px = (fb != nullptr) ? encode_hw_rgb565(c) : 0U;
+    const int cx0 = clip_x0();
+    const int cx1 = clip_x1();
+    auto draw_span = [&](int x_a, int x_b, int y) noexcept {
+      if (!row_in_clip_band(y)) return;
+      int lx = (x_a <= x_b) ? x_a : x_b;
+      int rx = (x_a <= x_b) ? x_b : x_a;
+      if (fb != nullptr) {
+        if (lx < cx0) lx = cx0;
+        if (rx > cx1) rx = cx1;
+        if (lx <= rx) {
+          fill_hw16_span(fb + static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(lx), rx - lx + 1, px);
+        }
+      } else {
+        fast_hline(it, lx, y, rx - lx + 1, c);
+      }
+    };
+
+    int s1_x = fx1, s1_y = fy1;
+    bool s1_swap = false;
+    int s1_dx = std::abs(fx2 - fx1), s1_dy = std::abs(fy2 - fy1);
+    const int s1_sx = ((fx2 - fx1) >= 0) ? 1 : -1;
+    const int s1_sy = ((fy2 - fy1) >= 0) ? 1 : -1;
+    if (s1_dy > s1_dx) {
+      std::swap(s1_dx, s1_dy);
+      s1_swap = true;
+    }
+    int s1_err = 2 * s1_dy - s1_dx;
+
+    int s2_x = fx1, s2_y = fy1;
+    bool s2_swap = false;
+    int s2_dx = std::abs(fx3 - fx1), s2_dy = std::abs(fy3 - fy1);
+    const int s2_sx = ((fx3 - fx1) >= 0) ? 1 : -1;
+    const int s2_sy = ((fy3 - fy1) >= 0) ? 1 : -1;
+    if (s2_dy > s2_dx) {
+      std::swap(s2_dx, s2_dy);
+      s2_swap = true;
+    }
+    int s2_err = 2 * s2_dy - s2_dx;
+
+    for (int i = 0; i <= s1_dx; i++) {
+      draw_span(s1_x, s2_x, s1_y);
+      while (s1_err >= 0) {
+        if (s1_swap) s1_x += s1_sx;
+        else s1_y += s1_sy;
+        s1_err -= 2 * s1_dx;
+      }
+      if (s1_swap) s1_y += s1_sy;
+      else s1_x += s1_sx;
+      s1_err += 2 * s1_dy;
+      while (s2_y != s1_y) {
+        while (s2_err >= 0) {
+          if (s2_swap) s2_x += s2_sx;
+          else s2_y += s2_sy;
+          s2_err -= 2 * s2_dx;
+        }
+        if (s2_swap) s2_y += s2_sy;
+        else s2_x += s2_sx;
+        s2_err += 2 * s2_dy;
+      }
+    }
+  };
+
   if (y2 == y3) {
-    fast_filled_flat_side_triangle(it, x1, y1, x2, y2, x3, y3, c);
+    fill_flat_side(x1, y1, x2, y2, x3, y3);
   } else if (y1 == y2) {
-    fast_filled_flat_side_triangle(it, x3, y3, x1, y1, x2, y2, c);
+    fill_flat_side(x3, y3, x1, y1, x2, y2);
   } else {
     const int x_temp = static_cast<int>(x1 + (static_cast<float>(y2 - y1) / static_cast<float>(y3 - y1)) * (x3 - x1));
-    fast_filled_flat_side_triangle(it, x1, y1, x2, y2, x_temp, y2, c);
-    fast_filled_flat_side_triangle(it, x3, y3, x2, y2, x_temp, y2, c);
+    fill_flat_side(x1, y1, x2, y2, x_temp, y2);
+    fill_flat_side(x3, y3, x2, y2, x_temp, y2);
   }
 }
 
@@ -808,6 +853,7 @@ inline void fast_circle_aa(DisplayT &it, int cx, int cy, float r, UiColor c, flo
   const int dy_hi = std::min(span, clip_y1() - cy);
   for (int dyi = dy_lo; dyi <= dy_hi; dyi++) {
     const int py = cy + dyi;
+    if (!row_in_clip_band(py)) continue;
     const float dy = static_cast<float>(dyi);
     const float dy2 = dy * dy;
     if (dy2 >= ro * ro) continue;
@@ -925,7 +971,7 @@ template <typename DisplayT>
 inline void render_glass_card(DisplayT &it, int x0, int y0, int w, int h, int r, UiColor tint, int alpha_q8,
                               GlassVariant variant = GlassVariant::Clear,
                               UiColor ref_text = kChromeGlassSheen) {
-  if (w <= 4 || h <= 4 || (y0 + h) <= clip_y0() || y0 > clip_y1()) return;
+  if (w <= 4 || h <= 4 || !clip_intersects_y(y0, y0 + h - 1)) return;
   r = std::max(2, std::min(r, std::min(w, h) / 2));
   GlassBackdrop bd{};
   UiColor eff_tint{}, rim_col{};
@@ -1108,19 +1154,15 @@ inline constexpr int kArtCacheEntries = LATTER_ART_CACHE_ENTRIES;
 
 // PSRAM byte-budgeted cache sizing so large landscape displays (e.g. 1280x800 = 2 MB/frame)
 // never blow up PSRAM by blindly multiplying 3 * W * H * 2.
-inline constexpr size_t art_cache_psram_budget_bytes(int psram_mb) noexcept {
-  if (psram_mb >= 32) return 6144U * 1024U;
-  if (psram_mb >= 16) return 3584U * 1024U;
-  if (psram_mb >= 8) return 960U * 1024U;
-  if (psram_mb >= 4) return 768U * 1024U;
-  return 0U;
-}
-
 inline constexpr int compute_art_cache_slot_budget(int w, int h, int psram_mb,
                                                    int max_slots) noexcept {
   if (w <= 0 || h <= 0 || max_slots <= 0) return 0;
   const size_t frame_bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(uint16_t);
-  const size_t budget = art_cache_psram_budget_bytes(psram_mb);
+  const size_t budget =
+      (psram_mb >= 32) ? (6144U * 1024U)
+                       : ((psram_mb >= 16) ? (3584U * 1024U)
+                                           : ((psram_mb >= 8) ? (960U * 1024U)
+                                                              : ((psram_mb >= 4) ? (768U * 1024U) : 0U)));
   if (frame_bytes == 0U || budget < frame_bytes) return 0;
   const size_t by_budget = budget / frame_bytes;
   return (by_budget < static_cast<size_t>(max_slots)) ? static_cast<int>(by_budget) : max_slots;
@@ -1129,16 +1171,12 @@ inline constexpr int compute_art_cache_slot_budget(int w, int h, int psram_mb,
 inline constexpr int kArtCacheActiveSlots =
     compute_art_cache_slot_budget(SCREEN_W, SCREEN_H, LATTER_PSRAM_MB, kArtCacheEntries);
 
-inline constexpr size_t sky_cache_psram_budget_bytes(int psram_mb) noexcept {
-  if (psram_mb >= 16) return 2304U * 1024U;
-  if (psram_mb >= 4) return 1024U * 1024U;
-  return 0U;
-}
-
 inline constexpr bool sky_base_cache_allowed(int w, int h, int psram_mb) noexcept {
   if (w <= 0 || h <= 0) return false;
   const size_t frame_bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * sizeof(uint16_t);
-  return frame_bytes <= sky_cache_psram_budget_bytes(psram_mb);
+  const size_t budget = (psram_mb >= 16) ? (2304U * 1024U)
+                                         : ((psram_mb >= 4) ? (1024U * 1024U) : 0U);
+  return frame_bytes <= budget;
 }
 
 inline constexpr int compute_sky_cache_slot_budget(int w, int h, int psram_mb) noexcept {

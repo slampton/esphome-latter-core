@@ -227,10 +227,25 @@ void blit_ss_field_fullscreen(Rgb565Surface &it, const uint16_t *src, int fw, in
 
   frame_base_skip();
   if constexpr (LATTER_CHIP_P4 != 0) {
-    if (clip_y0() == 0 && clip_y1() == SCREEN_H - 1) {
-      if (ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
-                               src, fw, fh, 0, 0, fw, fh, true)) {
-        return;
+    const int cy0 = clip_y0();
+    const int cy1 = clip_y1();
+    if (clip_y_band_count() == 1U &&
+        cy0 >= 0 && cy1 < SCREEN_H && cy0 <= cy1) {
+      if (cy0 == 0 && cy1 == SCREEN_H - 1) {
+        if (ppa_srm_scale_rgb565(fb, SCREEN_W, 0, 0, SCREEN_W, SCREEN_H,
+                                 src, fw, fh, 0, 0, fw, fh, true)) {
+          return;
+        }
+      } else {
+        const int div_y = (fh > 0) ? (SCREEN_H / fh) : 0;
+        if (div_y > 0 && (SCREEN_H % fh) == 0 &&
+            (cy0 % div_y) == 0 && ((cy1 + 1) % div_y) == 0) {
+          const int band_h = cy1 - cy0 + 1;
+          if (ppa_srm_scale_rgb565(fb, SCREEN_W, 0, cy0, SCREEN_W, band_h,
+                                   src, fw, fh, 0, cy0 / div_y, fw, band_h / div_y, true)) {
+            return;
+          }
+        }
       }
     }
   }
@@ -1562,7 +1577,9 @@ LATTER_SS_NOINLINE bool render_screensaver_camera_view(Rgb565Surface &it, const 
         snapshot_mode
             ? "Loading..."
             : ((video_client().state() == VideoStreamState::ERROR) ? "Unavailable" : "Connecting...");
-    ui::draw_icon_camera(it, vp.cx(), vp.cy() - dp_px(10), dp_px(16), st.col_slate, false);
+    const int cam_icon_r = dp_px(16);
+    render_mdi_icon(it, "mdi:video", vp.cx(), vp.cy() - dp_px(10),
+                    std::max<int>(12, 2 * cam_icon_r), st.col_slate, false, "mdi:cctv");
     fast_print(it, vp.cx(), vp.cy() + dp_px(16), ctx.font_micro, st.col_slate, UiTextAlign::CENTER, st_lbl);
   }
 

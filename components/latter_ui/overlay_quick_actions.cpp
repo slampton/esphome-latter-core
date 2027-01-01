@@ -16,7 +16,8 @@ namespace {
 void draw_qa_mute_icon(Rgb565Surface &it, int ix, int iy, int ir,
                        UiColor col, bool shadow, void *user_ctx) {
   const bool muted = (user_ctx != nullptr);
-  ui::draw_icon_speaker(it, ix, iy, ir, col, !muted, shadow, muted);
+  render_mdi_icon(it, muted ? "mdi:volume-off" : "mdi:volume-high",
+                  ix, iy, std::max(12, 2 * ir), col, shadow, "mdi:volume-high");
 }
 
 int qa_required_hit_pad(int w, int h, int min_hit_w, int min_hit_h) noexcept {
@@ -456,11 +457,11 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   if (hib_q8 > 0U) {
     const int dim_a = (static_cast<int>(hib_q8) * 188) / 255;
     const int dim_y1 = std::min(SCREEN_H - 1, g.row_cy[3] - g.row_h[3] / 2 - dp_px(4));
-    const int cy0 = std::max(0, clip_y0());
-    const int cy1 = std::min(dim_y1, clip_y1());
-    for (int py = cy0; py <= cy1; ++py) {
-      fast_hline_blend(it, 0, SCREEN_W, py, UiColor::BLACK, dim_a);
-    }
+    for_each_clip_y_band(0, dim_y1, [&](int cy0, int cy1) {
+      for (int py = cy0; py <= cy1; ++py) {
+        fast_hline_blend(it, 0, SCREEN_W, py, UiColor::BLACK, dim_a);
+      }
+    });
   }
 #endif
 

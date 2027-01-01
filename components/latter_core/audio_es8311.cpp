@@ -353,81 +353,72 @@ void hal_latch_es7210_adc_csm(esphome::i2c::I2CBus *bus, bool has_es7210) {
 #endif  // LATTER_DRV_CODEC_ES7210
 }
 
-namespace {
-#if LATTER_DRV_CODEC_ES8311
-class Es8311AudioCodecDriver final : public hal::IAudioCodec {
- public:
-  void bind(esphome::i2c::I2CBus *bus, void *dac_ctx, DacMuteFn dac_mute_fn, bool has_es7210) noexcept {
-    bus_ = bus;
-    dac_ctx_ = dac_ctx;
-    dac_mute_fn_ = dac_mute_fn;
-    has_es7210_ = has_es7210;
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && LATTER_DRV_CODEC_ES8311
+namespace hal {
+
+void Es8311AudioCodecDriver::bind(esphome::i2c::I2CBus *bus, void *dac_ctx,
+                                  DacMuteHookFn dac_mute_fn, bool has_es7210) noexcept {
+  bus_ = bus;
+  dac_ctx_ = dac_ctx;
+  dac_mute_fn_ = dac_mute_fn;
+  has_es7210_ = has_es7210;
+}
+
+void Es8311AudioCodecDriver::init_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin,
+                                          int i2s_port) noexcept {
+  i2s_port_ = i2s_port;
+  hal_set_i2s_clock_pins_low_emi(mclk_pin, bclk_pin, lrclk_pin);
+}
+
+void Es8311AudioCodecDriver::configure_soft_ramp() noexcept {
+  hal_configure_es8311_soft_ramp(bus_);
+}
+
+void Es8311AudioCodecDriver::set_dac_mute(bool muted) noexcept {
+  if (dac_mute_fn_ != nullptr) {
+    dac_mute_fn_(dac_ctx_, muted);
   }
+}
 
-  const char *name() const noexcept override {
-    return has_es7210_ ? "es8311_es7210" : "es8311";
+void Es8311AudioCodecDriver::set_standby(bool standby) noexcept {
+  hal_set_es8311_es7210_standby(bus_, standby, has_es7210_, i2s_port_);
+}
+
+void Es8311AudioCodecDriver::latch_adc_csm() noexcept {
+  hal_latch_es7210_adc_csm(bus_, has_es7210_);
+}
+
+void Es8311AudioCodecDriver::hibernate() noexcept {
+  if (bus_ == nullptr) return;
+  const uint8_t dac_sleep1[2] = {0x0D, 0xFF};
+  const uint8_t dac_sleep2[2] = {0x00, 0x80};
+  bus_->write(0x18, dac_sleep1, 2);
+  bus_->write(0x18, dac_sleep2, 2);
+  if (has_es7210_) {
+    const uint8_t es7210_pwr[2] = {0x00, 0xFF};
+    bus_->write(0x40, es7210_pwr, 2);
+    es7210_driver_initialized() = false;
   }
+}
 
-  bool has_separate_adc() const noexcept override { return has_es7210_; }
+void Es8311AudioCodecDriver::reset_standby_state() noexcept {
+  hal_reset_audio_codec_standby_state();
+}
 
-  void init_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin, int i2s_port) noexcept override {
-    i2s_port_ = i2s_port;
-    hal_set_i2s_clock_pins_low_emi(mclk_pin, bclk_pin, lrclk_pin);
-  }
+ActiveAudioCodec &hal_audio_codec() noexcept {
+  static ActiveAudioCodec s_drv{};
+  return s_drv;
+}
 
-  void configure_soft_ramp() noexcept override {
-    hal_configure_es8311_soft_ramp(bus_);
-  }
-
-  void set_dac_mute(bool muted) noexcept override {
-    if (dac_mute_fn_ != nullptr) {
-      dac_mute_fn_(dac_ctx_, muted);
-    }
-  }
-
-  void set_standby(bool standby) noexcept override {
-    hal_set_es8311_es7210_standby(bus_, standby, has_es7210_, i2s_port_);
-  }
-
-  void latch_adc_csm() noexcept override {
-    hal_latch_es7210_adc_csm(bus_, has_es7210_);
-  }
-
-  void hibernate() noexcept override {
-    if (bus_ == nullptr) return;
-    const uint8_t dac_sleep1[2] = {0x0D, 0xFF};
-    const uint8_t dac_sleep2[2] = {0x00, 0x80};
-    bus_->write(0x18, dac_sleep1, 2);
-    bus_->write(0x18, dac_sleep2, 2);
-    if (has_es7210_) {
-      const uint8_t es7210_pwr[2] = {0x00, 0xFF};
-      bus_->write(0x40, es7210_pwr, 2);
-      es7210_driver_initialized() = false;
-    }
-  }
-
-  void reset_standby_state() noexcept override {
-    hal_reset_audio_codec_standby_state();
-  }
-
- private:
-  esphome::i2c::I2CBus *bus_{nullptr};
-  void *dac_ctx_{nullptr};
-  DacMuteFn dac_mute_fn_{nullptr};
-  int i2s_port_{-1};
-  bool has_es7210_{false};
-};
-#endif  // LATTER_DRV_CODEC_ES8311
-}  // namespace
+}  // namespace hal
+#endif  // USE_ESP32 && !LATTER_HOST_TEST && LATTER_DRV_CODEC_ES8311
 
 void register_es8311_audio_codec(esphome::i2c::I2CBus *bus,
                                  void *dac_ctx,
                                  DacMuteFn dac_mute_fn,
                                  bool has_es7210) noexcept {
-#if LATTER_DRV_CODEC_ES8311
-  static Es8311AudioCodecDriver s_drv{};
-  s_drv.bind(bus, dac_ctx, dac_mute_fn, has_es7210);
-  hal::hal_registry().set_audio_codec(&s_drv);
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && LATTER_DRV_CODEC_ES8311
+  hal::hal_audio_codec().bind(bus, dac_ctx, dac_mute_fn, has_es7210);
 #else
   (void)bus;
   (void)dac_ctx;

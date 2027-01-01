@@ -690,26 +690,26 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     pol.reset();
     LATTER_CHECK(pol.attempts == 0U && !pol.should_attempt(false, 2500U));
 
-    struct MockTouchCtrl final : public latter_core::hal::ITouchDriver {
+    struct NonVirtualTouchCtrl {
       int slp{-1};
       uint32_t rec_ms{0U};
       int rst{0};
-      const char *name() const noexcept override { return "mock_touch_ctrl"; }
-      uint8_t max_points() const noexcept override { return 5U; }
-      bool is_ready() const noexcept override { return true; }
-      void pump() noexcept override {}
-      void set_sleep_mode(bool s) noexcept override { slp = s ? 1 : 0; }
-      void recover_if_failed(uint32_t ms) noexcept override { rec_ms = ms; }
-      void prepare_for_restart() noexcept override { ++rst; }
-      latter_core::TouchFrame last_frame() const noexcept override { return latter_core::TouchFrame{}; }
+      const char *name() const noexcept { return "mock_touch_ctrl"; }
+      uint8_t max_points() const noexcept { return 5U; }
+      bool is_ready() const noexcept { return true; }
+      void pump() noexcept {}
+      void set_sleep_mode(bool s) noexcept { slp = s ? 1 : 0; }
+      void recover_if_failed(uint32_t ms) noexcept { rec_ms = ms; }
+      void prepare_for_restart() noexcept { ++rst; }
+      latter_core::TouchFrame last_frame() const noexcept { return latter_core::TouchFrame{}; }
     };
-    MockTouchCtrl mtc{};
-    latter_core::hal::hal_registry().set_touch(&mtc);
+    static_assert(latter_core::hal::TouchDriver<NonVirtualTouchCtrl>);
+    static_assert(!std::is_polymorphic_v<latter_core::hal::ActiveTouch>);
+    // Host compile-time NullTouchDriver no-ops safely through global hal_touch_* helpers.
     latter_core::hal_touch_set_sleep_mode(true);
     latter_core::hal_touch_recover_if_failed(2500U);
     latter_core::hal_touch_prepare_for_restart();
-    LATTER_CHECK(mtc.slp == 1 && mtc.rec_ms == 2500U && mtc.rst == 1);
-    latter_core::hal::hal_registry().set_touch(nullptr);
+    LATTER_CHECK(std::string_view(latter_core::hal::hal_touch().name()) == "none");
   }
 
   // Explicit driver-identity I2C guards, FocalTech 0x38 chip-ID filter, ImuPowerMode,
@@ -2500,7 +2500,7 @@ void test_compiled_camera_and_power_supervisors() {
       intercom_session().sync_from_call_state(10500U);
       LATTER_CHECK(!cam_listen_active() && intercom_session().phase() == IntercomPhase::Idle);
 
-      std::vector<CameraRecord> cams;
+      PsramVector<CameraRecord> cams;
       const int cam_n = parse_cameras_records(
           R"([{"id":"camera.front","n":"Front","a":"porch","c":257,"u":"lock.front"}])", cams);
       LATTER_CHECK(cam_n == 1 && cams[0].caps == 257U && cams[0].has_audio());
@@ -3319,91 +3319,118 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
   using namespace latter_core;
   using namespace latter_core::hal;
 
-  // 1. HalRegistry: default Null* safety, mock virtual dispatch across all 6 HAL slots, nullptr & reset fallback.
+  // 1. Zero-Vtable C++20 Concept-Constrained HAL Drivers (include/hal/hal_drivers.h):
+  //    compile-time non-polymorphic concept enforcement (!std::is_polymorphic_v<T>),
+  //    polymorphic-type rejection, and Null* host compile-time driver invariants.
   {
-    struct MockCodec final : public IAudioCodec {
+    struct MockCodec {
       int init_calls{0}, ramp_calls{0}, mute_calls{0}, standby_calls{0}, csm_calls{0}, hib_calls{0}, reset_calls{0};
       bool last_mute{false}, last_standby{false};
-      const char *name() const noexcept override { return "mock_es8311"; }
-      bool has_separate_adc() const noexcept override { return true; }
-      void init_low_emi(int, int, int, int) noexcept override { ++init_calls; }
-      void configure_soft_ramp() noexcept override { ++ramp_calls; }
-      void set_dac_mute(bool m) noexcept override { ++mute_calls; last_mute = m; }
-      void set_standby(bool s) noexcept override { ++standby_calls; last_standby = s; }
-      void latch_adc_csm() noexcept override { ++csm_calls; }
-      void hibernate() noexcept override { ++hib_calls; }
-      void reset_standby_state() noexcept override { ++reset_calls; }
+      const char *name() const noexcept { return "mock_es8311"; }
+      bool has_separate_adc() const noexcept { return true; }
+      void init_low_emi(int, int, int, int) noexcept { ++init_calls; }
+      void configure_soft_ramp() noexcept { ++ramp_calls; }
+      void set_dac_mute(bool m) noexcept { ++mute_calls; last_mute = m; }
+      void set_standby(bool s) noexcept { ++standby_calls; last_standby = s; }
+      void latch_adc_csm() noexcept { ++csm_calls; }
+      void hibernate() noexcept { ++hib_calls; }
+      void reset_standby_state() noexcept { ++reset_calls; }
     };
-    struct MockPmu final : public IBatteryPmu {
+    struct MockPmu {
       int boot_calls{0}, init_calls{0}, poll_calls{0}, hib_calls{0};
       int32_t last_alarm_sec{-2};
-      const char *name() const noexcept override { return "mock_axp2101"; }
-      bool present() const noexcept override { return true; }
-      void boot_battery_check() noexcept override { ++boot_calls; }
-      void init() noexcept override { ++init_calls; }
-      void poll_1s(uint32_t, bool, bool, int) noexcept override { ++poll_calls; }
-      bool read_die_temp_c(float &out) noexcept override { out = 41.5f; return true; }
-      int read_gauge_pct() noexcept override { return 83; }
-      bool power_off_for_hibernate(int32_t &s) noexcept override {
+      const char *name() const noexcept { return "mock_axp2101"; }
+      bool present() const noexcept { return true; }
+      void boot_battery_check() noexcept { ++boot_calls; }
+      void init() noexcept { ++init_calls; }
+      void poll_1s(uint32_t, bool, bool, int) noexcept { ++poll_calls; }
+      bool read_die_temp_c(float &out) noexcept { out = 41.5f; return true; }
+      int read_gauge_pct() noexcept { return 83; }
+      bool power_off_for_hibernate(int32_t &s) noexcept {
         ++hib_calls;
         last_alarm_sec = s;
         return false;
       }
     };
-    struct MockRtc final : public IRtcDriver {
+    struct MockRtc {
       int restore_calls{0}, sync_calls{0};
-      const char *name() const noexcept override { return "mock_pcf85063"; }
-      bool present() const noexcept override { return true; }
-      bool restore_system_clock() noexcept override { ++restore_calls; return true; }
-      bool sync_from_system_clock() noexcept override { ++sync_calls; return true; }
+      const char *name() const noexcept { return "mock_pcf85063"; }
+      bool present() const noexcept { return true; }
+      bool restore_system_clock() noexcept { ++restore_calls; return true; }
+      bool sync_from_system_clock() noexcept { ++sync_calls; return true; }
     };
-    struct MockImu final : public IImuDriver {
+    struct MockImu {
       int mode_calls{0}, wom_calls{0}, hib_calls{0};
       ImuPowerMode last_mode{ImuPowerMode::Off};
-      const char *name() const noexcept override { return "mock_qmi8658"; }
-      bool present() const noexcept override { return true; }
-      void set_power_mode(ImuPowerMode m, uint32_t, bool) noexcept override { ++mode_calls; last_mode = m; }
-      bool on_wom_interrupt(uint32_t) noexcept override { ++wom_calls; return true; }
-      void hibernate() noexcept override { ++hib_calls; }
+      const char *name() const noexcept { return "mock_qmi8658"; }
+      bool present() const noexcept { return true; }
+      void set_power_mode(ImuPowerMode m, uint32_t, bool) noexcept { ++mode_calls; last_mode = m; }
+      bool on_wom_interrupt(uint32_t) noexcept { ++wom_calls; return true; }
+      void hibernate() noexcept { ++hib_calls; }
     };
-    struct MockPowerSleep final : public IPowerSleepHal {
+    struct MockPowerSleep {
       int init_calls{0}, apply_calls{0}, poll_calls{0}, grace_calls{0}, holds_cfg_calls{0};
       int release_holds_calls{0}, apply_holds_calls{0}, release_key_calls{0}, note_imu_calls{0};
       int prep_deep_calls{0}, enter_deep_calls{0};
       int32_t last_deep_alarm_sec{-2};
       size_t last_hold_count{0};
-      const char *name() const noexcept override { return "mock_esp32s3_pm"; }
-      void init() noexcept override { ++init_calls; }
-      void apply(bool, uint32_t) noexcept override { ++apply_calls; }
-      void poll_loop(uint32_t) noexcept override { ++poll_calls; }
-      void arm_wake_grace(uint32_t) noexcept override { ++grace_calls; }
-      void configure_hibernate_holds(const HibernateHoldPin *, size_t n) noexcept override {
+      const char *name() const noexcept { return "mock_esp32s3_pm"; }
+      void init() noexcept { ++init_calls; }
+      void apply(bool, uint32_t) noexcept { ++apply_calls; }
+      void poll_loop(uint32_t) noexcept { ++poll_calls; }
+      void arm_wake_grace(uint32_t) noexcept { ++grace_calls; }
+      void configure_hibernate_holds(const HibernateHoldPin *, size_t n) noexcept {
         ++holds_cfg_calls;
         last_hold_count = n;
       }
-      void release_deep_sleep_holds() noexcept override { ++release_holds_calls; }
-      void apply_deep_sleep_holds() noexcept override { ++apply_holds_calls; }
-      void release_pwr_key_wake_pad() noexcept override { ++release_key_calls; }
-      void prepare_for_deep_sleep() noexcept override { ++prep_deep_calls; }
-      void enter_deep_sleep(int32_t s) noexcept override { ++enter_deep_calls; last_deep_alarm_sec = s; }
-      void note_imu(bool, uint32_t) noexcept override { ++note_imu_calls; }
+      void release_deep_sleep_holds() noexcept { ++release_holds_calls; }
+      void apply_deep_sleep_holds() noexcept { ++apply_holds_calls; }
+      void release_pwr_key_wake_pad() noexcept { ++release_key_calls; }
+      void prepare_for_deep_sleep() noexcept { ++prep_deep_calls; }
+      void enter_deep_sleep(int32_t s) noexcept { ++enter_deep_calls; last_deep_alarm_sec = s; }
+      void note_imu(bool, uint32_t) noexcept { ++note_imu_calls; }
     };
-    struct MockTouch final : public ITouchDriver {
+    struct MockTouch {
       int pump_calls{0}, sleep_calls{0}, recover_calls{0}, restart_calls{0};
       bool last_sleep{false};
       TouchFrame frame{};
-      const char *name() const noexcept override { return "mock_gt911"; }
-      uint8_t max_points() const noexcept override { return 5U; }
-      bool is_ready() const noexcept override { return true; }
-      void pump() noexcept override { ++pump_calls; }
-      void set_sleep_mode(bool s) noexcept override { ++sleep_calls; last_sleep = s; }
-      void recover_if_failed(uint32_t) noexcept override { ++recover_calls; }
-      void prepare_for_restart() noexcept override { ++restart_calls; }
-      TouchFrame last_frame() const noexcept override { return frame; }
+      const char *name() const noexcept { return "mock_gt911"; }
+      uint8_t max_points() const noexcept { return 5U; }
+      bool is_ready() const noexcept { return true; }
+      void pump() noexcept { ++pump_calls; }
+      void set_sleep_mode(bool s) noexcept { ++sleep_calls; last_sleep = s; }
+      void recover_if_failed(uint32_t) noexcept { ++recover_calls; }
+      void prepare_for_restart() noexcept { ++restart_calls; }
+      TouchFrame last_frame() const noexcept { return frame; }
+    };
+    struct PolymorphicBadTouch {
+      virtual ~PolymorphicBadTouch() = default;
+      const char *name() const noexcept { return "bad_virtual"; }
+      uint8_t max_points() const noexcept { return 1U; }
+      bool is_ready() const noexcept { return true; }
+      void pump() noexcept {}
+      void set_sleep_mode(bool) noexcept {}
+      void recover_if_failed(uint32_t) noexcept {}
+      void prepare_for_restart() noexcept {}
+      TouchFrame last_frame() const noexcept { return TouchFrame{}; }
     };
 
-    auto &reg = hal_registry();
-    reg.reset_to_defaults();
+    static_assert(AudioCodecDriver<MockCodec>);
+    static_assert(BatteryPmuDriver<MockPmu>);
+    static_assert(RtcDriver<MockRtc>);
+    static_assert(ImuDriver<MockImu>);
+    static_assert(PowerSleepDriver<MockPowerSleep>);
+    static_assert(TouchDriver<MockTouch>);
+    // Enforce zero-vtable rule: any class carrying a virtual function is rejected by HAL concepts.
+    static_assert(!TouchDriver<PolymorphicBadTouch>);
+    static_assert(!std::is_polymorphic_v<ActiveAudioCodec>);
+    static_assert(!std::is_polymorphic_v<ActivePmu>);
+    static_assert(!std::is_polymorphic_v<ActiveRtc>);
+    static_assert(!std::is_polymorphic_v<ActiveImu>);
+    static_assert(!std::is_polymorphic_v<ActivePowerSleep>);
+    static_assert(!std::is_polymorphic_v<ActiveTouch>);
+
+    // Host Active* aliases resolve directly to Null* drivers with zero vptr indirection.
     LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "none" && !hal_audio_codec().has_separate_adc());
     LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "none" && !hal_battery_pmu().present());
     float tmp_c = 99.0f;
@@ -3414,6 +3441,52 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
     LATTER_CHECK(std::string_view(hal_touch().name()) == "none" && hal_touch().max_points() == 0U && !hal_touch().is_ready());
     LATTER_CHECK(hal_touch().last_frame().empty());
 
+    // Concept-constrained generic driver dispatch exercises every method with zero virtual calls.
+    auto exercise_drivers = []<AudioCodecDriver C, BatteryPmuDriver P, RtcDriver R,
+                               ImuDriver I, PowerSleepDriver S, TouchDriver T>(
+                                C &codec, P &pmu, R &rtc, I &imu, S &pm, T &touch) {
+      codec.init_low_emi(16, 41, 45, 0);
+      codec.configure_soft_ramp();
+      codec.set_dac_mute(true);
+      codec.set_standby(true);
+      codec.latch_adc_csm();
+      codec.hibernate();
+      codec.reset_standby_state();
+
+      pmu.boot_battery_check();
+      pmu.init();
+      pmu.poll_1s(5000U, false, false, 0);
+      float dt = 0.0f;
+      LATTER_CHECK(pmu.read_die_temp_c(dt) && std::fabs(dt - 41.5f) < 0.01f);
+      LATTER_CHECK(pmu.read_gauge_pct() == 83);
+      int32_t alarm_sec = 900;
+      LATTER_CHECK(!pmu.power_off_for_hibernate(alarm_sec));
+
+      LATTER_CHECK(rtc.present() && rtc.restore_system_clock() && rtc.sync_from_system_clock());
+
+      imu.set_power_mode(ImuPowerMode::WakeOnMotion, 6000U, false);
+      LATTER_CHECK(imu.on_wom_interrupt(6100U));
+      imu.hibernate();
+
+      const HibernateHoldPin holds[2] = {{46, 0U}, {12, 1U}};
+      pm.init();
+      pm.apply(true, 1U);
+      pm.poll_loop(7000U);
+      pm.arm_wake_grace(7100U);
+      pm.configure_hibernate_holds(holds, 2U);
+      pm.release_deep_sleep_holds();
+      pm.apply_deep_sleep_holds();
+      pm.release_pwr_key_wake_pad();
+      pm.prepare_for_deep_sleep();
+      pm.enter_deep_sleep(alarm_sec);
+      pm.note_imu(true, 3U);
+
+      touch.pump();
+      touch.set_sleep_mode(true);
+      touch.recover_if_failed(8000U);
+      touch.prepare_for_restart();
+    };
+
     MockCodec codec{};
     MockPmu pmu{};
     MockRtc rtc{};
@@ -3423,84 +3496,107 @@ void test_phase3_hal_registry_and_multitouch_decoders() {
     touch.frame.count = 2U;
     touch.frame.points[0] = TouchPointState{0U, 100, 120, true};
     touch.frame.points[1] = TouchPointState{1U, 200, 220, true};
+    exercise_drivers(codec, pmu, rtc, imu, pm, touch);
 
-    reg.set_audio_codec(&codec);
-    reg.set_battery_pmu(&pmu);
-    reg.set_rtc(&rtc);
-    reg.set_imu(&imu);
-    reg.set_power_sleep(&pm);
-    reg.set_touch(&touch);
-
-    LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "mock_es8311" && hal_audio_codec().has_separate_adc());
-    hal_audio_codec().init_low_emi(16, 41, 45, 0);
-    hal_audio_codec().configure_soft_ramp();
-    hal_audio_codec().set_dac_mute(true);
-    hal_audio_codec().set_standby(true);
-    hal_audio_codec().latch_adc_csm();
-    hal_audio_codec().hibernate();
-    hal_audio_codec().reset_standby_state();
     LATTER_CHECK(codec.init_calls == 1 && codec.ramp_calls == 1 && codec.mute_calls == 1 && codec.last_mute &&
                  codec.standby_calls == 1 && codec.last_standby && codec.csm_calls == 1 && codec.hib_calls == 1 &&
                  codec.reset_calls == 1);
-
-    LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "mock_axp2101" && hal_battery_pmu().present());
-    hal_battery_pmu().boot_battery_check();
-    hal_battery_pmu().init();
-    hal_battery_pmu().poll_1s(5000U, false, false, 0);
-    LATTER_CHECK(hal_battery_pmu().read_die_temp_c(tmp_c) && std::fabs(tmp_c - 41.5f) < 0.01f);
-    LATTER_CHECK(hal_battery_pmu().read_gauge_pct() == 83);
-    int32_t alarm_sec = 900;
-    LATTER_CHECK(!hal_battery_pmu().power_off_for_hibernate(alarm_sec));
     LATTER_CHECK(pmu.boot_calls == 1 && pmu.init_calls == 1 && pmu.poll_calls == 1 &&
                  pmu.hib_calls == 1 && pmu.last_alarm_sec == 900);
-    hal_power_sleep().prepare_for_deep_sleep();
-    hal_power_sleep().enter_deep_sleep(alarm_sec);
-    LATTER_CHECK(pm.prep_deep_calls == 1 && pm.enter_deep_calls == 1 && pm.last_deep_alarm_sec == 900);
-
-    LATTER_CHECK(hal_rtc().present() && hal_rtc().restore_system_clock() && hal_rtc().sync_from_system_clock());
+    LATTER_CHECK(pm.prep_deep_calls == 1 && pm.enter_deep_calls == 1 && pm.last_deep_alarm_sec == 900 &&
+                 pm.holds_cfg_calls == 1 && pm.last_hold_count == 2U);
     LATTER_CHECK(rtc.restore_calls == 1 && rtc.sync_calls == 1);
-
-    LATTER_CHECK(hal_imu().present());
-    hal_imu().set_power_mode(ImuPowerMode::WakeOnMotion, 6000U, false);
-    LATTER_CHECK(hal_imu().on_wom_interrupt(6100U));
-    hal_imu().hibernate();
     LATTER_CHECK(imu.mode_calls == 1 && imu.last_mode == ImuPowerMode::WakeOnMotion &&
                  imu.wom_calls == 1 && imu.hib_calls == 1);
-
-    const HibernateHoldPin holds[2] = {{46, 0U}, {12, 1U}};
-    hal_power_sleep().init();
-    hal_power_sleep().apply(true, 1U);
-    hal_power_sleep().poll_loop(7000U);
-    hal_power_sleep().arm_wake_grace(7100U);
-    hal_power_sleep().configure_hibernate_holds(holds, 2U);
-    hal_power_sleep().release_deep_sleep_holds();
-    hal_power_sleep().apply_deep_sleep_holds();
-    hal_power_sleep().release_pwr_key_wake_pad();
-    hal_power_sleep().note_imu(true, 3U);
-    LATTER_CHECK(pm.init_calls == 1 && pm.apply_calls == 1 && pm.poll_calls == 1 && pm.grace_calls == 1 &&
-                 pm.holds_cfg_calls == 1 && pm.last_hold_count == 2U && pm.release_holds_calls == 1 &&
-                 pm.apply_holds_calls == 1 && pm.release_key_calls == 1 && pm.note_imu_calls == 1);
-
-    LATTER_CHECK(hal_touch().max_points() == 5U && hal_touch().is_ready());
-    hal_touch_pump();
-    hal_touch_set_sleep_mode(true);
-    hal_touch_recover_if_failed(8000U);
-    hal_touch_prepare_for_restart();
-    const TouchFrame tf = hal_touch().last_frame();
+    const TouchFrame tf = touch.last_frame();
     LATTER_CHECK(tf.count == 2U && tf.find_id(1U) != nullptr && tf.find_id(1U)->x == 200 &&
                  tf.find_id(9U) == nullptr);
     LATTER_CHECK(touch.pump_calls == 1 && touch.sleep_calls == 1 && touch.last_sleep &&
                  touch.recover_calls == 1 && touch.restart_calls == 1);
+  }
 
-    // nullptr sets revert safely to Null* defaults, and reset_to_defaults() restores every slot.
-    reg.set_touch(nullptr);
-    LATTER_CHECK(std::string_view(hal_touch().name()) == "none" && !hal_touch().is_ready());
-    reg.reset_to_defaults();
-    LATTER_CHECK(std::string_view(hal_audio_codec().name()) == "none");
-    LATTER_CHECK(std::string_view(hal_battery_pmu().name()) == "none");
-    LATTER_CHECK(std::string_view(hal_rtc().name()) == "none");
-    LATTER_CHECK(std::string_view(hal_imu().name()) == "none");
-    LATTER_CHECK(std::string_view(hal_power_sleep().name()) == "none");
+  // 1b. Lazy/Evictable CalendarWindowStore (125 KB PSRAM) & On-Demand VaAssetLoader (`va_jazzy.lpk2`)
+  {
+    reset_runtime_state();
+    // Boot / reset_runtime_state() must NOT eagerly allocate the 125 KB CalendarWindowStore.
+    LATTER_CHECK(!has_calendar_window_store());
+    // calendar_agenda summary push & reducer must NOT allocate CalendarWindowStore while off Calendar page.
+    LATTER_CHECK(dispatch_proto_domain_push(
+        "calendar_agenda",
+        build_proto_json_packet(
+            1, 1,
+            R"({"count":1,"summary":[{"t":"TODAY 09:00","ti":"Standup","l":"","ad":false}],"calendars_meta":[{"id":"calendar.work","l":"Work","ci":0,"cc":true,"cd":true}]})")));
+    proto_domain_reducer().reduce("calendar_agenda", 1000U);
+    LATTER_CHECK(!has_calendar_window_store());
+    // Accessing calendar_window_store() lazily allocates it; evict_calendar_window_store() frees it.
+    calendar_window_store().count = 3;
+    LATTER_CHECK(has_calendar_window_store() && calendar_window_store().count == 3);
+    evict_calendar_window_store();
+    LATTER_CHECK(!has_calendar_window_store());
+    LATTER_CHECK(calendar_window_store().count == 0 && has_calendar_window_store());
+    evict_calendar_window_store();
+    LATTER_CHECK(!has_calendar_window_store());
+
+    // VaAssetLoader: magic/size validation, lazy "jazzy" download, URL rotation, profile switch & OTA eviction.
+    uint8_t valid_lpk2[32]{};
+    valid_lpk2[0] = 'L';
+    valid_lpk2[1] = 'P';
+    valid_lpk2[2] = 'K';
+    valid_lpk2[3] = '2';
+    valid_lpk2[4] = 2U;
+    uint8_t bad_magic[32]{};
+    bad_magic[0] = 'B';
+    bad_magic[1] = 'A';
+    bad_magic[2] = 'D';
+    bad_magic[3] = '!';
+    LATTER_CHECK(validate_lpk2_asset_bytes(valid_lpk2, sizeof(valid_lpk2)));
+    LATTER_CHECK(!validate_lpk2_asset_bytes(valid_lpk2, 8U));
+    LATTER_CHECK(!validate_lpk2_asset_bytes(bad_magic, sizeof(bad_magic)));
+    LATTER_CHECK(!validate_lpk2_asset_bytes(valid_lpk2, kMaxVaLpk2AssetBytes + 1U));
+
+    auto &ac = area_ctx_state();
+    auto &prefs = persisted_prefs();
+    auto &rs = runtime_state();
+    ac.va_asset_url = "http://10.0.0.2:8123/api/latter/va_jazzy.lpk2?sig=v1";
+    // Profile is default "nebula" -> loader must stay idle and unallocated.
+    va_asset_loader().sync(1000U);
+    LATTER_CHECK(!va_asset_loader().is_loaded() && !va_asset_loader().is_inflight());
+    LATTER_CHECK(rs.voice.dynamic_lpk2_data == nullptr && rs.voice.dynamic_lpk2_len == 0U);
+
+    // Switch to "jazzy" (index 8 in kPrefOptsVaVisualProfile) -> arms download; bad magic is rejected.
+    uint32_t eff = 0U;
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::VA_VISUAL_PROFILE, "jazzy", prefs.dirty_mask, eff));
+    va_asset_loader().sync(1100U);
+    LATTER_CHECK(va_asset_loader().is_inflight());
+    LATTER_CHECK(!va_asset_loader().inject_downloaded_bytes_for_test(
+        ac.va_asset_url, bad_magic, sizeof(bad_magic), 1150U));
+    LATTER_CHECK(!va_asset_loader().is_loaded() && rs.voice.dynamic_lpk2_data == nullptr);
+
+    // Valid LPK2 pack publishes into runtime_state().voice.{dynamic_lpk2_data, dynamic_lpk2_len} and triggers redraw when VA active.
+    rs.voice.active = true;
+    reset_test_spies();
+    LATTER_CHECK(va_asset_loader().inject_downloaded_bytes_for_test(
+        ac.va_asset_url, valid_lpk2, sizeof(valid_lpk2), 4000U));
+    LATTER_CHECK(va_asset_loader().is_loaded());
+    LATTER_CHECK(rs.voice.dynamic_lpk2_data != nullptr && rs.voice.dynamic_lpk2_len == sizeof(valid_lpk2));
+    LATTER_CHECK(std::memcmp(rs.voice.dynamic_lpk2_data, "LPK2", 4U) == 0);
+    LATTER_CHECK(spy_ui_bridge().mark_dirty_full_calls > 0 && spy_ui_bridge().schedule_disp_calls > 0);
+
+    // URL change immediately invalidates stale buffer until replacement arrives.
+    ac.va_asset_url = "http://10.0.0.2:8123/api/latter/va_jazzy.lpk2?sig=v2";
+    va_asset_loader().sync(4100U);
+    LATTER_CHECK(!va_asset_loader().is_loaded() && rs.voice.dynamic_lpk2_data == nullptr &&
+                 rs.voice.dynamic_lpk2_len == 0U && va_asset_loader().is_inflight());
+    LATTER_CHECK(va_asset_loader().inject_downloaded_bytes_for_test(
+        ac.va_asset_url, valid_lpk2, sizeof(valid_lpk2), 4200U));
+    LATTER_CHECK(rs.voice.dynamic_lpk2_data != nullptr && rs.voice.dynamic_lpk2_len == sizeof(valid_lpk2));
+
+    // Switching profile away from "jazzy" immediately frees SPIRAM and zeroes dynamic_lpk2_data/len.
+    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::VA_VISUAL_PROFILE, "nebula", prefs.dirty_mask, eff));
+    va_asset_loader().sync(4300U);
+    LATTER_CHECK(!va_asset_loader().is_loaded() && rs.voice.dynamic_lpk2_data == nullptr &&
+                 rs.voice.dynamic_lpk2_len == 0U);
+    reset_runtime_state();
   }
 
   // 2. Multi-touch TouchFrame[5] decoders across all 4 controller families in include/hal_touch.h

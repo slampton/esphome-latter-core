@@ -2,6 +2,7 @@
 #include "ui_app_module.h"
 #include "ui_tile_grid.h"
 #include "touch_dispatch_internal.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -266,9 +267,10 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         const int16_t rparam = static_cast<int16_t>(rid);
         switch (rid) {
           case SysDisplayRowId::AUTO_BRIGHT: {
-            const char *ab_s = (ctx.auto_brightness_opt == "sun_synchronized") ? "Sun"
-                               : ((ctx.auto_brightness_opt == "time_schedule") ? "Sched"
-                               : ((ctx.auto_brightness_opt == "ambient_light") ? "Ambient" : "Off"));
+            const std::string_view ab_opt(pref_auto_brightness_mode_cstr(prefs));
+            const char *ab_s = (ab_opt == "sun_synchronized") ? "Sun"
+                               : ((ab_opt == "time_schedule") ? "Sched"
+                               : ((ab_opt == "ambient_light") ? "Ambient" : "Off"));
             std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
@@ -286,7 +288,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
           }
           case SysDisplayRowId::COLOR: {
             std::snprintf(buf, sizeof(buf), "Color: %s",
-                          pref_option_label_cstr(PrefKey::ACCENT_COLOR, ctx.accent_color_opt.c_str()));
+                          pref_option_label_cstr(PrefKey::ACCENT_COLOR, pref_accent_color_cstr(prefs)));
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             const int swatch_x = ly.sys_color_swatch_x();
             const int sw_r = dp_px(9);
@@ -300,34 +302,33 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           }
           case SysDisplayRowId::GLASS_STYLE: {
-            const char *gs_wire = ctx.glass_style_opt.empty()
-                                      ? pref_glass_style_cstr(prefs)
-                                      : ctx.glass_style_opt.c_str();
-            const char *glass_lbl = pref_option_label_cstr(PrefKey::GLASS_STYLE, gs_wire);
+            const char *glass_lbl = pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs));
             std::snprintf(buf, sizeof(buf), "Glass Style: %s", glass_lbl);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_MODE: {
-            const char *short_m = (ctx.screensaver_mode_opt == "docked_only")
+            const std::string_view sm_opt(pref_screensaver_mode_cstr(prefs));
+            const char *short_m = (sm_opt == "docked_only")
                                       ? "Docked"
                                       : pref_option_label_cstr(PrefKey::SCREENSAVER_MODE,
-                                                               ctx.screensaver_mode_opt.c_str());
+                                                               pref_screensaver_mode_cstr(prefs));
             std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           }
           case SysDisplayRowId::SAVER_STYLE: {
-            const char *short_s = pref_option_label_cstr(PrefKey::SCREENSAVER_STYLE,
-                                                         ctx.screensaver_style_opt.c_str());
-            if (ctx.screensaver_style_opt == "clock_face") short_s = "Clock";
-            else if (ctx.screensaver_style_opt == "photo_frame") short_s = "Photo";
-            else if (ctx.screensaver_style_opt == "camera_view") short_s = "Camera";
-            else if (ctx.screensaver_style_opt == "digital_rain") short_s = "Matrix";
-            else if (ctx.screensaver_style_opt == "bioluminescent_reef") short_s = "Reef";
-            else if (ctx.screensaver_style_opt == "orbital_orrery") short_s = "Orrery";
-            else if (ctx.screensaver_style_opt == "prism_silk") short_s = "Silk";
-            else if (ctx.screensaver_style_opt == "rain_on_glass") short_s = "Glass";
+            const char *ss_cstr = effective_screensaver_style_cstr(prefs, rs, now_ms);
+            const std::string_view ss_opt(ss_cstr);
+            const char *short_s = pref_option_label_cstr(PrefKey::SCREENSAVER_STYLE, ss_cstr);
+            if (ss_opt == "clock_face") short_s = "Clock";
+            else if (ss_opt == "photo_frame") short_s = "Photo";
+            else if (ss_opt == "camera_view") short_s = "Camera";
+            else if (ss_opt == "digital_rain") short_s = "Matrix";
+            else if (ss_opt == "bioluminescent_reef") short_s = "Reef";
+            else if (ss_opt == "orbital_orrery") short_s = "Orrery";
+            else if (ss_opt == "prism_silk") short_s = "Silk";
+            else if (ss_opt == "rain_on_glass") short_s = "Glass";
             std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
@@ -391,7 +392,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
             break;
           case SysInterfaceRowId::MUSIC_AUTO_OPEN:
             std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s",
-                          pref_option_label_cstr(PrefKey::MUSIC_AUTO_OPEN, ctx.music_auto_open_opt.c_str()));
+                          pref_option_label_cstr(PrefKey::MUSIC_AUTO_OPEN, pref_music_auto_open_cstr(prefs)));
             draw_cycle_card_y(y, buf, true, cycle_wid, kHitTap, rparam);
             break;
           case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
@@ -416,7 +417,8 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     render_page_header(it, cx, "AUDIO", font_small);
     SysAudioRowId a_rows[4]{};
     const int row_cnt = collect_system_audio_rows(a_rows);
-    const bool ww_en = (ctx.va_wake_word_mode_opt != "disabled");
+    const char *ww_mode_cstr = pref_wake_word_mode_cstr(prefs);
+    const bool ww_en = (std::string_view(ww_mode_cstr) != "disabled");
     for (int i = 0; i < row_cnt; ++i) {
       const int y = ly.list_row_y(i);
       const SysAudioRowId rid = a_rows[i];
@@ -425,7 +427,7 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
       switch (rid) {
         case SysAudioRowId::WAKE_MODE:
           std::snprintf(buf, sizeof(buf), "Wake Mode: %s",
-                        pref_option_label_cstr(PrefKey::WAKE_WORD_MODE, ctx.va_wake_word_mode_opt.c_str()));
+                        pref_option_label_cstr(PrefKey::WAKE_WORD_MODE, ww_mode_cstr));
           draw_cycle_card_y(y, buf, true, wid, kHitTap, rparam);
           break;
         case SysAudioRowId::WAKE_WORD:
@@ -433,13 +435,13 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
           draw_cycle_card_y(y, buf, ww_en, ww_en ? wid : WidgetId::NONE, kHitTap, rparam);
           break;
         case SysAudioRowId::ALERT_VOL: {
-          const int av = std::clamp(ctx.alert_vol_pct, 20, 100);
+          const int av = std::clamp<int>(prefs.alert_volume, 20, 100);
           std::snprintf(buf, sizeof(buf), "Alert Vol: %d%%", av);
           draw_slider_card_y(y, buf, av, 20, 100, true, WidgetId::SYS_ALERT_VOL_SLIDER, 0);
           break;
         }
         case SysAudioRowId::WAKE_SCREEN:
-          draw_toggle_card_y(y, "Wake Screen", ctx.va_wake_screen, i, rparam);
+          draw_toggle_card_y(y, "Wake Screen", prefs.wake_screen_on_assist, i, rparam);
           break;
       }
     }
@@ -472,20 +474,20 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
         switch (rid) {
           case SysPowerRowId::PICKUP_WAKE:
             std::snprintf(buf, sizeof(buf), "Pickup Wake: %s",
-                          pref_option_label_cstr(PrefKey::PICKUP_TO_WAKE, ctx.pickup_wake_opt.c_str()));
+                          pref_option_label_cstr(PrefKey::PICKUP_TO_WAKE, pref_pickup_to_wake_cstr(prefs)));
             break;
           case SysPowerRowId::TAP_WAKE:
             std::snprintf(buf, sizeof(buf), "Tap Wake: %s",
-                          pref_option_label_cstr(PrefKey::TAP_TO_WAKE, ctx.tap_wake_opt.c_str()));
+                          pref_option_label_cstr(PrefKey::TAP_TO_WAKE, pref_tap_to_wake_cstr(prefs)));
             break;
           case SysPowerRowId::BATTERY_TIMEOUT:
             std::snprintf(buf, sizeof(buf), "Battery Timeout: %s",
                           pref_option_label_cstr(PrefKey::BATTERY_SCREEN_TIMEOUT,
-                                                 ctx.display_off_timeout_opt.c_str()));
+                                                 pref_battery_screen_timeout_cstr(prefs)));
             break;
           case SysPowerRowId::DOCKED_TIMEOUT: {
             const char *dt_lbl = pref_option_label_cstr(PrefKey::DOCKED_IDLE_TIMEOUT,
-                                                        ctx.screensaver_docked_timeout_opt.c_str());
+                                                        pref_docked_idle_timeout_cstr(prefs));
 #if LATTER_IS_STATIONARY
             std::snprintf(buf, sizeof(buf), "Idle Timeout: %s", dt_lbl);
 #else
@@ -496,10 +498,11 @@ void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
           case SysPowerRowId::HIBERNATE:
             std::snprintf(buf, sizeof(buf), "Hibernate: %s",
                           pref_option_label_cstr(PrefKey::BATTERY_HIBERNATE_TIMEOUT,
-                                                 ctx.hibernate_timeout_opt.c_str()));
+                                                 pref_battery_hibernate_timeout_cstr(prefs)));
             break;
           case SysPowerRowId::BEDTIME_SCREEN: {
-            const char *short_bt = (ctx.bedtime_display_opt == "ambient_clock") ? "Clock" : "Off";
+            const char *short_bt =
+                (std::string_view(pref_bedtime_display_cstr(prefs)) == "ambient_clock") ? "Clock" : "Off";
             std::snprintf(buf, sizeof(buf), "Bedtime Screen: %s", short_bt);
             break;
           }
@@ -732,6 +735,12 @@ class SystemAppModule final : public IApp {
     return rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD;
   }
   bool shows_hhmm(int) const noexcept override { return true; }
+  void on_exit(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    rs.nav.settings_pin_unlocked = false;
+    rs.nav.pending_settings_route = RouteId::NONE;
+    rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+  }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
@@ -740,14 +749,14 @@ class SystemAppModule final : public IApp {
         tg_sys.active && (tg_sys.axis_lock == GestureAxisLock::Slider) &&
         (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
          rs.nav.system_menu_mode == SystemMenuMode::AUDIO);
-    uint32_t sy_sig = 2166136261U;
-    sy_sig = (sy_sig ^ (prefs.bedtime_active ? 1U : 0U)) * 16777619U;
-    sy_sig = (sy_sig ^ (prefs.do_not_disturb ? 2U : 0U)) * 16777619U;
-    sy_sig = (sy_sig ^ static_cast<uint32_t>(prefs.nav_bar_overflow & 1U)) * 16777619U;
-    sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.interface_menu_page + 1)) * 16777619U;
-    sy_sig = (sy_sig ^ device_prefs_state().rev) * 16777619U;
+    Fnv1a32 h;
+    h.add_bool(prefs.bedtime_active);
+    h.add_bool(prefs.do_not_disturb);
+    h.add_u32(prefs.nav_bar_overflow & 1U);
+    h.add_i32(rs.nav.interface_menu_page + 1);
+    h.add_u32(device_prefs_state().rev);
     if (!sys_slider_drag) {
-      sy_sig = (sy_sig ^ prefs.prefs_seq) * 16777619U;
+      h.add_u32(prefs.prefs_seq);
     }
     if (rs.nav.system_menu_mode == SystemMenuMode::DISPLAY) {
       const auto &ac_sys = area_ctx_state();
@@ -755,27 +764,27 @@ class SystemAppModule final : public IApp {
           prefs, weather_state().sun_state, ctx.now.is_valid(),
           ctx.now.is_valid() ? ctx.now.hour : 12,
           ac_sys.area_ambient_pct, rs.nav.ambient_bri_override_pct);
-      sy_sig = (sy_sig ^ static_cast<uint32_t>(ac_sys.area_ambient_pct + 2)) * 16777619U;
+      h.add_i32(ac_sys.area_ambient_pct + 2);
       if (!sys_slider_drag) {
-        sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.ambient_bri_override_pct + 2)) * 16777619U;
-        sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.pct)) * 16777619U;
+        h.add_i32(rs.nav.ambient_bri_override_pct + 2);
+        h.add_u32(bri.pct);
       }
-      sy_sig = (sy_sig ^ static_cast<uint32_t>(bri.kind)) * 16777619U;
+      h.add_u32(static_cast<uint32_t>(bri.kind));
     } else if (rs.nav.system_menu_mode == SystemMenuMode::UPDATE ||
                rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
-      for (unsigned char c : ctx.fw_latest_ver.sv()) sy_sig = (sy_sig ^ c) * 16777619U;
-      for (unsigned char c : ctx.fw_release_summary.sv()) sy_sig = (sy_sig ^ c) * 16777619U;
-      sy_sig = (sy_sig ^ static_cast<uint32_t>(rs.nav.update_check_state + 1)) * 16777619U;
+      h.add_bytes(ctx.fw_latest_ver.sv());
+      h.add_bytes(ctx.fw_release_summary.sv());
+      h.add_i32(rs.nav.update_check_state + 1);
       if (rs.nav.system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
         const int rssi_i = std::isnan(ctx.wifi_rssi) ? 0 : static_cast<int>(std::round(ctx.wifi_rssi));
         const int mv_c = std::isnan(rs.hw_batt_voltage) ? 0 : static_cast<int>(std::round(rs.hw_batt_voltage * 100.0f));
         const int imu_t = std::isnan(rs.hw_imu_temp) ? 0 : static_cast<int>(std::round(rs.hw_imu_temp * 10.0f));
-        sy_sig = (sy_sig ^ static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF))) * 16777619U;
-        sy_sig = (sy_sig ^ static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
-                                                 (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28))) * 16777619U;
+        h.add_u32(static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF)));
+        h.add_u32(static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
+                                        (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28)));
       }
     }
-    return sy_sig | 1U;
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_system_page(it, ctx);
@@ -829,9 +838,454 @@ class SystemAppModule final : public IApp {
     return rs.nav.system_menu_mode == SystemMenuMode::UPDATE &&
            rs.nav.update_check_state != static_cast<int>(UpdateCheckState::Idle);
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    auto &gest = touch_gesture();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t tkey = make_tap_target_key(PageId::SYSTEM, wid, ev.param);
+
+    auto back_to_sys_root = [&]() {
+      rs.nav.system_menu_mode = 0;
+      rs.nav.menu_scroll_active = false;
+      if (ev.engine->return_from_shortcut_origin(ev.now_ms)) return;
+      mark_dirty_full();
+      rt.schedule_disp();
+    };
+
+    const int mode = rs.nav.system_menu_mode;
+    const auto pol = prefs.settings_access_policy_enum();
+    const bool locked_settings =
+        (pol == SettingsAccessPolicy::StudioOnly) ||
+        (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
+    if (locked_settings && mode != SystemMenuMode::SYSTEM_INFO) {
+      ui::pin_pad_scrub();
+      rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+      rs.nav.pending_settings_route = RouteId::NONE;
+      rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+      ev.engine->navigate_home(ev.now_ms);
+      return true;
+    }
+    if (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
+        mode == SystemMenuMode::AUDIO || mode == SystemMenuMode::POWER ||
+        mode == SystemMenuMode::PRESENCE || mode == SystemMenuMode::SYSTEM) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        back_to_sys_root();
+      }
+      return true;
+    }
+    if (mode == SystemMenuMode::SYSTEM_INFO) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (locked_settings) {
+          rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+          if (!ev.engine->return_from_shortcut_origin(ev.now_ms)) {
+            ev.engine->navigate_home(ev.now_ms);
+          }
+          return true;
+        }
+        if (ev.engine->return_from_shortcut_origin(ev.now_ms)) return true;
+        rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+    if (mode == SystemMenuMode::CONFIRM_RESTART || mode == SystemMenuMode::CONFIRM_UPDATE) {
+      return true;
+    }
+    if (mode == SystemMenuMode::UPDATE) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.update_check_state = 0;
+        if (ev.engine->return_from_shortcut_origin(ev.now_ms)) return true;
+        rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::SYS_PRIMARY_BTN && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const bool has_update = is_newer_semver(
+            rt.fw_latest_version, (rt.fw_version != nullptr) ? rt.fw_version : "0.0.0");
+        if (has_update) {
+          rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_UPDATE;
+          mark_dirty_full();
+          rt.schedule_disp();
+        } else if (rs.nav.update_check_state == 0) {
+          rs.nav.update_check_state = 1;
+          rs.nav.update_check_timer = ev.now_ms;
+          latter_runtime().check_firmware_update();
+          rt.schedule_disp();
+        }
+      }
+      return true;
+    }
+    if (mode == SystemMenuMode::COLOR_WHEEL) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+        ui_bridge().apply_theme_preset(ev.now_ms);
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::COLOR_WHEEL_SAVE && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        uint32_t color_effects = 0;
+        latter_core::record_local_custom_color_save(prefs.custom_theme_rgb, ev.now_ms, color_effects);
+        ui_bridge().apply_theme_preset(ev.now_ms);
+        rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::COLOR_WHEEL_RING) {
+        float hue = 0.0f, sat = 1.0f;
+        if (ui::hsv_wheel_pick(ev.tx, ev.ty, ui::system_color_wheel_geom(), hue, sat)) {
+          gest.axis_lock = GestureAxisLock::Slider;
+          gest.tap_cancelled = true;
+          color_wheel_hue_deg() = hue;
+          color_wheel_sat() = sat;
+          const UiColor c = hsv_to_rgb(hue / 360.0f, sat, 1.0f);
+          prefs.custom_theme_rgb = (static_cast<uint32_t>(c.r) << 16) |
+                                   (static_cast<uint32_t>(c.g) << 8) |
+                                   static_cast<uint32_t>(c.b);
+          if (rt.theme_primary != nullptr) {
+            apply_custom_rgb_slot(prefs.custom_theme_rgb, rt.theme_primary);
+          }
+          rt.schedule_disp();
+        }
+      }
+      return true;
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_rel = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::SYSTEM, wid, ev.param);
+
+    const int mode = rs.nav.system_menu_mode;
+    const auto pol = prefs.settings_access_policy_enum();
+    const bool locked_settings =
+        (pol == SettingsAccessPolicy::StudioOnly) ||
+        (pol == SettingsAccessPolicy::RequirePin && !rs.nav.settings_pin_unlocked);
+    if (locked_settings && mode != SystemMenuMode::SYSTEM_INFO) {
+      ui::pin_pad_scrub();
+      rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
+      rs.nav.pending_settings_route = RouteId::NONE;
+      rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
+      ev.engine->navigate_home(now_rel);
+      return true;
+    }
+    if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::DASHBOARD) {
+      const int total_pages = std::max(1, system_dashboard_page_count());
+      if (touch_detail::handle_tile_grid_chevron_tap(
+              wid, ev.hit, now_rel, PageId::SYSTEM,
+              rs.nav.system_dashboard_page, total_pages, rs, rt)) {
+        return true;
+      }
+      if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16 &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto route = static_cast<RouteId>(static_cast<uint8_t>(ev.param));
+        switch (route) {
+          case RouteId::SETTINGS_DISPLAY:
+            rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
+            rs.nav.display_menu_page = 1;
+            break;
+          case RouteId::SETTINGS_INTERFACE:
+            rs.nav.system_menu_mode = SystemMenuMode::INTERFACE;
+            rs.nav.interface_menu_page = 1;
+            break;
+          case RouteId::SETTINGS_AUDIO:
+            rs.nav.system_menu_mode = SystemMenuMode::AUDIO;
+            break;
+          case RouteId::SETTINGS_POWER:
+            rs.nav.system_menu_mode = SystemMenuMode::POWER;
+            rs.nav.power_menu_page = 1;
+            break;
+          case RouteId::SETTINGS_PRESENCE:
+            rs.nav.system_menu_mode = SystemMenuMode::PRESENCE;
+            break;
+          case RouteId::SETTINGS_SYSTEM:
+            rs.nav.system_menu_mode = SystemMenuMode::SYSTEM;
+            break;
+          default:
+            break;
+        }
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (!rs.nav.menu_scroll_active &&
+               (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
+                mode == SystemMenuMode::POWER)) {
+      const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
+      const int cur_pg = (mode == SystemMenuMode::POWER)
+                             ? rs.nav.power_menu_page
+                             : ((mode == SystemMenuMode::INTERFACE) ? rs.nav.interface_menu_page
+                                                                    : rs.nav.display_menu_page);
+      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        int total_rows = 0;
+        if (mode == SystemMenuMode::POWER) {
+          SysPowerRowId p_rows[6]{};
+          total_rows = collect_system_power_rows(p_rows);
+        } else if (mode == SystemMenuMode::INTERFACE) {
+          SysInterfaceRowId i_rows[5]{};
+          total_rows = collect_system_interface_rows(i_rows);
+        } else {
+          SysDisplayRowId d_rows[6]{};
+          total_rows = collect_system_display_rows(prefs, d_rows);
+        }
+        const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
+        const int target_pg = (wid == WidgetId::CHEVRON_DOWN)
+                                  ? std::min(max_pg, cur_pg + 1)
+                                  : std::max(1, cur_pg - 1);
+        if (target_pg != cur_pg) {
+          rs.nav.menu_scroll_active = true;
+          rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
+          rs.nav.menu_scroll_target_page = target_pg;
+          latter_runtime().menu_scroll_transition(now_rel);
+        }
+      } else if (mode == SystemMenuMode::POWER &&
+                 wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto row_id = static_cast<SysPowerRowId>(ev.param);
+        switch (row_id) {
+          case SysPowerRowId::PICKUP_WAKE:
+#if LATTER_HAS_IMU
+            rt.set_select_opt(PrefKey::PICKUP_TO_WAKE,
+                              cycle_option(rt.select_opt(PrefKey::PICKUP_TO_WAKE),
+                                           {"always_on", "docked_only", "disabled"}));
+#endif
+            break;
+          case SysPowerRowId::TAP_WAKE:
+            rt.set_select_opt(PrefKey::TAP_TO_WAKE,
+                              cycle_option(rt.select_opt(PrefKey::TAP_TO_WAKE),
+                                           {"single_tap", "double_tap", "docked_only", "disabled"}));
+            break;
+          case SysPowerRowId::BATTERY_TIMEOUT:
+#if LATTER_HAS_BATTERY
+            rt.set_select_opt(PrefKey::BATTERY_SCREEN_TIMEOUT,
+                              cycle_option(rt.select_opt(PrefKey::BATTERY_SCREEN_TIMEOUT),
+                                           {"10s", "15s", "30s", "1_min", "2_min", "never"}));
+#endif
+            break;
+          case SysPowerRowId::DOCKED_TIMEOUT:
+            rt.set_select_opt(PrefKey::DOCKED_IDLE_TIMEOUT,
+                              cycle_option(rt.select_opt(PrefKey::DOCKED_IDLE_TIMEOUT),
+                                           {"10s", "15s", "30s", "1_min", "2_min", "5_min", "never"}));
+            break;
+          case SysPowerRowId::HIBERNATE:
+#if LATTER_HAS_BATTERY
+            rt.set_select_opt(PrefKey::BATTERY_HIBERNATE_TIMEOUT,
+                              cycle_option(rt.select_opt(PrefKey::BATTERY_HIBERNATE_TIMEOUT),
+                                           {"5_min", "10_min", "15_min", "30_min", "disabled"}));
+#endif
+            break;
+          case SysPowerRowId::BEDTIME_SCREEN:
+            rt.set_select_opt(PrefKey::BEDTIME_DISPLAY,
+                              cycle_option(rt.select_opt(PrefKey::BEDTIME_DISPLAY),
+                                           {"screen_off", "ambient_clock"}));
+            break;
+        }
+        rt.schedule_disp();
+      } else if (mode == SystemMenuMode::DISPLAY && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (wid >= WidgetId::COLOR_SWATCH_BASE && wid < WidgetId::COLOR_SWATCH_BASE + 10) {
+          rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
+          mark_dirty_full();
+          rt.schedule_disp();
+        } else if (wid == WidgetId::SYS_BRI_SLIDER && ev.hit != nullptr) {
+          const auto bri = resolve_active_brightness_target(
+              prefs, weather_state().sun_state, rt.time_valid,
+              rt.time_valid ? rt.time_hour : 12,
+              area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+          const int next_pct = std::clamp(
+              1 + static_cast<int>(std::lround(ev.hit->norm_x(ev.tx) * 99.0f)), 1, 100);
+          if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
+              bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
+            rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
+          } else {
+            const PrefKey pk = touch_detail::brightness_pref_key_for_kind(bri.kind);
+            rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
+          }
+          rt.sync_display_brightness();
+          rt.schedule_disp();
+        } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) {
+          const auto row_id = static_cast<SysDisplayRowId>(ev.param);
+          switch (row_id) {
+            case SysDisplayRowId::AUTO_BRIGHT: {
+              const std::string next_m = cycle_option(
+                  rt.select_opt(PrefKey::AUTO_BRIGHTNESS_MODE),
+                  {"disabled", "sun_synchronized", "time_schedule", "ambient_light"});
+              rs.nav.ambient_bri_override_pct = -1;
+              rt.set_select_opt(PrefKey::AUTO_BRIGHTNESS_MODE, next_m);
+              rt.sync_display_brightness();
+              break;
+            }
+            case SysDisplayRowId::BRIGHTNESS:
+              break;
+            case SysDisplayRowId::COLOR: {
+              const std::string next_pal = cycle_option(
+                  rt.select_opt(PrefKey::ACCENT_COLOR),
+                  {"steel_blue", "pink", "blue", "green", "custom"});
+              rt.set_select_opt(PrefKey::ACCENT_COLOR, next_pal);
+              if (next_pal == "custom") {
+                rs.nav.system_menu_mode = SystemMenuMode::COLOR_WHEEL;
+                mark_dirty_full();
+              }
+              break;
+            }
+            case SysDisplayRowId::GLASS_STYLE: {
+              const std::string next_gs = cycle_option(
+                  rt.select_opt(PrefKey::GLASS_STYLE),
+                  {"auto", "clear", "dark"});
+              rt.set_select_opt(PrefKey::GLASS_STYLE, next_gs);
+              mark_dirty_full();
+              break;
+            }
+            case SysDisplayRowId::SAVER_MODE: {
+              rt.set_select_opt(PrefKey::SCREENSAVER_MODE,
+                                cycle_option(rt.select_opt(PrefKey::SCREENSAVER_MODE),
+                                             {"docked_only", "always", "never"}));
+              SysDisplayRowId d_rows[6]{};
+              const int new_rows = collect_system_display_rows(persisted_prefs(), d_rows);
+              const int new_max_pg = std::max(1, (new_rows + per_pg - 1) / per_pg);
+              rs.nav.display_menu_page = std::clamp(rs.nav.display_menu_page, 1, new_max_pg);
+              mark_dirty_full();
+              break;
+            }
+            case SysDisplayRowId::SAVER_STYLE:
+              if (rt.select_opt(PrefKey::SCREENSAVER_MODE) != "never") {
+                const int cur_i = find_pref_option_index(
+                    std::span<const std::string_view>{kPrefOptsScreensaverStyle},
+                    rt.select_opt(PrefKey::SCREENSAVER_STYLE));
+                const size_t nxt_i = (cur_i >= 0)
+                                         ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsScreensaverStyle.size())
+                                         : 0U;
+                rt.set_select_opt(PrefKey::SCREENSAVER_STYLE,
+                                  std::string(kPrefOptsScreensaverStyle[nxt_i]));
+              }
+              break;
+          }
+          rt.schedule_disp();
+        }
+      } else if (mode == SystemMenuMode::INTERFACE &&
+                 wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto row_id = static_cast<SysInterfaceRowId>(ev.param);
+        switch (row_id) {
+          case SysInterfaceRowId::FORMAT:
+            rt.set_select_opt(PrefKey::TIME_FORMAT, prefs.is_24h() ? "12h" : "24h");
+            break;
+          case SysInterfaceRowId::CLOCK_FACE: {
+            const int cur_i = find_pref_option_index(
+                std::span<const std::string_view>{kPrefOptsClockFace},
+                rt.select_opt(PrefKey::CLOCK_FACE));
+            const size_t nxt_i = (cur_i >= 0)
+                                     ? ((static_cast<size_t>(cur_i) + 1U) % kPrefOptsClockFace.size())
+                                     : 0U;
+            rt.set_select_opt(PrefKey::CLOCK_FACE, std::string(kPrefOptsClockFace[nxt_i]));
+            break;
+          }
+          case SysInterfaceRowId::WEATHER_SKY:
+            rt.sw_toggle(PrefKey::WEATHER_BACKGROUND);
+            break;
+          case SysInterfaceRowId::MUSIC_AUTO_OPEN:
+            rt.set_select_opt(PrefKey::MUSIC_AUTO_OPEN,
+                              cycle_option(rt.select_opt(PrefKey::MUSIC_AUTO_OPEN),
+                                           {"now_playing", "lyrics", "off"}));
+            break;
+          case SysInterfaceRowId::NAV_BAR_OVERFLOW:
+            rt.set_select_opt(PrefKey::NAV_BAR_OVERFLOW,
+                              cycle_option(rt.select_opt(PrefKey::NAV_BAR_OVERFLOW),
+                                           {"scrollable", "more_menu"}));
+            mark_dirty_full();
+            break;
+        }
+        rt.schedule_disp();
+      }
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::AUDIO) {
+      if (wid == WidgetId::SYS_ALERT_VOL_SLIDER && ev.hit != nullptr &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int raw = static_cast<int>(std::lround(ev.hit->norm_x(ev.tx) * 80.0f));
+        const int nxt_a = std::clamp(20 + ((raw + 2) / 5) * 5, 20, 100);
+        rt.set_num_val(PrefKey::ALERT_VOLUME, static_cast<float>(nxt_a), /*force_emit=*/true);
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const auto row_id = static_cast<SysAudioRowId>(ev.param);
+        switch (row_id) {
+          case SysAudioRowId::WAKE_MODE:
+            rt.set_select_opt(PrefKey::WAKE_WORD_MODE,
+                              cycle_option(rt.select_opt(PrefKey::WAKE_WORD_MODE),
+                                           {"docked_only", "always_on", "disabled"}));
+            break;
+          case SysAudioRowId::WAKE_WORD:
+            if (rt.select_opt(PrefKey::WAKE_WORD_MODE) != "disabled") {
+              latter_runtime().cycle_primary_wake_word();
+            }
+            break;
+          case SysAudioRowId::ALERT_VOL:
+            break;
+          case SysAudioRowId::WAKE_SCREEN:
+            rt.sw_toggle(PrefKey::WAKE_SCREEN_ON_ASSIST);
+            break;
+        }
+        rt.schedule_disp();
+      }
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::PRESENCE &&
+               wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int slot = static_cast<int>(ev.param);
+      if (slot == 0) {
+        rt.sw_toggle(PrefKey::BLE_BEACON_ENABLED);
+      } else if (slot == 1 && rt.sw_state(PrefKey::BLE_BEACON_ENABLED)) {
+#if LATTER_HAS_BATTERY
+        const size_t next_i = (static_cast<size_t>(prefs.ble_beacon_mode) + 1U) % kPrefOptsBleBeaconMode.size();
+        rt.set_select_opt(PrefKey::BLE_BEACON_MODE, kPrefOptsBleBeaconMode[next_i]);
+#endif
+      }
+      rt.schedule_disp();
+    } else if (!rs.nav.menu_scroll_active && mode == SystemMenuMode::SYSTEM) {
+      if (wid == WidgetId::SYS_SECONDARY_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_RESTART;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int slot = static_cast<int>(ev.param);
+        if (slot == 0) {
+          rs.nav.system_menu_mode = SystemMenuMode::SYSTEM_INFO;
+          mark_dirty_full();
+          rt.schedule_disp();
+        } else if (slot == 1) {
+          rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
+          rs.nav.update_check_state = 0;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      }
+    } else if (!rs.nav.menu_scroll_active &&
+               (mode == SystemMenuMode::CONFIRM_RESTART || mode == SystemMenuMode::CONFIRM_UPDATE)) {
+      if (wid == WidgetId::CONFIRM_CANCEL && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.system_menu_mode = (mode == SystemMenuMode::CONFIRM_RESTART)
+                                      ? SystemMenuMode::SYSTEM
+                                      : SystemMenuMode::UPDATE;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::CONFIRM_ACCEPT && touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (mode == SystemMenuMode::CONFIRM_RESTART) {
+          latter_runtime().restart_device();
+        } else {
+          latter_runtime().trigger_firmware_update();
+        }
+      }
+    }
+    return true;
   }
 };
 

@@ -303,18 +303,51 @@ inline UiColor rgb565_hw_to_uicolor(uint16_t hw) noexcept {
   };
 }
 
-// Compute Q4-exact PPA destination square centered on (cx, cy) with zero edge replication.
-inline bool compute_vol_ppa_rect(int cx, int cy, float eff_r,
-                                 int &dst_x0, int &dst_y0, int &dst_side) noexcept {
+// Compute Q4-exact PPA destination square centered on (cx, cy) with zero edge replication,
+// plus full-sprite or exact-integer-source-row partial Y-band slice parameters.
+struct VolPpaBand {
+  int dst_x0 = 0;
+  int dst_y0 = 0;
+  int dst_w = 0;
+  int dst_h = 0;
+  int crop_y0 = 0;
+  int crop_h = 0;
+};
+
+inline bool compute_vol_ppa_band(int cx, int cy, float eff_r, VolPpaBand &out) noexcept {
+  if (clip_y_band_count() != 1U) return false;
   constexpr int kStep = kVolGridN / 16;
   const int max_side = (SCREEN_MIN_DIM / kStep) * kStep;
   if (max_side < kStep) return false;
   const int raw_side = static_cast<int>(eff_r * 2.0f + 0.5f);
   const int snapped = ((raw_side + (kStep >> 1)) / kStep) * kStep;
-  dst_side = std::clamp(snapped, kStep, max_side);
+  const int dst_side = std::clamp<int>(snapped, kStep, max_side);
   if (dst_side > SCREEN_W || dst_side > SCREEN_H) return false;
-  dst_x0 = std::clamp(cx - (dst_side >> 1), 0, SCREEN_W - dst_side);
-  dst_y0 = std::clamp(cy - (dst_side >> 1), 0, SCREEN_H - dst_side);
+  const int full_x0 = std::clamp<int>(cx - (dst_side >> 1), 0, SCREEN_W - dst_side);
+  const int full_y0 = std::clamp<int>(cy - (dst_side >> 1), 0, SCREEN_H - dst_side);
+
+  const int cy0 = clip_y0();
+  const int cy1 = clip_y1();
+  const int vis_y0 = std::max<int>(cy0, full_y0);
+  const int vis_y1 = std::min<int>(cy1, full_y0 + dst_side - 1);
+  if (vis_y0 > vis_y1) return false;
+
+  const int64_t num_y0 = static_cast<int64_t>(vis_y0 - full_y0) * static_cast<int64_t>(kVolGridN);
+  const int64_t num_y1 = static_cast<int64_t>(vis_y1 + 1 - full_y0) * static_cast<int64_t>(kVolGridN);
+  if (!((cy0 <= full_y0 && cy1 >= full_y0 + dst_side - 1) ||
+        ((num_y0 % dst_side == 0) && (num_y1 % dst_side == 0)))) {
+    return false;
+  }
+  const int crop_y0 = static_cast<int>(num_y0 / dst_side);
+  const int crop_h = static_cast<int>(num_y1 / dst_side) - crop_y0;
+  if (crop_h <= 0) return false;
+
+  out.dst_x0 = full_x0;
+  out.dst_y0 = vis_y0;
+  out.dst_w = dst_side;
+  out.dst_h = vis_y1 - vis_y0 + 1;
+  out.crop_y0 = crop_y0;
+  out.crop_h = crop_h;
   return true;
 }
 
@@ -679,10 +712,9 @@ LATTER_HOT_PIXEL void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc)
   }
 
   uint16_t *const fb = active_frame_buf16();
-  int ppa_x0 = 0, ppa_y0 = 0, ppa_side = 0;
+  VolPpaBand ppa_band{};
   const bool can_ppa = kVaHasHwPpa && (fb != nullptr) &&
-                       (clip_y0() == 0) && (clip_y1() == SCREEN_H - 1) &&
-                       compute_vol_ppa_rect(cx, cy, eff_r, ppa_x0, ppa_y0, ppa_side);
+                       compute_vol_ppa_band(cx, cy, eff_r, ppa_band);
 
   // Pass 1: Volumetric grid using cached VolPolarCell (zero sqrt / atan2 / pow)
   constexpr int N = kVolGridN;
@@ -876,8 +908,10 @@ LATTER_HOT_PIXEL void render_va_nebula(Rgb565Surface &it, const VaRenderCtx &vc)
   // Pass 2: Hardware 2D PPA scale on P4, or pure-integer Q16 DDA bilinear upscale on S3/host
   bool used_ppa = false;
   if (can_ppa) {
-    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_x0, ppa_y0, ppa_side, ppa_side,
-                                    sprite_hw, N, N, 0, 0, N, N, true, frame_base_psram_clean());
+    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_band.dst_x0, ppa_band.dst_y0,
+                                    ppa_band.dst_w, ppa_band.dst_h,
+                                    sprite_hw, N, N, 0, ppa_band.crop_y0, N, ppa_band.crop_h,
+                                    true, frame_base_psram_clean());
     if (!used_ppa) {
       // Rare PPA failure fallback: populate Q2 grids from sprite or skip gracefully on next frame
       for (size_t i = 0; i < static_cast<size_t>(N) * static_cast<size_t>(N); ++i) {
@@ -1054,10 +1088,9 @@ LATTER_HOT_PIXEL void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc
   }
 
   uint16_t *const fb = active_frame_buf16();
-  int ppa_x0 = 0, ppa_y0 = 0, ppa_side = 0;
+  VolPpaBand ppa_band{};
   const bool can_ppa = kVaHasHwPpa && (fb != nullptr) &&
-                       (clip_y0() == 0) && (clip_y1() == SCREEN_H - 1) &&
-                       compute_vol_ppa_rect(cx, cy, r_outer, ppa_x0, ppa_y0, ppa_side);
+                       compute_vol_ppa_band(cx, cy, r_outer, ppa_band);
 
   // Pass 1: Dual-Channel Coarse Grid — Organic Parker-Spiral Plumes + Aurora Emerald
   constexpr int N = kVolGridN;
@@ -1186,8 +1219,10 @@ LATTER_HOT_PIXEL void render_va_solaris(Rgb565Surface &it, const VaRenderCtx &vc
   // Pass 2a: Hardware 2D PPA scale on P4, or pure-integer Q16 DDA bilinear upscale on S3/host
   bool used_ppa = false;
   if (can_ppa) {
-    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_x0, ppa_y0, ppa_side, ppa_side,
-                                    sprite_hw, N, N, 0, 0, N, N, true, frame_base_psram_clean());
+    used_ppa = ppa_srm_scale_rgb565(fb, SCREEN_W, ppa_band.dst_x0, ppa_band.dst_y0,
+                                    ppa_band.dst_w, ppa_band.dst_h,
+                                    sprite_hw, N, N, 0, ppa_band.crop_y0, N, ppa_band.crop_h,
+                                    true, frame_base_psram_clean());
     if (!used_ppa) {
       for (size_t i = 0; i < static_cast<size_t>(N) * static_cast<size_t>(N); ++i) {
         const UiColor c = rgb565_hw_to_uicolor(sprite_hw[i]);

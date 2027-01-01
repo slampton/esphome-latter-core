@@ -200,7 +200,6 @@ class MjpegFrameParser {
 
   void set_boundary(std::string_view boundary_or_content_type);
   std::string_view boundary() const noexcept { return boundary_; }
-  std::string_view delimiter() const noexcept { return delimiter_; }
 
   void reset() noexcept;
 

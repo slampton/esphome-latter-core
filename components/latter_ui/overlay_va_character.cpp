@@ -1,5 +1,4 @@
 #include "overlay_va_internal.h"
-#include "overlay_va_jazzy_data.h"
 
 #include <algorithm>
 #include <cmath>
@@ -450,21 +449,35 @@ LATTER_HOT_PIXEL void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *spri
   uint16_t *const fb = active_frame_buf16();
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
+  const int vis_y0 = std::max<int>(cy0, dst_y0);
+  const int vis_y1 = std::min<int>(cy1, dst_y0 + dst_h - 1);
+  if (vis_y0 > vis_y1) return;
+
+  const int64_t num_y0 = static_cast<int64_t>(vis_y0 - dst_y0) * static_cast<int64_t>(sh);
+  const int64_t num_y1 = static_cast<int64_t>(vis_y1 + 1 - dst_y0) * static_cast<int64_t>(sh);
+  const bool exact_y_slice =
+      ((cy0 <= dst_y0) && (cy1 >= dst_y0 + dst_h - 1)) ||
+      ((num_y0 % dst_h == 0) && (num_y1 % dst_h == 0));
   const bool can_ppa = kVaHasHwPpa && (fb != nullptr) &&
-                       (cy0 == 0) && (cy1 == SCREEN_H - 1) &&
+                       clip_band_contains_range(vis_y0, vis_y1) &&
                        (dst_x0 >= 0) && (dst_y0 >= 0) &&
-                       (dst_x0 + dst_w <= SCREEN_W) && (dst_y0 + dst_h <= SCREEN_H);
+                       (dst_x0 + dst_w <= SCREEN_W) && (dst_y0 + dst_h <= SCREEN_H) &&
+                       exact_y_slice;
   if (can_ppa) {
-    if (ppa_srm_scale_rgb565(fb, SCREEN_W, dst_x0, dst_y0, dst_w, dst_h,
-                             sprite_hw, sw, sh, 0, 0, sw, sh, true, frame_base_psram_clean())) {
+    const int crop_y0 = static_cast<int>(num_y0 / dst_h);
+    const int crop_h = static_cast<int>(num_y1 / dst_h) - crop_y0;
+    if (crop_h > 0 &&
+        ppa_srm_scale_rgb565(fb, SCREEN_W, dst_x0, vis_y0, dst_w, vis_y1 - vis_y0 + 1,
+                             sprite_hw, sw, sh, 0, crop_y0, sw, crop_h,
+                             true, frame_base_psram_clean())) {
       return;
     }
   }
 
-  const int y_start = std::max(cy0, dst_y0);
-  const int y_end = std::min(cy1, dst_y0 + dst_h - 1);
-  const int x_start = std::max(0, dst_x0);
-  const int x_end = std::min(SCREEN_W - 1, dst_x0 + dst_w - 1);
+  const int y_start = vis_y0;
+  const int y_end = vis_y1;
+  const int x_start = std::max<int>(std::max<int>(0, clip_x0()), dst_x0);
+  const int x_end = std::min<int>(std::min<int>(SCREEN_W - 1, clip_x1()), dst_x0 + dst_w - 1);
   if (y_start > y_end || x_start > x_end) return;
 
   const uint16_t black_hw = encode_hw_rgb565_raw(0U);
@@ -474,6 +487,7 @@ LATTER_HOT_PIXEL void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *spri
   const int32_t fy_step = static_cast<int32_t>((static_cast<int64_t>(sh - 1) << 16) / std::max(1, dst_h - 1));
 
   for (int py = y_start; py <= y_end; ++py) {
+    if (!row_in_clip_band(py)) continue;
     const int32_t fy = std::clamp<int32_t>((py - dst_y0) * fy_step, 0, max_fy);
     const int sy0 = fy >> 16;
     const uint32_t ty8 = static_cast<uint32_t>((fy >> 8) & 255);
@@ -518,16 +532,17 @@ LATTER_HOT_PIXEL void blit_sprite_scaled(Rgb565Surface &it, const uint16_t *spri
 
 }  // namespace
 
-// Generic LPK2 modular cel-sprite puppet renderer (built-in Jazzy + future Option C .lpack packs).
+// Generic LPK2 modular cel-sprite puppet renderer (streamed Jazzy + dynamic .lpk2 packs).
 // Layer indices:
 //   0 = listen_body, 1 = vad_body, 2 = think_body,
 //   3 = eyes_blink, 4 = mouth_oh, 5 = mouth_ah,
 //   6 = tail_in, 7 = tail_mid, 8 = tail_out.
-void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
+bool render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
                               const uint8_t *pack_bytes, size_t pack_len) {
+  if (pack_bytes == nullptr || pack_len == 0U) return false;
   auto &b = va_char_buffers();
-  if (!ensure_lpk2_loaded(b, pack_bytes, pack_len)) return;
-  if (b.layer_count < 9U) return;
+  if (!ensure_lpk2_loaded(b, pack_bytes, pack_len)) return false;
+  if (b.layer_count < 9U) return false;
 
   static uint32_t next_blink_ms = 0U;
   static uint32_t blink_until_ms = 0U;
@@ -604,7 +619,7 @@ void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
     if (!ok) {
       b.cached_comp_key = 0xFFFFFFFFU;
       b.sprite_valid = false;
-      return;
+      return false;
     }
     b.cached_comp_key = comp_key;
     b.sprite_valid = false;
@@ -615,12 +630,12 @@ void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
   }
 
   // Target size snapped to exact Q4 PPA step (cw / 16 = 15 px for 240x240)
-  const int step = std::max(1, static_cast<int>(b.cw) / 16);
+  const int step = std::max<int>(1, static_cast<int>(b.cw) / 16);
   const int max_side = (SCREEN_MIN_DIM / step) * step;
-  if (max_side < step) return;
+  if (max_side < step) return false;
   const float scale_frac = is_vad ? 0.89f : 0.86f;
   const int raw_side = static_cast<int>(static_cast<float>(SCREEN_MIN_DIM) * scale_frac + 0.5f);
-  const int dst_side = std::clamp(((raw_side + (step >> 1)) / step) * step, step, max_side);
+  const int dst_side = std::clamp<int>(((raw_side + (step >> 1)) / step) * step, step, max_side);
 
   float bob_f = 0.0f;
   if (is_speak) {
@@ -631,18 +646,21 @@ void render_va_character_pack(Rgb565Surface &it, const VaRenderCtx &vc,
     bob_f = -fast_sin(vc.va_t * (is_think ? 1.5f : 2.0f)) * static_cast<float>(SCREEN_MIN_DIM) * 0.004f;
   }
 
-  const int dst_x0 = std::clamp(vc.cx - (dst_side >> 1), 0, SCREEN_W - dst_side);
-  const int dst_y0 = std::clamp(vc.cy - (dst_side >> 1) + static_cast<int>(bob_f + (bob_f >= 0.0f ? 0.5f : -0.5f)),
-                                0, SCREEN_H - dst_side);
+  const int dst_x0 = std::clamp<int>(vc.cx - (dst_side >> 1), 0, SCREEN_W - dst_side);
+  const int dst_y0 = std::clamp<int>(vc.cy - (dst_side >> 1) + static_cast<int>(bob_f + (bob_f >= 0.0f ? 0.5f : -0.5f)),
+                                     0, SCREEN_H - dst_side);
   blit_sprite_scaled(it, b.sprite_hw, static_cast<int>(b.cw), static_cast<int>(b.ch),
                      dst_x0, dst_y0, dst_side, dst_side);
+  return true;
 }
 
 // ==============================================================================
 // Profile 8: "Jazzy" (LPK2 64-Color Modular Cel-Sprite Cat · Dynamic Theme Collar)
 // ==============================================================================
-void render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc) {
-  render_va_character_pack(it, vc, kVaJazzyLpk2Blob, sizeof(kVaJazzyLpk2Blob));
+bool render_va_jazzy(Rgb565Surface &it, const VaRenderCtx &vc) {
+  const auto &vs = latter_core::runtime_state().voice;
+  return render_va_character_pack(it, vc, vs.dynamic_lpk2_data,
+                                  static_cast<size_t>(vs.dynamic_lpk2_len));
 }
 
 bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
@@ -660,8 +678,5 @@ bool validate_and_decode_lpk2_pack(const uint8_t *pack_bytes, size_t pack_len,
   }
   return true;
 }
-
-const uint8_t *va_jazzy_lpk2_data() noexcept { return kVaJazzyLpk2Blob; }
-size_t va_jazzy_lpk2_size() noexcept { return sizeof(kVaJazzyLpk2Blob); }
 
 }  // namespace latter_ui::va_detail

@@ -41,17 +41,16 @@ class ClockAppModule final : public IApp {
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
-    uint32_t ch = 2166136261U;
-    ch = (ch ^ weather_state().rev) * 16777619U;
-    ch = (ch ^ static_cast<uint32_t>(effective_clock_face(prefs, rs, ctx.now_ms) + 1U)) * 16777619U;
-    ch = (ch ^ ((prefs.show_clock_seconds ? 1U : 0U) |
-                (prefs.clock_show_weather ? 2U : 0U) |
-                (prefs.clock_show_alarm ? 4U : 0U))) * 16777619U;
-    ch = (ch ^ rs.alarms.snooze_until) * 16777619U;
-    ch = (ch ^ static_cast<uint32_t>(prefs.alarm_count)) * 16777619U;
-    const std::string_view sim_sv = effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms);
-    for (char c : sim_sv) ch = (ch ^ static_cast<unsigned char>(c)) * 16777619U;
-    return ch | 1U;
+    Fnv1a32 h;
+    h.add_u32(weather_state().rev);
+    h.add_u32(static_cast<uint32_t>(effective_clock_face(prefs, rs, ctx.now_ms) + 1U));
+    h.add_u32((prefs.show_clock_seconds ? 1U : 0U) |
+              (prefs.clock_show_weather ? 2U : 0U) |
+              (prefs.clock_show_alarm ? 4U : 0U));
+    h.add_u32(rs.alarms.snooze_until);
+    h.add_u32(static_cast<uint32_t>(prefs.alarm_count));
+    h.add_str(effective_weather_sim_cstr(device_prefs_state(), rs, ctx.now_ms));
+    return h.finish_non_zero();
   }
   bool live_sec_active(const UiFrameContext &ctx) const noexcept override {
     return ctx.prefs().show_clock_seconds;
@@ -59,9 +58,36 @@ class ClockAppModule final : public IApp {
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_clock_page(it, ctx);
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    if (ev.ty <= layout().top_edge_zone_y()) return true;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint32_t tkey = make_tap_target_key(PageId::CLOCK, ev.widget_id, ev.param);
+    if (prefs.home_screen_enabled && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::HOME);
+      rs.nav.gui_page = PageId::HOME;
+      rs.nav.home_subpage = 0;
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_home_area_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint32_t tkey = make_tap_target_key(PageId::CLOCK, ev.widget_id, ev.param);
+    if (prefs.home_screen_enabled && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::HOME);
+      rs.nav.gui_page = PageId::HOME;
+      rs.nav.home_subpage = 0;
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+    return true;
   }
 };
 

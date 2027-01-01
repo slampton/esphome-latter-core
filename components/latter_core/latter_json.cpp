@@ -494,16 +494,6 @@ bool JsonCursor::read_bool(bool &out) noexcept {
   return fail();
 }
 
-bool JsonCursor::read_i64(int64_t &out) noexcept {
-  std::string_view raw;
-  if (!scan_number_raw(raw)) return false;
-  int64_t v = 0;
-  const auto [ptr, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), v, 10);
-  if (ec != std::errc{} || ptr != raw.data() + raw.size()) return fail();
-  out = v;
-  return true;
-}
-
 bool JsonCursor::read_int(int &out) noexcept {
   std::string_view raw;
   if (!scan_number_raw(raw)) return false;
@@ -534,6 +524,67 @@ bool JsonCursor::read_string(std::string &out) {
     return true;
   }
   return decode_escaped_string_to(s, e, out);
+}
+
+bool JsonCursor::read_string_sink_(void *ctx,
+                                   void (*assign_fn)(void *, const char *, size_t),
+                                   void (*prepare_fn)(void *, size_t),
+                                   void (*append_fn)(void *, const char *, size_t)) {
+  size_t s = 0U, e = 0U;
+  bool esc = false;
+  if (!scan_string_raw(s, e, esc)) return false;
+  if (!esc) {
+    assign_fn(ctx, src_.data() + s, e - s);
+    return true;
+  }
+  prepare_fn(ctx, e - s);
+  size_t i = s;
+  while (i < e) {
+    const size_t run_start = i;
+    while (i < e && src_[i] != '\\') ++i;
+    if (i > run_start) {
+      append_fn(ctx, src_.data() + run_start, i - run_start);
+    }
+    if (i >= e) break;
+    ++i;  // skip '\\'
+    if (i >= e) return fail();
+    const char esc_ch = src_[i++];
+    char tmp[4];
+    size_t n = 0U;
+    switch (esc_ch) {
+      case '"':  tmp[0] = '"';  n = 1U; break;
+      case '\\': tmp[0] = '\\'; n = 1U; break;
+      case '/':  tmp[0] = '/';  n = 1U; break;
+      case 'b':  tmp[0] = '\b'; n = 1U; break;
+      case 'f':  tmp[0] = '\f'; n = 1U; break;
+      case 'n':  tmp[0] = '\n'; n = 1U; break;
+      case 'r':  tmp[0] = '\r'; n = 1U; break;
+      case 't':  tmp[0] = '\t'; n = 1U; break;
+      case 'u': {
+        uint32_t u1 = 0U;
+        if (!parse_hex4(src_, i, u1)) return fail();
+        i += 4U;
+        uint32_t cp = u1;
+        if (u1 >= 0xD800U && u1 <= 0xDBFFU) {
+          uint32_t u2 = 0U;
+          if (i + 6U > e || src_[i] != '\\' || src_[i + 1U] != 'u' ||
+              !parse_hex4(src_, i + 2U, u2) || u2 < 0xDC00U || u2 > 0xDFFFU) {
+            return fail();
+          }
+          i += 6U;
+          cp = 0x10000U + (((u1 - 0xD800U) << 10U) | (u2 - 0xDC00U));
+        } else if (u1 >= 0xDC00U && u1 <= 0xDFFFU) {
+          return fail();
+        }
+        n = encode_utf8_cp(cp, tmp);
+        break;
+      }
+      default:
+        return fail();
+    }
+    if (n > 0U) append_fn(ctx, tmp, n);
+  }
+  return true;
 }
 
 bool JsonCursor::read_string_view(std::string_view &out, std::string &scratch) {

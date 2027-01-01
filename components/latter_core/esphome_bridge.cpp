@@ -77,24 +77,6 @@ template struct BridgeRob<MipiDsiMarkDirtyTag, &esphome::mipi_dsi::MipiDsi::mark
 
 namespace latter_core {
 
-#if defined(USE_API) && defined(USE_API_HOMEASSISTANT_SERVICES)
-bool emit_api_rpc_event(std::string_view frame) {
-  if (link_state().ha_actions_pending ||
-      esphome::api::global_api_server == nullptr ||
-      !esphome::api::global_api_server->is_connected()) {
-    return false;
-  }
-  esphome::api::HomeassistantActionRequest req;
-  req.service = esphome::ProgmemStringRef::from_lit("esphome.latter_rpc");
-  req.is_event = true;
-  req.data.init(1);
-  auto &kv = req.data.emplace_back();
-  kv.key = esphome::ProgmemStringRef::from_lit("p");
-  kv.value = esphome::ProgmemStringRef(frame.data(), frame.size());
-  return esphome::api::global_api_server->send_homeassistant_action(req);
-}
-#endif
-
 #if defined(USE_API) && defined(USE_API_NOISE)
 bool refresh_pin_session_key_from_api() {
   if (esphome::api::global_api_server == nullptr) {
@@ -131,7 +113,8 @@ bool refresh_pin_session_key_from_api() {
 #endif
 
 #ifdef USE_VOICE_ASSISTANT
-void stop_va_microphone(esphome::voice_assistant::VoiceAssistant *va) {
+namespace {
+void stop_va_microphone_(esphome::voice_assistant::VoiceAssistant *va) {
   if (va == nullptr) return;
 #ifdef USE_MICROPHONE
   auto *ms = va->*bridge_get(VA_MicSource_Tag{});
@@ -140,13 +123,14 @@ void stop_va_microphone(esphome::voice_assistant::VoiceAssistant *va) {
   }
 #endif
 }
+}  // namespace
 
 void abort_voice_assistant(esphome::voice_assistant::VoiceAssistant *va) {
 #ifdef USE_API
   esphome::api::APIConnection *conn = nullptr;
   if (va != nullptr) {
     conn = va->get_api_connection();
-    stop_va_microphone(va);
+    stop_va_microphone_(va);
     va->request_stop();
     va->reset_conversation_id();
     (va->*bridge_get(VA_SetState_Tag{}))(esphome::voice_assistant::State::IDLE,
@@ -160,7 +144,7 @@ void abort_voice_assistant(esphome::voice_assistant::VoiceAssistant *va) {
   }
 #else
   if (va != nullptr) {
-    stop_va_microphone(va);
+    stop_va_microphone_(va);
     va->request_stop();
     va->reset_conversation_id();
     (va->*bridge_get(VA_SetState_Tag{}))(esphome::voice_assistant::State::IDLE,

@@ -599,8 +599,8 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(!parse_shortcut_record(R"({"k":"page","t":"32","l":"Bad"})", pg_bad));
     LATTER_CHECK(!parse_shortcut_record(R"({"k":"page","t":"abc","l":"Bad"})", pg_bad));
 
-    std::vector<ShortcutItem> dock_dst{};
-    std::vector<ShortcutItem> pin_dst{};
+    decltype(ShortcutsState{}.dock_items) dock_dst{};
+    decltype(ShortcutsState{}.pinned_items) pin_dst{};
     const std::string mix_blob =
         R"([{"k":"page","t":"1","l":"Kitchen"},{"k":"route","t":"app:music","l":"Music"}])";
     append_shortcut_records_blob(mix_blob, dock_dst, 24U, /*is_pinned_list=*/false);

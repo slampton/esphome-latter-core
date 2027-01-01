@@ -177,7 +177,7 @@ void test_nav_all_routes_and_trait_gating() {
     LATTER_CHECK(rs.showcase.music_hud_lock);
 
     // Advance 12 seconds -> HUD must NOT auto-fade while music_hud_lock is held
-    (void)frame_cadence().step_250ms(34200U, false, false, "", 8000U);
+    (void)step_ui_cadence_250ms(34200U, false, false, "", 8000U);
     LATTER_CHECK(rs.music.hud_active);
 
     // nav:music_hud:off clears lock and hides HUD
@@ -399,7 +399,6 @@ void test_showcase_va_cycle_and_rendering() {
   auto check_phase = [&](uint32_t dt_ms, bool exp_vad, bool exp_tts, std::string_view exp_status) {
     fx.fill(0U);
     fx.ctx.now_ms = 10000U + dt_ms;
-    fx.ctx.va_visual_profile_opt = effective_va_visual_profile_cstr(persisted_prefs(), rs, fx.ctx.now_ms);
     const auto st = SystemTakeoverState::from_context(fx.ctx);
     LATTER_CHECK(st.va_active);
     LATTER_CHECK(st.va_vad_active == exp_vad);
@@ -432,7 +431,7 @@ void test_showcase_va_cycle_and_rendering() {
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "reticle");
 
   // Cadence controller keeps 20ms anim poller alive for VA preview
-  const auto c20 = frame_cadence().step_20ms(15800U, true, false, false, false, false, false, 8000U);
+  const auto c20 = step_ui_cadence_20ms(15800U, true, false, false, false, false, false, 8000U);
   LATTER_CHECK(!c20.stop_anim_poller);
 }
 

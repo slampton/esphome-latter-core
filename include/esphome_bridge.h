@@ -58,31 +58,19 @@ class MipiDsi;
 
 namespace latter_core {
 
-#if defined(USE_API) && defined(USE_API_HOMEASSISTANT_SERVICES)
-bool emit_api_rpc_event(std::string_view frame);
-#else
-inline bool emit_api_rpc_event(std::string_view) { return false; }
-#endif
-
 #if defined(USE_API) && defined(USE_API_NOISE)
 bool refresh_pin_session_key_from_api();
 #else
 inline bool refresh_pin_session_key_from_api() { return false; }
 #endif
 
-inline void emit_api_rpc_event_sink(void *, const std::string &frame) {
-  (void)emit_api_rpc_event(std::string_view(frame.data(), frame.size()));
-}
-
 #ifdef USE_VOICE_ASSISTANT
-void stop_va_microphone(esphome::voice_assistant::VoiceAssistant *va);
 void abort_voice_assistant(esphome::voice_assistant::VoiceAssistant *va);
 void on_api_client_authenticated(esphome::voice_assistant::VoiceAssistant *va,
                                  std::string_view client_info,
                                  std::string_view client_address);
 void clean_disconnect_api_before_hibernate(esphome::voice_assistant::VoiceAssistant *va);
 #else
-inline void stop_va_microphone(esphome::voice_assistant::VoiceAssistant *) {}
 inline void abort_voice_assistant(esphome::voice_assistant::VoiceAssistant *) {}
 inline void on_api_client_authenticated(esphome::voice_assistant::VoiceAssistant *,
                                         std::string_view, std::string_view) {}

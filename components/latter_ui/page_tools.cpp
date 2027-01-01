@@ -4,6 +4,7 @@
 #include "ui_touch_recognizer.h"
 #include "touch_dispatch_internal.h"
 #include "hal_display_lifecycle.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,6 +12,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+#ifdef USE_ESP32
+#include <esp_random.h>
+#endif
 
 namespace latter_ui {
 using namespace latter_core;
@@ -143,7 +148,7 @@ void render_calculator_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
                         is_del_key ? ctx.font_small : ctx.font_btn_bold,
                         WidgetId::NONE);
       if (is_minus_key) {
-        ui::draw_icon_minus(it, kx_mid, ky_mid, std::max(7, dp_px(9)), text_c, true);
+        render_mdi_icon(it, "mdi:minus", kx_mid, ky_mid, std::max(14, 2 * std::max(7, dp_px(9))), text_c, true);
       }
 
       const int min_px = ly.min_row_hit_px();
@@ -1019,6 +1024,14 @@ void render_tools_page(Rgb565Surface &it, const UiFrameContext &ctx) {
 
 namespace {
 
+inline uint32_t next_tools_rng_u32() noexcept {
+#ifdef USE_ESP32
+  return esp_random();
+#else
+  return static_cast<uint32_t>(std::rand());
+#endif
+}
+
 class ToolsAppModule final : public IApp {
  public:
   int id() const noexcept override { return PageId::TOOLS; }
@@ -1031,27 +1044,47 @@ class ToolsAppModule final : public IApp {
     return rs.nav.tools_subpage == ToolsSubpage::LEVEL;
   }
   bool needs_anim(const DeviceRuntimeState &rs, uint32_t) const noexcept override {
-    return rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP && coin_state().anim_active;
+    return (rs.nav.tools_subpage == ToolsSubpage::STOPWATCH && rs.stopwatch.running) ||
+           (rs.nav.tools_subpage == ToolsSubpage::DICE && dice_state().anim_active) ||
+           (rs.nav.tools_subpage == ToolsSubpage::LEVEL) ||
+           (rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP && coin_state().anim_active);
+  }
+  void on_enter(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    rs.nav.tools_menu_page = 0;
+    rs.nav.menu_scroll_active = false;
+  }
+  void on_exit(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    const auto &rt = touch_engine().runtime();
+    const int prev_tool = rs.nav.tools_subpage;
+    rs.nav.tools_subpage = 0;
+    if (prev_tool == ToolsSubpage::FLASHLIGHT) {
+      rt.sync_display_brightness();
+    }
+    if (prev_tool == ToolsSubpage::LEVEL) {
+      rt.apply_power_policy();
+    }
   }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
-    uint32_t tl_sig = 2166136261U;
-    for (unsigned char c : effective_tools_items_sv(prefs)) tl_sig = (tl_sig ^ c) * 16777619U;
-    tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_subpage + 1)) * 16777619U;
-    tl_sig = (tl_sig ^ static_cast<uint32_t>(rs.nav.tools_menu_page + 1)) * 16777619U;
-    tl_sig = (tl_sig ^ rs.stopwatch.elapsed_ms ^ (static_cast<uint32_t>(rs.stopwatch.lap_count) << 24)) * 16777619U;
+    Fnv1a32 h;
+    h.add_bytes(effective_tools_items_sv(prefs));
+    h.add_i32(rs.nav.tools_subpage + 1);
+    h.add_i32(rs.nav.tools_menu_page + 1);
+    h.add_u32(rs.stopwatch.elapsed_ms ^ (static_cast<uint32_t>(rs.stopwatch.lap_count) << 24));
     if (rs.nav.tools_subpage == ToolsSubpage::CALCULATOR) {
-      tl_sig = (tl_sig ^ calculator_state_sig()) * 16777619U;
+      h.add_u32(calculator_state_sig());
     } else if (rs.nav.tools_subpage == ToolsSubpage::DICE) {
       const auto &ds = dice_state();
-      tl_sig = (tl_sig ^ static_cast<uint32_t>((ds.val_1 & 0x0F) | ((ds.val_2 & 0x0F) << 4) |
-                                               (ds.anim_active ? 0x100 : 0))) * 16777619U;
+      h.add_u32(static_cast<uint32_t>((ds.val_1 & 0x0F) | ((ds.val_2 & 0x0F) << 4) |
+                                      (ds.anim_active ? 0x100 : 0)));
     } else if (rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP) {
       const auto &cs = coin_state();
-      tl_sig = (tl_sig ^ static_cast<uint32_t>((cs.side & 0x03) | (cs.anim_active ? 0x04 : 0))) * 16777619U;
+      h.add_u32(static_cast<uint32_t>((cs.side & 0x03) | (cs.anim_active ? 0x04 : 0)));
     }
-    return tl_sig | 1U;
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_tools_page(it, ctx);
@@ -1077,9 +1110,152 @@ class ToolsAppModule final : public IApp {
             ts == ToolsSubpage::DICE || ts == ToolsSubpage::LEVEL ||
             ts == ToolsSubpage::COIN_FLIP);
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_ms = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::TOOLS, wid, ev.param);
+    const int sub = rs.nav.tools_subpage;
+    if (sub == ToolsSubpage::LAUNCHER) return true;
+
+    auto exit_tool_subpage = [&](bool sync_policy) {
+      rs.nav.tools_subpage = 0;
+      if (sync_policy) rt.apply_power_policy();
+      if (ev.engine->return_from_shortcut_origin(now_ms)) return;
+      mark_dirty_full();
+      rt.schedule_disp();
+    };
+
+#if LATTER_ROUND_DISPLAY
+    if (sub == ToolsSubpage::STOPWATCH) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        exit_tool_subpage(false);
+        return true;
+      }
+      if (wid == WidgetId::SW_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (!rs.stopwatch.running) {
+          rs.stopwatch.running = true;
+          rs.stopwatch.started_in_analog = true;
+          rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
+        } else {
+          rs.stopwatch.running = false;
+          rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;
+        }
+        latter_core::check_and_emit_timer_alarm_state(now_ms);
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::SW_LAP_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (rs.stopwatch.running) {
+          touch_detail::record_stopwatch_lap(rs.stopwatch, now_ms - rs.stopwatch.start_time_ms);
+        } else if (rs.stopwatch.elapsed_ms > 0) {
+          rs.stopwatch.lap_ms = rs.stopwatch.elapsed_ms;
+        }
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::SW_RESET_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.stopwatch.reset();
+        latter_core::check_and_emit_timer_alarm_state(now_ms);
+        rt.schedule_disp();
+      }
+      return true;
+    }
+#endif
+
+    if (sub == ToolsSubpage::DICE) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        exit_tool_subpage(true);
+      } else if (wid == WidgetId::DICE_ROLL_BTN && !dice_state().anim_active &&
+                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        trigger_dice_roll(now_ms, next_tools_rng_u32(), next_tools_rng_u32());
+        rt.schedule_disp();
+      }
+      return true;
+    }
+
+    if (sub == ToolsSubpage::FLASHLIGHT) {
+      if (ev.ty <= layout().top_edge_zone_y()) return true;
+      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.nav.tools_subpage = 0;
+        rt.sync_display_brightness();
+        if (!ev.engine->return_from_shortcut_origin(now_ms)) {
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      }
+      return true;
+    }
+
+    if (sub == ToolsSubpage::CALCULATOR) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        reset_calculator_state();
+        exit_tool_subpage(false);
+      } else if (wid >= WidgetId::CALC_KEY_BASE && wid < WidgetId::CALC_KEY_BASE + 20 &&
+                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        handle_calculator_key_index(static_cast<int>(wid - WidgetId::CALC_KEY_BASE));
+        rt.schedule_disp();
+      }
+      return true;
+    }
+
+    if (sub == ToolsSubpage::LEVEL) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        exit_tool_subpage(true);
+      }
+      return true;
+    }
+
+    if (sub == ToolsSubpage::COIN_FLIP) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        exit_tool_subpage(true);
+      } else if (wid == WidgetId::COIN_FLIP_BTN && !coin_state().anim_active &&
+                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        trigger_coin_flip(now_ms, next_tools_rng_u32());
+        rt.schedule_disp();
+      }
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_system_tools_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_rel = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::TOOLS, wid, ev.param);
+
+    if (rs.nav.tools_subpage == ToolsSubpage::LAUNCHER && !rs.nav.menu_scroll_active) {
+      const int total_pages = active_tools_launcher_page_count(persisted_prefs());
+      if (touch_detail::handle_tile_grid_chevron_tap(
+              wid, ev.hit, now_rel, PageId::TOOLS,
+              rs.nav.tools_menu_page, total_pages, rs, rt)) {
+        return true;
+      }
+      if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16 &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int target_sub = static_cast<int>(ev.param);
+        if (target_sub > 0) {
+          rs.nav.tools_subpage = target_sub;
+          if (target_sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
+          else if (target_sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
+          rt.apply_power_policy();
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      }
+    } else if (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      rs.nav.tools_subpage = 0;
+      rt.sync_display_brightness();
+      if (!ev.engine->return_from_shortcut_origin(now_rel)) {
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    }
+    return true;
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
     auto &rs = runtime_state();

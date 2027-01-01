@@ -546,12 +546,114 @@ void test_intercom_protocol_and_session_fsm() {
   reset_runtime_state();
 }
 
+void test_afe_microphone_and_speaker_ref_downsampler() {
+  using namespace latter_core;
+
+  // 1. SpeakerRefDownsampler3x: DC unity gain, arbitrary odd chunk sizes, stereo->mono fold,
+  //    and exact spectral null at 16 kHz (period-3 zero-sum cos(2*pi*n/3) wave).
+  {
+    SpeakerRefDownsampler3x ds{};
+    int16_t dc_in[97];
+    for (int16_t &s : dc_in) s = 4500;
+    int16_t out16[64]{};
+    // Feed in awkward chunk lengths (7, 13, 31, 46 = 97 frames -> floor(97/3) = 32 samples).
+    size_t n = 0U;
+    n += ds.process(dc_in + 0, 7U, 1U, out16 + n, 64U - n);
+    n += ds.process(dc_in + 7, 13U, 1U, out16 + n, 64U - n);
+    n += ds.process(dc_in + 20, 31U, 1U, out16 + n, 64U - n);
+    n += ds.process(dc_in + 51, 46U, 1U, out16 + n, 64U - n);
+    LATTER_CHECK(n == 32U);
+    // After 2-sample startup transient, steady-state DC must be exact 4500.
+    for (size_t i = 2U; i < n; ++i) {
+      LATTER_CHECK(out16[i] == 4500);
+    }
+
+    // Exact 16 kHz alias-folding tone at 48 kHz: [+9000, -4500, -4500, +9000, -4500, -4500, ...]
+    // 5-tap sinc^2 [1,2,3,2,1]/9 must annihilate 16 kHz to 0 in steady state!
+    ds.reset();
+    int16_t tone16k[60];
+    for (size_t i = 0U; i < 60U; ++i) {
+      tone16k[i] = (i % 3U == 0U) ? 9000 : -4500;
+    }
+    int16_t tone_out[20]{};
+    const size_t tn = ds.process(tone16k, 60U, 1U, tone_out, 20U);
+    LATTER_CHECK(tn == 20U);
+    for (size_t i = 2U; i < tn; ++i) {
+      LATTER_CHECK(tone_out[i] == 0);
+    }
+
+    // Stereo 48 kHz input averages L and R cleanly.
+    ds.reset();
+    int16_t stereo48[24];  // 12 stereo frames: L=+6000, R=+2000 -> mono +4000
+    for (size_t i = 0U; i < 12U; ++i) {
+      stereo48[i * 2U] = 6000;
+      stereo48[i * 2U + 1U] = 2000;
+    }
+    int16_t st_out[4]{};
+    LATTER_CHECK(ds.process(stereo48, 12U, 2U, st_out, 4U) == 4U);
+    LATTER_CHECK(st_out[2] == 4000 && st_out[3] == 4000);
+  }
+
+  // 2. LatterAfeMicrophone fan-out seam: raw 16 kHz mic + 48->16 kHz post-mixer ref + DMA timestamps
+  {
+    struct BargeInCapture {
+      size_t mic_samples{0U};
+      size_t ref_samples{0U};
+      uint32_t dma_frames{0U};
+      int64_t last_mic_ts{0};
+      int64_t last_dma_ts{0};
+      int16_t last_ref_val{0};
+    };
+    BargeInCapture cap{};
+    auto &afe = latter_afe_microphone();
+    afe.reset();
+    LATTER_CHECK(!afe.has_barge_in_consumer());
+
+    afe.bind_barge_in_consumer(
+        &cap,
+        +[](void *c, const int16_t *, size_t n, int64_t ts) {
+          auto *b = static_cast<BargeInCapture *>(c);
+          b->mic_samples += n;
+          b->last_mic_ts = ts;
+        },
+        +[](void *c, const int16_t *ref, size_t n, uint32_t) {
+          auto *b = static_cast<BargeInCapture *>(c);
+          b->ref_samples += n;
+          if (n > 0U) b->last_ref_val = ref[n - 1U];
+        },
+        +[](void *c, uint32_t frames, int64_t ts) {
+          auto *b = static_cast<BargeInCapture *>(c);
+          b->dma_frames += frames;
+          b->last_dma_ts = ts;
+        });
+    LATTER_CHECK(afe.has_barge_in_consumer());
+
+    const int16_t mic_frame[160]{123, -123};
+    afe.on_raw_mic_pcm16(mic_frame, 160U, 550000LL);
+    afe.on_speaker_dma_played(480U, 548000LL);
+
+    int16_t spk48[960];
+    for (int16_t &s : spk48) s = 1800;
+    const size_t produced16 = afe.on_post_mixer_speaker_pcm48(spk48, 960U, 1U);
+    LATTER_CHECK(produced16 == 320U);
+    LATTER_CHECK(cap.mic_samples == 160U && cap.last_mic_ts == 550000LL);
+    LATTER_CHECK(cap.dma_frames == 480U && cap.last_dma_ts == 548000LL);
+    LATTER_CHECK(cap.ref_samples == 320U && cap.last_ref_val == 1800);
+    LATTER_CHECK(afe.raw_mic_callbacks() == 1U && afe.speaker_dma_callbacks() == 1U);
+
+    afe.clear_barge_in_consumer();
+    LATTER_CHECK(!afe.has_barge_in_consumer());
+    afe.reset();
+  }
+}
+
 }  // namespace
 
 void run_intercom_audio_tests() {
   test_intercom_wire_codec_and_ws_engine();
   test_intercom_dsp_rings_and_upsampler();
   test_intercom_protocol_and_session_fsm();
+  test_afe_microphone_and_speaker_ref_downsampler();
 }
 
 }  // namespace latter_test

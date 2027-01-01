@@ -14,7 +14,7 @@
 namespace latter_core {
 
 int parse_thermostats_summary_records(std::string_view raw,
-                                      std::vector<ThermostatZoneItem> &out_items,
+                                      PsramVector<ThermostatZoneItem> &out_items,
                                       int max_items,
                                       bool has_area_col) {
   out_items.clear();
@@ -83,7 +83,7 @@ int parse_thermostats_summary_records(std::string_view raw,
 
 namespace {
 
-void append_alarms_meta_records(std::string_view raw, std::vector<AlarmPanelItem> &out) {
+void append_alarms_meta_records(std::string_view raw, PsramVector<AlarmPanelItem> &out) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
@@ -129,7 +129,7 @@ void append_alarms_meta_records(std::string_view raw, std::vector<AlarmPanelItem
   if (dropped > 0U) note_proto_truncated_records("home_hub_alarms", dropped);
 }
 
-void append_thermostats_meta_records(std::string_view raw, std::vector<ThermostatZoneItem> &out) {
+void append_thermostats_meta_records(std::string_view raw, PsramVector<ThermostatZoneItem> &out) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
@@ -176,7 +176,7 @@ void append_thermostats_meta_records(std::string_view raw, std::vector<Thermosta
 }
 
 void append_entry_meta_records(std::string_view raw, bool is_lock,
-                               std::vector<EntryControlItem> &out, int max_of_kind) {
+                               PsramVector<EntryControlItem> &out, int max_of_kind) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
@@ -224,7 +224,7 @@ void append_entry_meta_records(std::string_view raw, bool is_lock,
   if (dropped > 0U) note_proto_truncated_records(is_lock ? "home_hub_locks" : "home_hub_garages", dropped);
 }
 
-void append_vacuums_meta_records(std::string_view raw, std::vector<VacuumUnitItem> &out) {
+void append_vacuums_meta_records(std::string_view raw, PsramVector<VacuumUnitItem> &out) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
@@ -270,7 +270,7 @@ void append_vacuums_meta_records(std::string_view raw, std::vector<VacuumUnitIte
   if (dropped > 0U) note_proto_truncated_records("home_hub_vacuums", dropped);
 }
 
-void append_remote_meta_records(std::string_view raw, std::vector<RemoteSlotItem> &out) {
+void append_remote_meta_records(std::string_view raw, PsramVector<RemoteSlotItem> &out) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
@@ -285,7 +285,7 @@ void append_remote_meta_records(std::string_view raw, std::vector<RemoteSlotItem
     JsonObjectIter obj{};
     if (!cur.enter_object(obj)) break;
     int slot_num = 0;
-    std::string label, entity_id;
+    PsramString label, entity_id;
     std::string_view key;
     bool ok = true;
     while (cur.next_key(obj, key, key_scratch)) {
@@ -307,7 +307,11 @@ void append_remote_meta_records(std::string_view raw, std::vector<RemoteSlotItem
       if (out.size() <= idx) out.resize(idx + 1U);
       auto &dst = out[idx];
       dst.entity_id = std::move(entity_id);
-      dst.name = label.empty() ? format_remote_entity_fallback(dst.entity_id) : std::move(label);
+      if (label.empty()) {
+        dst.name = format_remote_entity_fallback(dst.entity_id.view());
+      } else {
+        dst.name = std::move(label);
+      }
     } else {
       ++dropped;
     }
@@ -388,14 +392,15 @@ bool parse_strict_nonneg_int(std::string_view raw, int &out) noexcept {
   return true;
 }
 
-void parse_pinned_page_titles_json(std::string_view raw_obj, std::vector<PinnedPageTitle> &dst) {
+void parse_pinned_page_titles_json(std::string_view raw_obj, PsramVector<PinnedPageTitle> &dst) {
   dst.clear();
   if (raw_obj.empty()) return;
   JsonCursor cur(raw_obj);
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return;
   std::string_view key;
-  std::string key_scratch, val;
+  std::string key_scratch;
+  PsramString val;
   uint32_t dropped = 0U;
   while (cur.next_key(obj, key, key_scratch)) {
     if (dst.size() >= ShortcutsState::kMaxPinnedPageTitles) {
@@ -409,9 +414,9 @@ void parse_pinned_page_titles_json(std::string_view raw_obj, std::vector<PinnedP
       continue;
     }
     if (!cur.read_string_or_null(val)) break;
-    const std::string_view trimmed = trim_ascii_ws(val);
+    const std::string_view trimmed = trim_ascii_ws(val.view());
     if (!trimmed.empty()) {
-      std::string clamped(utf8_safe_prefix(trimmed, static_cast<size_t>(kLimitPinnedPageTitleMaxChars)));
+      PsramString clamped(utf8_safe_prefix(trimmed, static_cast<size_t>(kLimitPinnedPageTitleMaxChars)));
       bool updated = false;
       for (auto &existing : dst) {
         if (static_cast<int>(existing.page) == pg_idx) {
@@ -786,7 +791,7 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
   }
 
   // Reorder staged entries so all locks precede all garages (matching home_hub_live index order).
-  std::vector<EntryControlItem> ordered_entries;
+  PsramVector<EntryControlItem> ordered_entries;
   ordered_entries.reserve(hub.stage_entries.size());
   for (auto &e : hub.stage_entries) {
     if (e.is_lock) ordered_entries.push_back(std::move(e));
@@ -1002,7 +1007,7 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
         JsonObjectIter tobj{};
         if (!tcur.enter_object(tobj)) break;
         auto &dst = hub.thermostats[idx];
-        std::string mode;
+        PsramString mode;
         float th_temp = NAN, cur_temp = NAN;
         std::string_view key;
         bool ok = true;
@@ -1264,10 +1269,9 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
   }
   if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
-  std::string call_id, state, kind, peer_id, peer_name, peer_area, cam_ent, duplex, ws_url;
+  std::string call_id, state, kind, peer_name, peer_area, cam_ent, duplex, ws_url;
   bool muted = false;
   bool talking = false;
-  uint32_t started_at = 0U;
 
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
@@ -1283,7 +1287,8 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
     } else if (key == "kind") {
       ok = cur.read_string_or_null(kind);
     } else if (key == "peer_id") {
-      ok = cur.read_string_or_null(peer_id);
+      std::string_view unused_sv;
+      ok = cur.read_string_view_or_null(unused_sv, key_scratch);
     } else if (key == "peer_name") {
       ok = cur.read_string_or_null(peer_name);
     } else if (key == "peer_area") {
@@ -1299,7 +1304,8 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
     } else if (key == "ws_url") {
       ok = cur.read_string_or_null(ws_url);
     } else if (key == "started_at") {
-      ok = cur.read_u32_or(started_at, 0U);
+      uint32_t unused_started_at = 0U;
+      ok = cur.read_u32_or(unused_started_at, 0U);
     } else {
       ok = cur.skip_value();
     }
@@ -1312,7 +1318,6 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
   st.call_id = std::move(call_id);
   st.state = state.empty() ? std::string("idle") : std::move(state);
   st.kind = std::move(kind);
-  st.peer_id = std::move(peer_id);
   st.peer_name = std::move(peer_name);
   st.peer_area = std::move(peer_area);
   st.camera_entity = std::move(cam_ent);
@@ -1320,7 +1325,6 @@ bool parse_proto_intercom_call_payload(std::string_view payload,
   st.muted = muted;
   st.talking = talking;
   st.ws_url = std::move(ws_url);
-  st.started_at = started_at;
   if (st.is_active()) {
     if (!was_active || st.local_active_since_ms == 0U) {
       st.local_active_since_ms = (now_ms == 0U) ? 1U : now_ms;
@@ -1342,7 +1346,7 @@ bool parse_proto_intercom_peers_payload(std::string_view payload,
   }
   if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
-  std::vector<IntercomPeerRecord> parsed_peers{};
+  PsramVector<IntercomPeerRecord> parsed_peers{};
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return false;
@@ -1868,7 +1872,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return false;
 
-  std::string kind_s, target_s, action_s, label_s, icon_s, badge_s, accent_s, val_s;
+  PsramString kind_s, target_s, action_s, label_s, icon_s, badge_s, accent_s, val_s;
   bool confirm = false;
   int state_i = -1;
   bool has_p = false, has_c = false, has_r = false;
@@ -1943,20 +1947,20 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   const uint8_t parsed_col_span = static_cast<uint8_t>(std::clamp(cs_val, 1, kTileGridMaxCols));
   const uint8_t parsed_row_span = static_cast<uint8_t>(std::clamp(rs_val, 1, kTileGridMaxRows));
 
-  std::string parsed_value_text;
+  PsramString parsed_value_text;
   {
-    const std::string_view trimmed_val = trim_ascii_ws(val_s);
+    const std::string_view trimmed_val = trim_ascii_ws(val_s.view());
     if (!trimmed_val.empty()) {
       parsed_value_text.assign(utf8_safe_prefix(trimmed_val, static_cast<size_t>(kLimitShortcutValueTextMaxBytes)));
     }
   }
 
-  const std::string_view badge_sv = trim_ascii_ws(badge_s);
+  const std::string_view badge_sv = trim_ascii_ws(badge_s.view());
   const ShortcutBadgeStyle parsed_badge =
       eq_ascii_ci_sv(badge_sv, "inverted") ? ShortcutBadgeStyle::INVERTED : ShortcutBadgeStyle::GLASS;
 
   uint32_t parsed_custom_rgb = 0U;
-  const std::string_view accent_sv = trim_ascii_ws(accent_s);
+  const std::string_view accent_sv = trim_ascii_ws(accent_s.view());
   ShortcutAccent parsed_accent = ShortcutAccent::DEFAULT;
   if (eq_ascii_ci_sv(accent_sv, "primary")) parsed_accent = ShortcutAccent::PRIMARY;
   else if (eq_ascii_ci_sv(accent_sv, "gold")) parsed_accent = ShortcutAccent::GOLD;
@@ -1976,13 +1980,13 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     if (target_s == "app:settings") {
       out_item.route_id = RouteId::SETTINGS_ROOT;
       out_item.target = "app:settings";
-      out_item.label = label_s.empty() ? "Settings" : std::move(label_s);
+      out_item.label = label_s.empty() ? PsramString("Settings") : std::move(label_s);
     } else {
-      const auto *spec = find_shortcut_route(target_s);
+      const auto *spec = find_shortcut_route(target_s.view());
       if (spec == nullptr) return false;
       out_item.route_id = spec->id;
       out_item.target = spec->token;
-      out_item.label = label_s.empty() ? std::string(spec->label) : std::move(label_s);
+      out_item.label = label_s.empty() ? PsramString(spec->label) : std::move(label_s);
     }
     out_item.icon = std::move(icon_s);
     out_item.confirm = false;
@@ -2001,7 +2005,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
   }
 
   if (kind_s == "entity") {
-    if (target_s.empty() || target_s.find('.') == std::string::npos || action_s.empty()) {
+    if (target_s.empty() || target_s.find('.') == PsramString::npos || action_s.empty()) {
       return false;
     }
     out_item.kind = ShortcutKind::ENTITY;
@@ -2027,16 +2031,24 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
 
   if (kind_s == "page") {
     int pg_target = -1;
-    if (!parse_strict_nonneg_int(target_s, pg_target) ||
+    if (!parse_strict_nonneg_int(target_s.view(), pg_target) ||
         pg_target < 0 || pg_target >= kTileGridMaxLogicalPages) {
       return false;
     }
     out_item.kind = ShortcutKind::PAGE;
     out_item.route_id = RouteId::NONE;
     out_item.page_target = static_cast<int8_t>(pg_target);
-    out_item.target = std::to_string(pg_target);
+    char num_buf[16];
+    std::snprintf(num_buf, sizeof(num_buf), "%d", pg_target);
+    out_item.target = num_buf;
     out_item.action.clear();
-    out_item.label = label_s.empty() ? ("Page " + std::to_string(pg_target + 1)) : std::move(label_s);
+    if (label_s.empty()) {
+      char lbl_buf[24];
+      std::snprintf(lbl_buf, sizeof(lbl_buf), "Page %d", pg_target + 1);
+      out_item.label = lbl_buf;
+    } else {
+      out_item.label = std::move(label_s);
+    }
     out_item.icon = std::move(icon_s);
     out_item.confirm = false;
     out_item.state = -1;
@@ -2056,7 +2068,7 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
 }
 
 void append_shortcut_records_blob(std::string_view blob,
-                                  std::vector<ShortcutItem> &dst,
+                                  PsramVector<ShortcutItem> &dst,
                                   size_t max_total,
                                   bool is_pinned_list) {
   if (blob.empty()) return;

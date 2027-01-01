@@ -56,54 +56,79 @@ inline uint32_t compute_takeover_signature(
 }
 
 inline int compute_active_subpage_id(
-    const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) {
-  const int ic_pg = (rs.intercom.subtab == 0) ? rs.intercom.peer_page
-                                              : latter_core::home_hub_state().broadcast_page;
-  const int hub_drill = (rs.intercom.broadcast_dictation_active ? 4 : 0) |
-                        (latter_core::home_hub_state().more_open ? 2 : 0) |
-                        (rs.intercom.subtab & 1) |
-                        ((latter_core::home_hub_tab() == latter_core::HomeHubTab::INTERCOM
-                              ? ic_pg
-                              : latter_core::home_hub_state().entry_page) << 3);
-  int cal_vert_pg = rs.cal.overview_page;
-  if (rs.cal.drilldown >= latter_core::CalDrilldown::PICK_TITLE) {
-    cal_vert_pg = rs.cal.picker_page;
-  } else if (rs.cal.subpage == latter_core::CalendarSubpage::DAY) {
-    cal_vert_pg = rs.cal.day_page;
-  } else if (rs.cal.subpage == latter_core::CalendarSubpage::WEEK) {
-    cal_vert_pg = rs.cal.week_page;
+    const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) noexcept {
+  switch (rs.nav.gui_page) {
+    case latter_core::PageId::HOME:
+      return (rs.nav.home_subpage & 0xFF) | ((latter_core::home_dock_page() & 0xFF) << 8);
+    case latter_core::PageId::MUSIC:
+      return (static_cast<int>(rs.music.view) & 0x0F) |
+             ((static_cast<int>(rs.music.drilldown) & 0x07) << 4) |
+             ((static_cast<int>(rs.music.takeover) & 0x07) << 7) |
+             ((rs.music.mode_bar_win_start & 0x07) << 10);
+    case latter_core::PageId::GAMES:
+      return rs.nav.active_game;
+    case latter_core::PageId::SYSTEM: {
+      const int disp_pg = (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
+                              ? rs.nav.interface_menu_page
+                              : rs.nav.display_menu_page;
+      return (rs.nav.system_menu_mode & 0xFF) |
+             ((rs.nav.system_dashboard_page & 0x0F) << 8) |
+             ((rs.nav.power_menu_page & 0x0F) << 12) |
+             ((disp_pg & 0x0F) << 16);
+    }
+    case latter_core::PageId::WEATHER:
+      return rs.nav.sky_weather_subpage;
+    case latter_core::PageId::AREA:
+      return rs.nav.area_subpage;
+    case latter_core::PageId::REMOTE:
+      return rs.nav.remote_subpage;
+    case latter_core::PageId::TOOLS:
+      return (rs.nav.tools_subpage & 0xFF) |
+             ((rs.nav.tools_menu_page & 0xFF) << 8) |
+             ((latter_core::timer_view_slot() & 0x0F) << 16);
+    case latter_core::PageId::HOME_HUB: {
+      const int ic_pg = (rs.intercom.subtab == 0) ? rs.intercom.peer_page
+                                                  : latter_core::home_hub_state().broadcast_page;
+      const int hub_drill = (rs.intercom.broadcast_dictation_active ? 4 : 0) |
+                            (latter_core::home_hub_state().more_open ? 2 : 0) |
+                            (rs.intercom.subtab & 1) |
+                            ((latter_core::home_hub_tab() == latter_core::HomeHubTab::INTERCOM
+                                  ? ic_pg
+                                  : latter_core::home_hub_state().entry_page) << 3);
+      return (latter_core::home_hub_tab() & 0x0F) |
+             ((latter_core::home_hub_mode_bar_page() & 0x0F) << 4) |
+             ((hub_drill & 0xFF) << 8);
+    }
+    case latter_core::PageId::TIME:
+      return (rs.nav.time_subpage & 0x0F) |
+             ((rs.nav.world_clock_page & 0x0F) << 4) |
+             ((latter_core::timer_view_slot() & 0x0F) << 8) |
+             ((rs.alarms.edit_idx & 0x0F) << 12);
+    case latter_core::PageId::PINNED:
+      return rs.nav.pinned_menu_page & 0xFFFF;
+    case latter_core::PageId::CALENDAR: {
+      int cal_vert_pg = rs.cal.overview_page;
+      if (rs.cal.drilldown >= latter_core::CalDrilldown::PICK_TITLE) {
+        cal_vert_pg = rs.cal.picker_page;
+      } else if (rs.cal.subpage == latter_core::CalendarSubpage::DAY) {
+        cal_vert_pg = rs.cal.day_page;
+      } else if (rs.cal.subpage == latter_core::CalendarSubpage::WEEK) {
+        cal_vert_pg = rs.cal.week_page;
+      }
+      return (rs.cal.subpage & 0x0F) |
+             ((rs.cal.drilldown & 0x0F) << 4) |
+             ((cal_vert_pg & 0xFF) << 8) |
+             (rs.cal.delete_confirm_open ? (1 << 16) : 0);
+    }
+    case latter_core::PageId::CAMERAS:
+      return (rs.cameras.tab & 0x0F) |
+             ((rs.cameras.grid_page & 0x0F) << 4) |
+             (rs.cameras.hud_active ? (1 << 8) : 0) |
+             (rs.cameras.quick_reply_open ? (1 << 9) : 0) |
+             (rs.cameras.landscape_mode ? (1 << 10) : 0);
+    default:
+      return 0;
   }
-  const int cal_sub_id =
-      (rs.cal.subpage & 0x0F) |
-      ((rs.cal.drilldown & 0x0F) << 4) |
-      ((cal_vert_pg & 0xFF) << 8) |
-      (rs.cal.delete_confirm_open ? (1 << 16) : 0);
-  const int music_sub_id =
-      (static_cast<int>(rs.music.view) & 0x0F) |
-      ((static_cast<int>(rs.music.drilldown) & 0x07) << 4) |
-      ((static_cast<int>(rs.music.takeover) & 0x07) << 7) |
-      ((rs.music.mode_bar_win_start & 0x07) << 10);
-  const int cam_sub_id =
-      (rs.cameras.tab & 0x0F) |
-      ((rs.cameras.grid_page & 0x0F) << 4) |
-      (rs.cameras.hud_active ? (1 << 8) : 0) |
-      (rs.cameras.quick_reply_open ? (1 << 9) : 0) |
-      (rs.cameras.landscape_mode ? (1 << 10) : 0);
-  return compute_subpage_id(
-      rs.nav.gui_page, rs.nav.home_subpage, latter_core::home_dock_page(),
-      music_sub_id, rs.nav.active_game,
-      rs.nav.system_menu_mode, rs.nav.system_dashboard_page,
-      rs.nav.power_menu_page,
-      (rs.nav.system_menu_mode == SystemMenuMode::INTERFACE)
-          ? rs.nav.interface_menu_page
-          : rs.nav.display_menu_page,
-      rs.nav.sky_weather_subpage, rs.nav.area_subpage, rs.nav.remote_subpage,
-      rs.nav.tools_subpage, rs.nav.tools_menu_page,
-      latter_core::timer_view_slot(), latter_core::home_hub_tab(),
-      rs.nav.time_subpage, rs.nav.world_clock_page,
-      rs.alarms.edit_idx,
-      latter_core::home_hub_mode_bar_page(), hub_drill, rs.nav.pinned_menu_page,
-      cal_sub_id, cam_sub_id);
 }
 
 bool is_music_lyrics_anim_active(uint32_t now_ms, bool local_media_playing = false);
@@ -153,7 +178,7 @@ struct FrameRenderPlan {
   SystemTakeoverState takeover_st{};
   int band_y0{0};
   int band_y1{0};
-  DirtyRectList dirty_rects{};
+  DirtyYBands dirty_bands{};
 };
 
 struct PostFrameSchedule {

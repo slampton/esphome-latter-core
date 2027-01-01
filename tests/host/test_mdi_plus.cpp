@@ -332,15 +332,20 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
 
   HostSurfaceFixture fix{};
 
-  // 1. Verify draw_icon_lightbulb(is_on=true vs false) renders distinct solid vs outline glyphs
+  // 1. Verify resolve_state_mdi_slug("mdi:lightbulb", 1 vs 0) renders distinct solid vs outline glyphs
   {
+    char slug_buf[64]{};
     fix.fill(0U);
-    ui::draw_icon_lightbulb(fix.surf, fix.ctx.cx, fix.ctx.cy, 20, fix.ctx.col_gold, false, true);
+    render_mdi_icon(
+        fix.surf, resolve_state_mdi_slug("mdi:lightbulb", 1, slug_buf, sizeof(slug_buf)),
+        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_gold, false);
     const std::vector<uint16_t> px_on = fix.pixels;
     const size_t cnt_on = count_nonzero_pixels(px_on);
 
     fix.fill(0U);
-    ui::draw_icon_lightbulb(fix.surf, fix.ctx.cx, fix.ctx.cy, 20, fix.ctx.col_gold, false, false);
+    render_mdi_icon(
+        fix.surf, resolve_state_mdi_slug("mdi:lightbulb", 0, slug_buf, sizeof(slug_buf)),
+        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_gold, false);
     const size_t cnt_off = count_nonzero_pixels(fix.pixels);
 
     LATTER_CHECK(cnt_on > 0U && cnt_off > 0U);
@@ -348,15 +353,20 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     LATTER_CHECK(cnt_on > cnt_off);  // Solid silhouette fills more pixels than outline
   }
 
-  // 2. Verify draw_icon_shield_home(is_armed=true vs false) renders distinct solid vs outline glyphs
+  // 2. Verify resolve_state_mdi_slug("mdi:shield-home", 1 vs 0) renders distinct solid vs outline glyphs
   {
+    char slug_buf[64]{};
     fix.fill(0U);
-    ui::draw_icon_shield_home(fix.surf, fix.ctx.cx, fix.ctx.cy, 20, fix.ctx.col_red, false, true);
+    render_mdi_icon(
+        fix.surf, resolve_state_mdi_slug("mdi:shield-home", 1, slug_buf, sizeof(slug_buf)),
+        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_red, false);
     const std::vector<uint16_t> px_armed = fix.pixels;
     const size_t cnt_armed = count_nonzero_pixels(px_armed);
 
     fix.fill(0U);
-    ui::draw_icon_shield_home(fix.surf, fix.ctx.cx, fix.ctx.cy, 20, fix.ctx.col_red, false, false);
+    render_mdi_icon(
+        fix.surf, resolve_state_mdi_slug("mdi:shield-home", 0, slug_buf, sizeof(slug_buf)),
+        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_red, false);
     const size_t cnt_disarmed = count_nonzero_pixels(fix.pixels);
 
     LATTER_CHECK(cnt_armed > 0U && cnt_disarmed > 0U);

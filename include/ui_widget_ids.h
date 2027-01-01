@@ -16,6 +16,18 @@ static constexpr uint8_t kHitCircle      = 0x08;
 static constexpr uint8_t kHitLongPress   = 0x10;
 static constexpr uint8_t kHitVertSlider  = 0x20;
 
+// Sub-target address inside a composite micro-widget tile/row (Pinned Phase 3, Activity Area, ControlGrid).
+enum class WidgetPart : uint8_t {
+  Primary   = 0,
+  Medallion = 1,
+  Decrement = 2,
+  Increment = 3,
+  Slider    = 4,
+  Secondary = 5,
+  Action0   = 6,
+  Action1   = 7,
+};
+
 namespace WidgetId {
   static constexpr uint16_t NONE               = 0;
 
@@ -81,7 +93,6 @@ namespace WidgetId {
   static constexpr uint16_t MUSIC_SCRUB_BAR    = 124;
   static constexpr uint16_t MUSIC_SHUFFLE_BTN  = 127;
   static constexpr uint16_t MUSIC_REPEAT_BTN   = 128;
-  static constexpr uint16_t MUSIC_ART_TAP      = 129;
 
   // Shared HSV wheel & 4-column stepper
   static constexpr uint16_t COLOR_WHEEL_RING   = 130;

@@ -455,12 +455,6 @@ inline Rgb565Surface bind_frame_buffer(DispT *disp, esphome::display::Display &i
   return make_esphome_surface(it);
 }
 
-template <typename DispT>
-inline Rgb565Surface bind_frame_buffer(DispT *const *disp_ptr, esphome::display::Display &it) {
-  if (disp_ptr != nullptr) return bind_frame_buffer(*disp_ptr, it);
-  return make_esphome_surface(it);
-}
-
 inline void sync_ctx_link_health(UiFrameContext &ctx) {
   auto &ls = latter_core::link_state();
 #ifdef USE_API
@@ -484,45 +478,11 @@ inline void sync_ctx_link_health(UiFrameContext &ctx) {
   ctx.ha_disconnect_ms = ls.last_ha_disconnect_ms;
 }
 
-// Thin Display& convenience overloads forwarding to Rgb565Surface
-inline bool render_system_takeovers(esphome::display::Display &it, const UiFrameContext &ctx,
-                                    const SystemTakeoverState &st) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  return render_system_takeovers(surf, ctx, st);
-}
-
-inline void render_active_page(esphome::display::Display &it, const UiFrameContext &ctx) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  render_active_page(surf, ctx);
-}
-
-inline void render_home_indicator_bar(esphome::display::Display &it, int cx, int y_pos = kHomeBarY,
-                                      UiColor bar_col = kChromeHomePill) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  render_home_indicator_bar(surf, cx, y_pos, bar_col);
-}
-
-inline void render_offline_pill(esphome::display::Display &it, const UiFrameContext &ctx) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  render_offline_pill(surf, ctx);
-}
-
-inline void render_static_day_night_sky_base(esphome::display::Display &it, int cx, int cy, bool is_night) {
-  Rgb565Surface surf = make_esphome_surface(it);
-  render_static_day_night_sky_base(surf, cx, cy, is_night);
-}
-
 template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void schedule_disp_update(DispT *disp) {
   mark_dirty_full();
   DisplayUpdateScheduler::request_ptr(disp);
-}
-
-template <typename DispT>
-inline void schedule_disp_update(DispT *const *disp_ptr) {
-  mark_dirty_full();
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_ptr(*disp_ptr);
 }
 
 template <typename DispT>
@@ -533,22 +493,10 @@ inline void schedule_coalesced_disp_update(DispT *disp, uint32_t coalesce_ms = 2
 }
 
 template <typename DispT>
-inline void schedule_coalesced_disp_update(DispT *const *disp_ptr, uint32_t coalesce_ms = 28U) {
-  mark_dirty_full();
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_coalesced_ptr(*disp_ptr, coalesce_ms);
-}
-
-template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void schedule_band_disp_update(DispT *disp, int y0, int y1) {
   mark_dirty_band(y0, y1);
   DisplayUpdateScheduler::request_ptr(disp);
-}
-
-template <typename DispT>
-inline void schedule_band_disp_update(DispT *const *disp_ptr, int y0, int y1) {
-  mark_dirty_band(y0, y1);
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_ptr(*disp_ptr);
 }
 
 template <typename DispT>
@@ -559,20 +507,9 @@ inline void schedule_anim_disp_update(DispT *disp) {
 }
 
 template <typename DispT>
-inline void schedule_anim_disp_update(DispT *const *disp_ptr) {
-  mark_dirty_full();
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_anim_ptr(*disp_ptr);
-}
-
-template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void request_anim_disp_update(DispT *disp) {
   DisplayUpdateScheduler::request_anim_ptr(disp);
-}
-
-template <typename DispT>
-inline void request_anim_disp_update(DispT *const *disp_ptr) {
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_anim_ptr(*disp_ptr);
 }
 
 template <typename DispT>
@@ -583,20 +520,9 @@ inline void schedule_anim_band_disp_update(DispT *disp, int y0, int y1) {
 }
 
 template <typename DispT>
-inline void schedule_anim_band_disp_update(DispT *const *disp_ptr, int y0, int y1) {
-  mark_dirty_band(y0, y1);
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_anim_ptr(*disp_ptr);
-}
-
-template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void schedule_video_band_disp_update(DispT *disp, int y0, int y1) {
   DisplayUpdateScheduler::request_video_band_ptr(disp, y0, y1);
-}
-
-template <typename DispT>
-inline void schedule_video_band_disp_update(DispT *const *disp_ptr, int y0, int y1) {
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_video_band_ptr(*disp_ptr, y0, y1);
 }
 
 template <typename DispT>
@@ -606,30 +532,15 @@ inline void schedule_weather_disp_update(DispT *disp, uint32_t target_period_ms)
 }
 
 template <typename DispT>
-inline void schedule_weather_disp_update(DispT *const *disp_ptr, uint32_t target_period_ms) {
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_weather_ptr(*disp_ptr, target_period_ms);
-}
-
-template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void schedule_weather_band_disp_update(DispT *disp, uint32_t target_period_ms, int y0, int y1) {
   DisplayUpdateScheduler::request_weather_band_ptr(disp, target_period_ms, y0, y1);
 }
 
 template <typename DispT>
-inline void schedule_weather_band_disp_update(DispT *const *disp_ptr, uint32_t target_period_ms, int y0, int y1) {
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_weather_band_ptr(*disp_ptr, target_period_ms, y0, y1);
-}
-
-template <typename DispT>
   requires(!std::is_pointer_v<DispT>)
 inline void schedule_activity_rotate_disp_update(DispT *disp, uint32_t delay_ms, int y0, int y1) {
   DisplayUpdateScheduler::request_activity_rotate_ptr(disp, delay_ms, y0, y1);
-}
-
-template <typename DispT>
-inline void schedule_activity_rotate_disp_update(DispT *const *disp_ptr, uint32_t delay_ms, int y0, int y1) {
-  if (disp_ptr != nullptr) DisplayUpdateScheduler::request_activity_rotate_ptr(*disp_ptr, delay_ms, y0, y1);
 }
 
 template <typename DispT>
@@ -646,14 +557,9 @@ inline void sync_disp_poller_for_anim(DispT *disp, bool anim_active) {
 }
 
 template <typename DispT>
-inline void sync_disp_poller_for_anim(DispT *const *disp_ptr, bool anim_active) {
-  if (disp_ptr != nullptr) sync_disp_poller_for_anim(*disp_ptr, anim_active);
-}
-
-template <typename DispT>
 inline void dispatch_cadence_screensaver_20ms(uint32_t now_ms, DispT *disp,
                                               bool speaker_audio_busy, bool mww_running) {
-  const auto act = frame_cadence().step_screensaver_20ms(now_ms, speaker_audio_busy, mww_running);
+  const auto act = step_ui_cadence_screensaver_20ms(now_ms, speaker_audio_busy, mww_running);
   if (act.record_ambient_ms) {
     record_ambient_frame_ms(now_ms);
   }
@@ -683,19 +589,19 @@ inline void render_esphome_display_frame(DispT *disp, esphome::display::Display 
     }
 
     // Bind direct RGB565 framebuffer first (triggering lazy buffer allocation on Frame #1 if
-    // unallocated), then flush dirty regions: per-rect on P4 MipiDsi, or full-width 2px-aligned
+    // unallocated), then flush dirty bands: per-band on P4 MipiDsi, or full-width 2px-aligned
     // vertical union strip [0, band_y0 .. SCREEN_W-1, band_y1] on SPI/QSPI panels.
     Rgb565Surface surf = bind_frame_buffer(disp, it);
     bool rect_marked = false;
     if (it.get_rotation() == esphome::display::DISPLAY_ROTATION_0_DEGREES) {
       if constexpr (DispBufferAccessor<DispT>::kSupportsMultiRect) {
-        if (plan.dirty_rects.count > 0U) {
+        if (plan.dirty_bands.count > 0U) {
           rect_marked = true;
-          for (uint8_t ri = 0U; ri < plan.dirty_rects.count; ++ri) {
-            const DirtyRect &dr = plan.dirty_rects.rects[ri];
-            if (dr.valid()) {
+          for (uint8_t bi = 0U; bi < plan.dirty_bands.count; ++bi) {
+            const DirtyYBand &db = plan.dirty_bands.bands[bi];
+            if (db.valid()) {
               rect_marked = DispBufferAccessor<DispT>::mark_dirty_rect(
-                                disp, dr.x0, dr.y0, dr.x1, dr.y1) && rect_marked;
+                                disp, 0, db.y0, SCREEN_W - 1, db.y1) && rect_marked;
             }
           }
         }
@@ -747,12 +653,6 @@ template <typename DispT>
 inline void render_esphome_display_frame(DispT &disp, esphome::display::Display &it,
                                          UiFrameContext &ctx) {
   render_esphome_display_frame(&disp, it, ctx);
-}
-
-template <typename DispT>
-inline void render_esphome_display_frame(DispT *const *disp_ptr, esphome::display::Display &it,
-                                         UiFrameContext &ctx) {
-  if (disp_ptr != nullptr) render_esphome_display_frame(*disp_ptr, it, ctx);
 }
 
 }  // namespace latter_ui

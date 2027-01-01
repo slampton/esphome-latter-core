@@ -23,12 +23,12 @@
 #include "state/state_time_alarms.h"
 #include "state/state_alerts_intercom.h"
 #if __has_include("hal_display_lifecycle.h")
-#include "hal/imu_driver.h"
+#include "hal/hal_drivers.h"
 #include "hal_display_lifecycle.h"
 #include "latter_prof.h"
 #include "latter_runtime_iface.h"
 #else
-#include "../hal/imu_driver.h"
+#include "../hal/hal_drivers.h"
 #include "../hal_display_lifecycle.h"
 #include "../latter_prof.h"
 #include "../latter_runtime_iface.h"
@@ -130,18 +130,6 @@ inline MultiTimerSlot *timer_slots() {
   return runtime_state().timers.slots;
 }
 
-inline std::string format_timer_slot_label(int slot_idx) {
-  if (slot_idx < 0 || slot_idx >= kMaxTimers) return "Timer";
-  const auto &s = timer_slots()[slot_idx];
-  if (!s.name.empty()) return s.name;
-  char buf[24];
-  int mins = s.duration_sec / 60;
-  int secs = s.duration_sec % 60;
-  if (secs == 0) std::snprintf(buf, sizeof(buf), "%d Min Timer", mins);
-  else std::snprintf(buf, sizeof(buf), "%dm %ds Timer", mins, secs);
-  return std::string(buf);
-}
-
 inline std::string format_timer_header_upper(int slot_idx) {
   if (slot_idx < 0 || slot_idx >= kMaxTimers) return "TIMER";
   const auto &s = timer_slots()[slot_idx];
@@ -208,8 +196,10 @@ inline void reset_ephemeral_action_seq_guards(DeviceRuntimeState &rt = runtime_s
   rt.alert.last_seen_alert_id = -1;
   rt.music.lyrics.clear_staging();
   rt.music.lyrics.last_applied_push_seq = 0;
-  calendar_window_store().clear_staging();
-  calendar_window_store().last_applied_push_seq = 0;
+  if (has_calendar_window_store()) {
+    calendar_window_store().clear_staging();
+    calendar_window_store().last_applied_push_seq = 0;
+  }
   for (int &seq : rt.slot_last_push_seq) {
     seq = 0;
   }
@@ -935,8 +925,7 @@ inline uint32_t &last_music_page_req_ms() { return runtime_state().last_music_pa
 inline uint32_t &music_scroll_tap_lockout_until_ms() { return runtime_state().music.scroll_tap_lockout_until_ms; }
 
 
-inline std::vector<RemoteSlotItem> &remote_slots() { return runtime_state().remote.slots; }
-inline int remote_slot_count() noexcept { return static_cast<int>(runtime_state().remote.slots.size()); }
+inline PsramVector<RemoteSlotItem> &remote_slots() { return runtime_state().remote.slots; }
 inline const RemoteSlotItem *remote_slot_at(int idx) noexcept {
   const auto &slots = runtime_state().remote.slots;
   if (idx < 0 || static_cast<size_t>(idx) >= slots.size()) return nullptr;
@@ -970,7 +959,7 @@ inline void set_remote_local_mute(bool muted,
   rem.has_local_vol_tap = true;
 }
 
-inline bool is_configured_remote_slot(const std::string &ent) {
+inline bool is_configured_remote_slot(std::string_view ent) noexcept {
   return !ent.empty();
 }
 
@@ -993,11 +982,10 @@ inline bool has_effective_cameras_available() noexcept {
   return cs.catalog_epoch == 0U && cs.cold_has_cameras;
 }
 
-inline std::string format_remote_entity_fallback(const std::string &ent) {
+inline std::string format_remote_entity_fallback(std::string_view ent) {
   if (!is_configured_remote_slot(ent)) return "";
-  std::string s = ent;
-  const size_t dot = s.find('.');
-  if (dot != std::string::npos) s = s.substr(dot + 1);
+  const size_t dot = ent.find('.');
+  std::string s(dot != std::string_view::npos ? ent.substr(dot + 1U) : ent);
   bool cap = true;
   for (size_t i = 0; i < s.length(); i++) {
     if (s[i] == '_') {
@@ -1048,9 +1036,9 @@ inline std::string resolve_preferred_area_category() {
   return (cnt > 0) ? cats[0] : std::string{};
 }
 
-inline std::string &latter_site_id() { return runtime_state().area.site_id; }
-inline std::string &latter_ble_proxy() { return runtime_state().area.ble_proxy; }
-inline std::string &latter_area_label() { return runtime_state().area.area_label; }
+inline std::string &latter_site_id() noexcept { return area_ctx_state().site_id; }
+inline std::string &latter_ble_proxy() noexcept { return area_ctx_state().ble_closest_proxy; }
+inline std::string &latter_area_label() noexcept { return area_ctx_state().area_name; }
 
 
 // ==============================================================================
@@ -1103,15 +1091,15 @@ class ProtoDomainReducer {
   LATTER_NOINLINE void reduce_remote_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, uint32_t now_ms);
 
-  std::string prev_area_icon_{};
-  std::string prev_area_ambient_light_{};
-  std::string prev_title_{};
-  std::string prev_artist_{};
-  std::string prev_album_{};
-  std::string prev_state_{};
-  std::string prev_spk_{};
-  std::string prev_spk_name_{};
-  std::string prev_art_{};
+  uint64_t prev_area_icon_hash_{kFnv1a64Offset};
+  uint64_t prev_area_ambient_light_hash_{kFnv1a64Offset};
+  uint64_t prev_title_hash_{kFnv1a64Offset};
+  uint64_t prev_artist_hash_{kFnv1a64Offset};
+  uint64_t prev_album_hash_{kFnv1a64Offset};
+  uint64_t prev_state_hash_{kFnv1a64Offset};
+  uint64_t prev_spk_hash_{kFnv1a64Offset};
+  uint64_t prev_spk_name_hash_{kFnv1a64Offset};
+  uint64_t prev_art_hash_{kFnv1a64Offset};
   bool prev_is_local_{false};
   bool area_telemetry_primed_{false};
   bool active_media_primed_{false};
@@ -1124,9 +1112,9 @@ class ProtoDomainReducer {
   bool prev_favorite_{false};
   int prev_queue_count_{0};
   uint16_t prev_media_caps_{0};
-  std::string prev_sun_{};
-  std::string prev_wallpaper_url_{};
-  std::string prev_area_name_{};
+  uint64_t prev_sun_hash_{kFnv1a64Offset};
+  uint64_t prev_wallpaper_url_hash_{kFnv1a64Offset};
+  uint64_t prev_area_name_hash_{kFnv1a64Offset};
   float prev_area_temp_{NAN};
   float prev_area_humidity_{NAN};
   uint64_t prev_climates_hash_{0ULL};
@@ -1136,11 +1124,11 @@ class ProtoDomainReducer {
   bool prev_has_remote_{false};
   bool prev_has_cameras_{false};
   uint64_t prev_cameras_catalog_hash_{0ULL};
-  std::string prev_camera_stream_url_{};
-  std::string prev_camera_grid_url_{};
-  std::string prev_screensaver_cameras_{};
-  std::string prev_intercom_call_state_{};
-  std::string prev_intercom_call_id_{};
+  uint64_t prev_camera_stream_url_hash_{kFnv1a64Offset};
+  uint64_t prev_camera_grid_url_hash_{kFnv1a64Offset};
+  uint64_t prev_screensaver_cameras_hash_{kFnv1a64Offset};
+  uint64_t prev_intercom_call_state_hash_{kFnv1a64Offset};
+  uint64_t prev_intercom_call_id_hash_{kFnv1a64Offset};
   uint64_t prev_calendars_meta_hash_{0ULL};
   bool prev_dns_wallpaper_{false};
 };
@@ -1313,11 +1301,25 @@ inline bool is_p4_live_doorbell_popup_enabled(
 }
 
 
-std::string resolve_active_carousel_camera_id(const std::vector<CameraRecord> &cams,
-                                              const std::string &fallback_cam_url);
-std::string build_carousel_camera_url(const std::string &base_cam_url,
-                                      const std::vector<CameraRecord> &cams,
+std::string resolve_active_carousel_camera_id(const CameraRecord *cams,
+                                              size_t cam_cnt,
+                                              std::string_view fallback_cam_url);
+template <typename VecT>
+inline std::string resolve_active_carousel_camera_id(const VecT &cams_vec,
+                                                     std::string_view fallback_cam_url) {
+  return resolve_active_carousel_camera_id(cams_vec.data(), cams_vec.size(), fallback_cam_url);
+}
+
+std::string build_carousel_camera_url(std::string_view base_cam_url,
+                                      const CameraRecord *cams,
+                                      size_t cam_cnt,
                                       uint32_t now_ms);
+template <typename VecT>
+inline std::string build_carousel_camera_url(std::string_view base_cam_url,
+                                             const VecT &cams_vec,
+                                             uint32_t now_ms) {
+  return build_carousel_camera_url(base_cam_url, cams_vec.data(), cams_vec.size(), now_ms);
+}
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms = 0U);
 

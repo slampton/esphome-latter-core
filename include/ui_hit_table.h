@@ -26,6 +26,8 @@ struct HitRegion {
   int16_t param{0};
   uint8_t flags{0};
   uint8_t hit_pad{0};
+  int8_t slot_idx{-1};
+  WidgetPart part{WidgetPart::Primary};
 
   constexpr int cx() const { return (static_cast<int>(x0) + static_cast<int>(x1)) / 2; }
   constexpr int cy() const { return (static_cast<int>(y0) + static_cast<int>(y1)) / 2; }
@@ -52,29 +54,24 @@ struct HitRegion {
     return static_cast<float>(tx - x0) / static_cast<float>(span);
   }
 };
-static_assert(sizeof(HitRegion) == 14, "HitRegion must stay compact at 14 bytes");
+static_assert(sizeof(HitRegion) == 16, "HitRegion must stay compact at 16 bytes");
 
 struct FrameHitTable {
-  static constexpr uint8_t kMaxRegions = 128;
+  static constexpr uint8_t kMaxRegions = 192;
   HitRegion regions[kMaxRegions]{};
   uint8_t count{0};
-  bool frozen{false};
   uint16_t dropped_count{0};
   uint16_t dropped_max{0};
 
-  void clear() {
-    if (frozen) return;
+  void clear() noexcept {
     count = 0;
     dropped_count = 0;
   }
 
-  void clear_for_new_frame() {
+  void clear_for_new_frame() noexcept {
     count = 0;
-    frozen = false;
     dropped_count = 0;
   }
-
-  void set_frozen(bool f) noexcept { frozen = f; }
 
   void reset_stats() noexcept {
     dropped_count = 0;
@@ -82,19 +79,23 @@ struct FrameHitTable {
   }
 
   void add_rect(int x0, int y0, int w, int h, uint16_t widget_id,
-                uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0);
+                uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0,
+                int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary);
 
   void add_centered_rect(int cx, int cy, int w, int h, uint16_t widget_id,
-                         uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0) {
-    add_rect(cx - w / 2, cy - h / 2, w, h, widget_id, flags, param, hit_pad);
+                         uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0,
+                         int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary) {
+    add_rect(cx - w / 2, cy - h / 2, w, h, widget_id, flags, param, hit_pad, slot_idx, part);
   }
 
   void add_circle(int cx, int cy, int r, uint16_t widget_id,
-                  uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0);
+                  uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0,
+                  int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary);
 
   const HitRegion *hit_test(int tx, int ty, uint8_t required_flags = kHitTap) const;
   const HitRegion *find_by_id(uint16_t widget_id) const;
   const HitRegion *find_by_id_param(uint16_t widget_id, int16_t param) const;
+  const HitRegion *find_by_slot_part(uint16_t widget_id, int8_t slot_idx, WidgetPart part) const;
 };
 
 FrameHitTable &frame_hits();
@@ -157,6 +158,8 @@ struct TouchGestureState {
   int16_t long_press_param = 0;
   uint16_t pressed_wid = 0;
   uint16_t repeat_wid = 0;
+  uint16_t slider_capture_wid = 0;
+  int16_t slider_capture_param = 0;
   uint32_t last_repeat_ms = 0;
   bool active = false;
   bool swipe_committed = false;
@@ -169,12 +172,22 @@ struct TouchGestureState {
   uint8_t active_points = 0U;
   latter_core::TouchFrame current_frame{};
   bool pinch_active = false;
+  bool multitouch_session = false;
+  uint8_t pinch_id0 = 0xFFU;
+  uint8_t pinch_id1 = 0xFFU;
   int16_t pinch_start_cx = 0;
   int16_t pinch_start_cy = 0;
   int16_t pinch_cx = 0;
   int16_t pinch_cy = 0;
+  int16_t pinch_pan_dx = 0;
+  int16_t pinch_pan_dy = 0;
+  int16_t pinch_pan_anchor_x = 0;
+  int16_t pinch_pan_anchor_y = 0;
+  int16_t pinch_pan_base_dx = 0;
+  int16_t pinch_pan_base_dy = 0;
   float pinch_start_dist = 0.0f;
   float pinch_dist = 0.0f;
+  float pinch_base_scale = 1.0f;
   float pinch_scale = 1.0f;
 
   void begin(int tx, int ty, uint32_t now_ms, int page_id, int ctx_id) noexcept {
@@ -192,6 +205,8 @@ struct TouchGestureState {
     long_press_param = 0;
     pressed_wid = 0;
     repeat_wid = 0;
+    slider_capture_wid = 0;
+    slider_capture_param = 0;
     last_repeat_ms = 0;
     active = true;
     swipe_committed = false;
@@ -202,42 +217,149 @@ struct TouchGestureState {
     repeat_fired = false;
     axis_lock = GestureAxisLock::None;
     pinch_active = false;
+    multitouch_session = false;
+    pinch_id0 = 0xFFU;
+    pinch_id1 = 0xFFU;
+    pinch_pan_dx = 0;
+    pinch_pan_dy = 0;
+    pinch_pan_anchor_x = 0;
+    pinch_pan_anchor_y = 0;
+    pinch_pan_base_dx = 0;
+    pinch_pan_base_dy = 0;
     pinch_start_dist = 0.0f;
     pinch_dist = 0.0f;
+    pinch_base_scale = 1.0f;
     pinch_scale = 1.0f;
   }
 
   void update_multitouch(const latter_core::TouchFrame &frame) noexcept {
     current_frame = frame;
     active_points = frame.count;
+
+    auto find_pt = [&](uint8_t id) noexcept -> const latter_core::TouchPointState * {
+      const uint8_t lim = std::min<uint8_t>(frame.count, latter_core::TouchFrame::kMaxPoints);
+      for (uint8_t i = 0U; i < lim; ++i) {
+        if (frame.points[i].down && frame.points[i].id == id) {
+          return &frame.points[i];
+        }
+      }
+      return nullptr;
+    };
+
     if (frame.count >= 2U && frame.has_point(0U) && frame.has_point(1U)) {
-      const float dx = static_cast<float>(frame.points[1].x - frame.points[0].x);
-      const float dy = static_cast<float>(frame.points[1].y - frame.points[0].y);
-      const float dist = std::sqrt(dx * dx + dy * dy);
-      const int16_t cx = static_cast<int16_t>((frame.points[0].x + frame.points[1].x) / 2);
-      const int16_t cy = static_cast<int16_t>((frame.points[0].y + frame.points[1].y) / 2);
       if (!pinch_active) {
+        const auto &p0 = frame.points[0];
+        const auto &p1 = frame.points[1];
+        const float dx = static_cast<float>(p1.x - p0.x);
+        const float dy = static_cast<float>(p1.y - p0.y);
+        const float dist = std::sqrt(dx * dx + dy * dy);
+        const int16_t cx = static_cast<int16_t>((static_cast<int>(p0.x) + static_cast<int>(p1.x)) / 2);
+        const int16_t cy = static_cast<int16_t>((static_cast<int>(p0.y) + static_cast<int>(p1.y)) / 2);
         pinch_active = true;
-        pinch_start_cx = cx;
-        pinch_start_cy = cy;
+        pinch_id0 = p0.id;
+        pinch_id1 = p1.id;
+        if (!multitouch_session) {
+          multitouch_session = true;
+          pinch_start_cx = cx;
+          pinch_start_cy = cy;
+          pinch_base_scale = 1.0f;
+          pinch_scale = 1.0f;
+          pinch_pan_dx = 0;
+          pinch_pan_dy = 0;
+          pinch_pan_base_dx = 0;
+          pinch_pan_base_dy = 0;
+        } else {
+          pinch_base_scale = pinch_scale;
+          pinch_pan_base_dx = pinch_pan_dx;
+          pinch_pan_base_dy = pinch_pan_dy;
+        }
+        pinch_pan_anchor_x = cx;
+        pinch_pan_anchor_y = cy;
         pinch_start_dist = (dist > 1.0f) ? dist : 1.0f;
         pinch_dist = dist;
-        pinch_scale = 1.0f;
+        pinch_cx = cx;
+        pinch_cy = cy;
         tap_cancelled = true;
         long_press_armed = false;
         repeat_armed = false;
         pressed_wid = 0U;
+        slider_capture_wid = 0U;
       } else {
-        pinch_dist = dist;
-        pinch_scale = (pinch_start_dist > 1.0f) ? (dist / pinch_start_dist) : 1.0f;
+        const latter_core::TouchPointState *p0 =
+            (pinch_id0 != pinch_id1) ? find_pt(pinch_id0) : &frame.points[0];
+        const latter_core::TouchPointState *p1 =
+            (pinch_id0 != pinch_id1) ? find_pt(pinch_id1) : &frame.points[1];
+        if (p0 == nullptr || p1 == nullptr || p0 == p1) {
+          // One of the tracked fingers lifted while a 3rd finger remained down:
+          // re-anchor onto the surviving pair with zero scale or pan discontinuity.
+          p0 = &frame.points[0];
+          p1 = &frame.points[1];
+          const float dx = static_cast<float>(p1->x - p0->x);
+          const float dy = static_cast<float>(p1->y - p0->y);
+          const float dist = std::sqrt(dx * dx + dy * dy);
+          const int16_t cx = static_cast<int16_t>((static_cast<int>(p0->x) + static_cast<int>(p1->x)) / 2);
+          const int16_t cy = static_cast<int16_t>((static_cast<int>(p0->y) + static_cast<int>(p1->y)) / 2);
+          pinch_id0 = p0->id;
+          pinch_id1 = p1->id;
+          pinch_base_scale = pinch_scale;
+          pinch_start_dist = (dist > 1.0f) ? dist : 1.0f;
+          pinch_dist = dist;
+          pinch_pan_base_dx = pinch_pan_dx;
+          pinch_pan_base_dy = pinch_pan_dy;
+          pinch_pan_anchor_x = cx;
+          pinch_pan_anchor_y = cy;
+          pinch_cx = cx;
+          pinch_cy = cy;
+        } else {
+          const float dx = static_cast<float>(p1->x - p0->x);
+          const float dy = static_cast<float>(p1->y - p0->y);
+          const float dist = std::sqrt(dx * dx + dy * dy);
+          const int16_t cx = static_cast<int16_t>((static_cast<int>(p0->x) + static_cast<int>(p1->x)) / 2);
+          const int16_t cy = static_cast<int16_t>((static_cast<int>(p0->y) + static_cast<int>(p1->y)) / 2);
+          pinch_dist = dist;
+          const float rel = (pinch_start_dist > 1.0f) ? (dist / pinch_start_dist) : 1.0f;
+          pinch_scale = pinch_base_scale * rel;
+          pinch_cx = cx;
+          pinch_cy = cy;
+          pinch_pan_dx = static_cast<int16_t>(pinch_pan_base_dx + (cx - pinch_pan_anchor_x));
+          pinch_pan_dy = static_cast<int16_t>(pinch_pan_base_dy + (cy - pinch_pan_anchor_y));
+        }
       }
-      pinch_cx = cx;
-      pinch_cy = cy;
+    } else if (frame.count == 1U && frame.has_point(0U)) {
+      if (multitouch_session) {
+        const auto &p0 = frame.points[0];
+        if (pinch_active || p0.id != pinch_id0) {
+          // 2 -> 1 finger transition (or surviving finger handoff): re-anchor pan onto
+          // the surviving finger so lifting one finger never causes a midpoint jump.
+          pinch_active = false;
+          pinch_id0 = p0.id;
+          pinch_id1 = 0xFFU;
+          pinch_pan_base_dx = pinch_pan_dx;
+          pinch_pan_base_dy = pinch_pan_dy;
+          pinch_pan_anchor_x = p0.x;
+          pinch_pan_anchor_y = p0.y;
+          pinch_cx = p0.x;
+          pinch_cy = p0.y;
+        } else {
+          pinch_cx = p0.x;
+          pinch_cy = p0.y;
+          pinch_pan_dx = static_cast<int16_t>(pinch_pan_base_dx + (p0.x - pinch_pan_anchor_x));
+          pinch_pan_dy = static_cast<int16_t>(pinch_pan_base_dy + (p0.y - pinch_pan_anchor_y));
+        }
+        tap_cancelled = true;
+      } else {
+        pinch_active = false;
+      }
     } else {
       pinch_active = false;
-      pinch_start_dist = 0.0f;
-      pinch_dist = 0.0f;
-      pinch_scale = 1.0f;
+      if (!multitouch_session) {
+        pinch_start_dist = 0.0f;
+        pinch_dist = 0.0f;
+        pinch_base_scale = 1.0f;
+        pinch_scale = 1.0f;
+        pinch_pan_dx = 0;
+        pinch_pan_dy = 0;
+      }
     }
   }
 

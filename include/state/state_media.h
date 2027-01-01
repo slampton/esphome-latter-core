@@ -222,7 +222,10 @@ inline constexpr size_t kMaxMusicLyricLines = static_cast<size_t>(kLimitLyricsMa
 
 struct MusicLyricLine {
   int32_t t_ms = -1;  // >= 0 for LRC [mm:ss.xx] synced line; -1 for plain unsynced line
-  std::string text = "";
+  PsramString text = "";
+
+  MusicLyricLine() = default;
+  MusicLyricLine(int32_t ts, std::string_view txt) : t_ms(ts), text(txt) {}
 };
 
 struct MusicLyricsState {
@@ -231,7 +234,7 @@ struct MusicLyricsState {
   std::string track_key = "";
   bool synced = false;
   bool loading = false;
-  std::vector<MusicLyricLine> lines{};
+  PsramVector<MusicLyricLine> lines{};
   int active_line_idx = -1;
   int scroll_px = 0;
   int target_scroll_px = 0;
@@ -247,7 +250,7 @@ struct MusicLyricsState {
   int staging_next_chunk = 0;
   std::string staging_track_key = "";
   bool staging_synced = false;
-  std::vector<MusicLyricLine> staging_lines{};
+  PsramVector<MusicLyricLine> staging_lines{};
 
   void clear_staging() {
     staging_req_id = -1;
@@ -547,7 +550,15 @@ bool parse_proto_media_payload(std::string_view payload,
                                MediaState &st = media_state(),
                                uint32_t now_ms = 0);
 void append_music_lyrics_records_blob(std::string_view blob,
-                                      std::vector<MusicLyricLine> &dst,
+                                      PsramVector<MusicLyricLine> &dst,
                                       size_t max_total = kMaxMusicLyricLines);
+inline void append_music_lyrics_records_blob(std::string_view blob,
+                                             std::vector<MusicLyricLine> &dst,
+                                             size_t max_total = kMaxMusicLyricLines) {
+  PsramVector<MusicLyricLine> tmp;
+  tmp.assign(dst.begin(), dst.end());
+  append_music_lyrics_records_blob(blob, tmp, max_total);
+  dst.assign(tmp.begin(), tmp.end());
+}
 
 }  // namespace latter_core

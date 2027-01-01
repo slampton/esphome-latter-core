@@ -69,13 +69,222 @@ std::vector<uint8_t> make_synthetic_lpk2(uint16_t cw, uint16_t ch, uint8_t lc, u
   return buf;
 }
 
+std::vector<uint8_t> rle6_encode_synthetic(const std::vector<uint8_t> &px) {
+  std::vector<uint8_t> out;
+  out.reserve(px.size() / 2U + 16U);
+  const size_t n = px.size();
+  size_t i = 0U;
+  while (i < n) {
+    const uint8_t col = static_cast<uint8_t>(px[i] & 0x3FU);
+    size_t run = 1U;
+    while (i + run < n && (px[i + run] & 0x3FU) == col && run < 259U) {
+      ++run;
+    }
+    if (run <= 3U) {
+      out.push_back(static_cast<uint8_t>(((run - 1U) << 6) | col));
+    } else {
+      out.push_back(static_cast<uint8_t>((3U << 6) | col));
+      out.push_back(static_cast<uint8_t>(run - 4U));
+    }
+    i += run;
+  }
+  return out;
+}
+
+std::vector<uint8_t> lzss_encode_12_4_synthetic(const std::vector<uint8_t> &data) {
+  std::vector<uint8_t> out;
+  out.reserve(data.size());
+  const size_t n = data.size();
+  size_t i = 0U;
+  while (i < n) {
+    const size_t flag_pos = out.size();
+    out.push_back(0U);
+    uint8_t flags = 0U;
+    for (int bit = 0; bit < 8 && i < n; ++bit) {
+      size_t best_dist = 0U;
+      size_t best_len = 0U;
+      if (i + 3U <= n && i > 0U) {
+        const size_t scan_lo = (i > 384U) ? (i - 384U) : 0U;
+        const size_t max_len = std::min<size_t>(18U, n - i);
+        for (size_t pos = i; pos > scan_lo;) {
+          --pos;
+          if (data[pos] == data[i] && data[pos + 1U] == data[i + 1U] &&
+              data[pos + 2U] == data[i + 2U]) {
+            size_t mlen = 3U;
+            while (mlen < max_len && data[pos + mlen] == data[i + mlen]) {
+              ++mlen;
+            }
+            if (mlen > best_len) {
+              best_len = mlen;
+              best_dist = i - pos;
+              if (best_len == max_len) break;
+            }
+          }
+        }
+      }
+      if (best_len >= 3U) {
+        flags = static_cast<uint8_t>(flags | static_cast<uint8_t>(1U << bit));
+        const uint16_t code =
+            static_cast<uint16_t>(((best_dist - 1U) << 4) | (best_len - 3U));
+        out.push_back(static_cast<uint8_t>(code & 0xFFU));
+        out.push_back(static_cast<uint8_t>((code >> 8) & 0xFFU));
+        i += best_len;
+      } else {
+        out.push_back(data[i]);
+        ++i;
+      }
+    }
+    out[flag_pos] = flags;
+  }
+  return out;
+}
+
+// Self-contained in-memory 9-layer 240x240 LZSS-compressed synthetic LPK2 pack exercising:
+//   - body layers 0..2, blink 3, mouths 4..5, replace-rect tails 6..8,
+//   - 4-level AA comic ink edge indices 58..60, and
+//   - dynamic theme_primary collar indices 61..63 (zero external file I/O).
+std::vector<uint8_t> build_synthetic_9layer_lpk2() {
+  constexpr uint16_t kCw = 240U;
+  constexpr uint16_t kCh = 240U;
+  constexpr uint8_t kLc = 9U;
+  constexpr uint8_t kPackFlags = (1U << 0) | (1U << 1) | (1U << 2);  // VAD_TAIL | THINK_TAIL | LZSS
+
+  struct LayerSpec {
+    uint16_t x0;
+    uint16_t y0;
+    uint16_t w;
+    uint16_t h;
+    uint8_t flags;
+  };
+  static constexpr std::array<LayerSpec, kLc> kSpecs = {{
+      {44U, 24U, 152U, 192U, 0U},   // 0: listen_body
+      {42U, 22U, 156U, 194U, 0U},   // 1: vad_body
+      {44U, 20U, 152U, 196U, 0U},   // 2: think_body
+      {76U, 66U, 88U, 28U, 0U},     // 3: eyes_blink
+      {96U, 102U, 48U, 24U, 0U},    // 4: mouth_oh
+      {92U, 100U, 56U, 28U, 0U},    // 5: mouth_ah
+      {148U, 120U, 64U, 84U, 1U},   // 6: tail_in (replace rect)
+      {148U, 120U, 64U, 84U, 1U},   // 7: tail_mid (replace rect)
+      {148U, 120U, 64U, 84U, 1U},   // 8: tail_out (replace rect)
+  }};
+
+  std::vector<uint8_t> rle_all;
+  std::array<uint32_t, kLc> rle_lens{};
+  for (uint8_t li = 0U; li < kLc; ++li) {
+    const LayerSpec &sp = kSpecs[li];
+    std::vector<uint8_t> px(static_cast<size_t>(sp.w) * static_cast<size_t>(sp.h), 0U);
+    const int hw = static_cast<int>(sp.w) / 2;
+    const int hh = static_cast<int>(sp.h) / 2;
+    const int rx2 = std::max<int>(1, (hw - 2) * (hw - 2));
+    const int ry2 = std::max<int>(1, (hh - 2) * (hh - 2));
+    for (uint16_t ly = 0U; ly < sp.h; ++ly) {
+      const int dy = static_cast<int>(ly) - hh;
+      const int cy_abs = static_cast<int>(sp.y0 + ly);
+      for (uint16_t lx = 0U; lx < sp.w; ++lx) {
+        const int dx = static_cast<int>(lx) - hw + ((li >= 6U) ? (static_cast<int>(li) - 7) * 5 : 0);
+        // Normalized squared ellipse radius in Q10 (1024 == boundary)
+        const int d_q10 = ((dx * dx * 1024) / rx2) + ((dy * dy * 1024) / ry2);
+        if (d_q10 > 1024) continue;
+        uint8_t idx = 0U;
+        if (d_q10 > 960) {
+          idx = 58U;  // kIdxInkAa25
+        } else if (d_q10 > 896) {
+          idx = 59U;  // kIdxInkAa55
+        } else if (d_q10 > 820) {
+          idx = 60U;  // kIdxInkAa82
+        } else if (li <= 2U && cy_abs >= 122 && cy_abs <= 138) {
+          // Dynamic theme_primary collar band (61..63)
+          idx = static_cast<uint8_t>(61U + ((lx / 12U + ly / 4U) % 3U));
+        } else {
+          // Cel-shaded fur / eye / mouth / tail palette runs across slots 1..57
+          const uint32_t band = (static_cast<uint32_t>(lx) / 4U) +
+                                (static_cast<uint32_t>(ly) * 3U / 2U) +
+                                static_cast<uint32_t>(li) * 7U;
+          idx = static_cast<uint8_t>(1U + (band % 57U));
+        }
+        px[static_cast<size_t>(ly) * static_cast<size_t>(sp.w) + static_cast<size_t>(lx)] = idx;
+      }
+    }
+    const std::vector<uint8_t> rle = rle6_encode_synthetic(px);
+    rle_lens[li] = static_cast<uint32_t>(rle.size());
+    rle_all.insert(rle_all.end(), rle.begin(), rle.end());
+  }
+
+  const std::vector<uint8_t> lzss = lzss_encode_12_4_synthetic(rle_all);
+  const size_t hdr_bytes = 10U + 64U * 2U + 4U + static_cast<size_t>(kLc) * 14U;
+  std::vector<uint8_t> blob(hdr_bytes + lzss.size(), 0U);
+  blob[0] = 'L';
+  blob[1] = 'P';
+  blob[2] = 'K';
+  blob[3] = '2';
+  write_le16(&blob[4], kCw);
+  write_le16(&blob[6], kCh);
+  blob[8] = kLc;
+  blob[9] = kPackFlags;
+
+  // 64-entry RGB565 palette: 0=transparent, 1..57=cel colors, 58..60=dark ink, 61..63=collar
+  write_le16(&blob[10], 0x0000U);
+  for (int i = 1; i <= 57; ++i) {
+    const uint16_t r5 = static_cast<uint16_t>((i * 5 + 7) & 0x1FU);
+    const uint16_t g6 = static_cast<uint16_t>((i * 9 + 15) & 0x3FU);
+    const uint16_t b5 = static_cast<uint16_t>((i * 3 + 9) & 0x1FU);
+    const uint16_t c565 = static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
+    write_le16(&blob[10U + static_cast<size_t>(i) * 2U], (c565 != 0U) ? c565 : 0x4208U);
+  }
+  for (int idx : {58, 59, 60}) {
+    write_le16(&blob[10U + static_cast<size_t>(idx) * 2U], 0x0862U);
+  }
+  write_le16(&blob[10U + 61U * 2U], 0x3A4AU);
+  write_le16(&blob[10U + 62U * 2U], 0x6C73U);
+  write_le16(&blob[10U + 63U * 2U], 0x8D56U);
+
+  write_le32(&blob[138U], static_cast<uint32_t>(rle_all.size()));
+  for (uint8_t li = 0U; li < kLc; ++li) {
+    uint8_t *lp = &blob[142U + static_cast<size_t>(li) * 14U];
+    write_le16(lp + 0, kSpecs[li].x0);
+    write_le16(lp + 2, kSpecs[li].y0);
+    write_le16(lp + 4, kSpecs[li].w);
+    write_le16(lp + 6, kSpecs[li].h);
+    lp[8] = kSpecs[li].flags;
+    lp[9] = 0U;
+    write_le32(lp + 10, rle_lens[li]);
+  }
+  std::memcpy(&blob[hdr_bytes], lzss.data(), lzss.size());
+  return blob;
+}
+
+}  // namespace
+
+const std::vector<uint8_t> &synthetic_jazzy_lpk2_pack() {
+  static const std::vector<uint8_t> kPack = build_synthetic_9layer_lpk2();
+  return kPack;
+}
+
+namespace {
+
+struct ScopedDynamicJazzyPack {
+  ScopedDynamicJazzyPack(const uint8_t *data, size_t len) noexcept {
+    auto &vs = latter_core::runtime_state().voice;
+    vs.dynamic_lpk2_data = data;
+    vs.dynamic_lpk2_len = static_cast<uint32_t>(len);
+  }
+  ~ScopedDynamicJazzyPack() noexcept {
+    auto &vs = latter_core::runtime_state().voice;
+    vs.dynamic_lpk2_data = nullptr;
+    vs.dynamic_lpk2_len = 0U;
+  }
+  ScopedDynamicJazzyPack(const ScopedDynamicJazzyPack &) = delete;
+  ScopedDynamicJazzyPack &operator=(const ScopedDynamicJazzyPack &) = delete;
+};
+
 void test_lpk2_malformed_and_truncated_streams() {
   using namespace latter_ui;
   using namespace latter_ui::va_detail;
 
-  const uint8_t *const jazzy = va_jazzy_lpk2_data();
-  const size_t jazzy_sz = va_jazzy_lpk2_size();
-  LATTER_CHECK(jazzy != nullptr && jazzy_sz > 160U);
+  const auto &pack = synthetic_jazzy_lpk2_pack();
+  const uint8_t *const jazzy = pack.data();
+  const size_t jazzy_sz = pack.size();
+  LATTER_CHECK(jazzy != nullptr && jazzy_sz > 400U);
   LATTER_CHECK(validate_and_decode_lpk2_pack(jazzy, jazzy_sz, true));
 
   // 1. Null / tiny / truncated lengths across every header boundary.
@@ -208,8 +417,9 @@ void test_lpk2_prng_fuzz_1500_cases() {
   using namespace latter_ui;
   using namespace latter_ui::va_detail;
 
-  const uint8_t *const jazzy = va_jazzy_lpk2_data();
-  const size_t jazzy_sz = va_jazzy_lpk2_size();
+  const auto &pack = synthetic_jazzy_lpk2_pack();
+  const uint8_t *const jazzy = pack.data();
+  const size_t jazzy_sz = pack.size();
   HostSurfaceFixture fix{};
   VaRenderCtx vc{};
   vc.cx = SCREEN_CX;
@@ -273,16 +483,200 @@ void test_lpk2_prng_fuzz_1500_cases() {
   }
   LATTER_CHECK(invalid_count >= 750U && (valid_count + invalid_count) == 1500U);
 
-  // Verify clean recovery with real Jazzy asset after 1,500 fuzz iterations.
-  fix.fill(0U);
-  vc.gap_reset = true;
-  render_va_jazzy(fix.surf, vc);
-  size_t nz = 0U;
-  for (uint16_t px : fix.pixels) {
-    if (px != 0U) ++nz;
+  // Verify clean recovery with streamed Jazzy asset after 1,500 fuzz iterations.
+  {
+    ScopedDynamicJazzyPack guard(jazzy, jazzy_sz);
+    fix.fill(0U);
+    vc.gap_reset = true;
+    LATTER_CHECK(render_va_jazzy(fix.surf, vc));
+    size_t nz = 0U;
+    for (uint16_t px : fix.pixels) {
+      if (px != 0U) ++nz;
+    }
+    LATTER_CHECK(nz > 64U);
   }
-  LATTER_CHECK(nz > 64U);
+  LATTER_CHECK(latter_core::runtime_state().voice.dynamic_lpk2_data == nullptr);
+  LATTER_CHECK(latter_core::runtime_state().voice.dynamic_lpk2_len == 0U);
 }
+
+void test_jazzy_stream_states_and_nebula_fallback() {
+  using namespace latter_ui;
+  using namespace latter_ui::va_detail;
+  using namespace latter_core;
+
+  auto &vs = runtime_state().voice;
+  vs.dynamic_lpk2_data = nullptr;
+  vs.dynamic_lpk2_len = 0U;
+
+  HostSurfaceFixture fix{};
+  dirty_band() = DirtyBandTracker{};
+  (void)dirty_band().begin_frame(PageId::HOME, 0, (1U << 5), true);
+  frame_base_begin();
+
+  VaRenderCtx vc{};
+  vc.cx = SCREEN_CX;
+  vc.cy = SCREEN_CY;
+  vc.now_ms = 65000U;
+  vc.va_t = 0.8f;
+  vc.va_scale = static_cast<float>(SCREEN_MIN_DIM) / 466.0f;
+  vc.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+
+  // 1. Null or zero-length dynamic LPK2 returns false from render_va_jazzy / render_va_character_pack.
+  LATTER_CHECK(!render_va_character_pack(fix.surf, vc, nullptr, 0U));
+  LATTER_CHECK(!render_va_jazzy(fix.surf, vc));
+
+  // 2. Voice Assistant overlay with profile "jazzy" gracefully falls back to "nebula" when unseeded.
+  SystemTakeoverState st{};
+  st.cx = SCREEN_CX;
+  st.cy = SCREEN_CY;
+  st.now_ms = 66000U;
+  st.va_active = true;
+  st.va_status_text = "Listening...";
+  st.va_visual_profile_opt = "jazzy";
+  st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+  st.col_white = UiColor{255, 255, 255};
+  st.col_solaris_gold = UiColor{255, 220, 30};
+
+  fix.fill(0U);
+  render_voice_assistant_overlay(fix.surf, st);
+  size_t nz_null = 0U;
+  for (uint16_t px : fix.pixels) {
+    if (px != 0U) ++nz_null;
+  }
+  LATTER_CHECK(nz_null > 64U);
+
+  const auto &pack = synthetic_jazzy_lpk2_pack();
+  vs.dynamic_lpk2_data = pack.data();
+  vs.dynamic_lpk2_len = 0U;
+  fix.fill(0U);
+  st.now_ms = 66100U;
+  render_voice_assistant_overlay(fix.surf, st);
+  size_t nz_empty = 0U;
+  for (uint16_t px : fix.pixels) {
+    if (px != 0U) ++nz_empty;
+  }
+  LATTER_CHECK(nz_empty > 64U);
+  vs.dynamic_lpk2_data = nullptr;
+
+  // 3. Seeded 9-layer synthetic pack renders across Listening/Blink, VAD, Thinking, and Speaking
+  //    and dynamically re-tints collar slots 61..63 when theme_primary changes.
+  {
+    ScopedDynamicJazzyPack guard(pack.data(), pack.size());
+    std::vector<uint16_t> snap_blue;
+    for (int phase = 0; phase < 4; ++phase) {
+      fix.fill(0U);
+      st.now_ms = 67000U + static_cast<uint32_t>(phase) * 80U;
+      st.va_vad_active = (phase == 1);
+      st.va_tts_received = (phase == 3);
+      st.va_status_text = (phase == 2) ? "Thinking..." : ((phase == 3) ? "Responding..." : "Listening...");
+      st.theme_primary = UiColor{0x38, 0x8E, 0xD8};
+      render_voice_assistant_overlay(fix.surf, st);
+      size_t nz = 0U;
+      for (uint16_t px : fix.pixels) {
+        if (px != 0U) ++nz;
+      }
+      LATTER_CHECK(nz > 64U);
+      if (phase == 0) snap_blue = fix.pixels;
+    }
+
+    // Re-render Listening with a contrasting coral theme_primary and verify dynamic collar update.
+    fix.fill(0U);
+    st.now_ms = 68000U;
+    st.va_vad_active = false;
+    st.va_tts_received = false;
+    st.va_status_text = "Listening...";
+    st.theme_primary = UiColor{0xE8, 0x52, 0x3A};
+    render_voice_assistant_overlay(fix.surf, st);
+    LATTER_CHECK(fix.pixels != snap_blue);
+  }
+
+  LATTER_CHECK(vs.dynamic_lpk2_data == nullptr && vs.dynamic_lpk2_len == 0U);
+}
+
+#if LATTER_FB_PPA
+void test_ppa_partial_y_band_srm() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  const auto &pack = synthetic_jazzy_lpk2_pack();
+  ScopedDynamicJazzyPack guard(pack.data(), pack.size());
+
+  const size_t fb_px = static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H);
+  auto *fb = static_cast<uint16_t *>(ui_psram_aligned_calloc(fb_px, sizeof(uint16_t)));
+  LATTER_CHECK(fb != nullptr);
+  Rgb565Surface surf = bind_host_surface(fb, SCREEN_W, SCREEN_H, 1);
+
+  SystemTakeoverState st{};
+  st.cx = SCREEN_CX;
+  st.cy = SCREEN_CY;
+  st.now_ms = 90000U;
+  st.va_active = true;
+  st.va_status_text = "Responding...";
+  st.va_tts_received = true;
+  st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+  st.col_white = UiColor{255, 255, 255};
+  st.col_solaris_gold = UiColor{255, 220, 30};
+
+  // 1. Rim Aura on 4px-aligned partial Y-band [0, band_h - 1]
+  const int rim_band_h = ((SCREEN_H / 2) / 4) * 4;
+  if (rim_band_h >= 16 && rim_band_h < SCREEN_H) {
+    reset_clip_rect();
+    set_clip_y_band(0, rim_band_h - 1);
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    ppa_host_mock_reset();
+    st.va_visual_profile_opt = "rim_aura";
+    render_voice_assistant_overlay(surf, st);
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls > 0U &&
+                 ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+  }
+
+  // 2. Nebula & Solaris sliced cleanly across [0, SCREEN_CY - 1] (exact N/2 integer source-row step)
+  for (const char *prof : {"nebula", "solaris"}) {
+    reset_clip_rect();
+    set_clip_y_band(0, SCREEN_CY - 1);
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    ppa_host_mock_reset();
+    st.now_ms += 60U;
+    st.va_visual_profile_opt = prof;
+    render_voice_assistant_overlay(surf, st);
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls > 0U &&
+                 ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+  }
+
+  // 3. Jazzy inside partial Y-band [2, SCREEN_H - 3] (cy0 != 0 && cy1 != SCREEN_H - 1)
+  if (SCREEN_H >= 64) {
+    reset_clip_rect();
+    set_clip_y_band(2, SCREEN_H - 3);
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    ppa_host_mock_reset();
+    st.now_ms += 60U;
+    st.va_visual_profile_opt = "jazzy";
+    render_voice_assistant_overlay(surf, st);
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls > 0U &&
+                 ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+  }
+
+  // 4. Screensaver coarse field (Prism Silk) on div_y-aligned partial Y-band [0, SCREEN_H / 2 - 1]
+  if ((SCREEN_H % 120) == 0 && (SCREEN_H % 72) == 0) {
+    UiFrameContext ctx{};
+    ctx.cx = SCREEN_CX;
+    ctx.cy = SCREEN_CY;
+    ctx.now_ms = 91000U;
+    st.screensaver_style_opt = "prism_silk";
+    reset_clip_rect();
+    set_clip_y_band(0, (SCREEN_H / 2) - 1);
+    std::fill_n(fb, fb_px, uint16_t{0U});
+    ppa_host_mock_reset();
+    render_docked_screensaver(surf, ctx, st);
+    LATTER_CHECK(ppa_host_mock_stats().srm_calls > 0U &&
+                 ppa_host_mock_stats().m2c_unaligned_calls == 0U);
+  }
+
+  reset_clip_y_band();
+  evict_registered_psram_caches();
+  ui_psram_free(fb);
+}
+#endif
 
 void test_psram_eviction_and_backdrop_luma_cache() {
   using namespace latter_ui;
@@ -294,19 +688,23 @@ void test_psram_eviction_and_backdrop_luma_cache() {
   frame_base_begin();
 
   // Exercise VA Bloom, Rim Aura, and Jazzy caches, then run tiered & full eviction.
-  for (const char *prof : {"bloom", "rim_aura", "jazzy"}) {
-    fix.fill(0U);
-    SystemTakeoverState st{};
-    st.cx = SCREEN_CX;
-    st.cy = SCREEN_CY;
-    st.now_ms = 70000U;
-    st.va_active = true;
-    st.va_status_text = "Listening...";
-    st.va_visual_profile_opt = prof;
-    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
-    st.col_white = UiColor{255, 255, 255};
-    st.col_solaris_gold = UiColor{255, 220, 30};
-    render_voice_assistant_overlay(fix.surf, st);
+  {
+    const auto &pack = synthetic_jazzy_lpk2_pack();
+    ScopedDynamicJazzyPack guard(pack.data(), pack.size());
+    for (const char *prof : {"bloom", "rim_aura", "jazzy"}) {
+      fix.fill(0U);
+      SystemTakeoverState st{};
+      st.cx = SCREEN_CX;
+      st.cy = SCREEN_CY;
+      st.now_ms = 70000U;
+      st.va_active = true;
+      st.va_status_text = "Listening...";
+      st.va_visual_profile_opt = prof;
+      st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+      st.col_white = UiColor{255, 255, 255};
+      st.col_solaris_gold = UiColor{255, 220, 30};
+      render_voice_assistant_overlay(fix.surf, st);
+    }
   }
   evict_heavy_psram_caches();
   evict_registered_psram_caches();
@@ -379,7 +777,11 @@ void test_psram_eviction_and_backdrop_luma_cache() {
 void run_lpk2_fuzz_tests() {
   test_lpk2_malformed_and_truncated_streams();
   test_lpk2_prng_fuzz_1500_cases();
+  test_jazzy_stream_states_and_nebula_fallback();
   test_psram_eviction_and_backdrop_luma_cache();
+#if LATTER_FB_PPA
+  test_ppa_partial_y_band_srm();
+#endif
 }
 
 }  // namespace latter_test
@@ -560,23 +962,27 @@ int main() {
     LATTER_CHECK(ppa_host_mock_stats().blend_calls >= 1U);
 
     // Rim Aura & Jazzy over PPA SRM
-    ppa_host_mock_reset();
-    SystemTakeoverState st{};
-    st.cx = SCREEN_CX;
-    st.cy = SCREEN_CY;
-    st.now_ms = 80000U;
-    st.va_active = true;
-    st.va_status_text = "Responding...";
-    st.va_tts_received = true;
-    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
-    st.col_white = UiColor{255, 255, 255};
-    st.col_solaris_gold = UiColor{255, 220, 30};
-    for (const char *prof : {"rim_aura", "jazzy"}) {
-      std::fill_n(fb, fb_px, uint16_t{0U});
-      st.va_visual_profile_opt = prof;
-      render_voice_assistant_overlay(surf, st);
+    {
+      const auto &pack = synthetic_jazzy_lpk2_pack();
+      ScopedDynamicJazzyPack guard(pack.data(), pack.size());
+      ppa_host_mock_reset();
+      SystemTakeoverState st{};
+      st.cx = SCREEN_CX;
+      st.cy = SCREEN_CY;
+      st.now_ms = 80000U;
+      st.va_active = true;
+      st.va_status_text = "Responding...";
+      st.va_tts_received = true;
+      st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
+      st.col_white = UiColor{255, 255, 255};
+      st.col_solaris_gold = UiColor{255, 220, 30};
+      for (const char *prof : {"rim_aura", "jazzy"}) {
+        std::fill_n(fb, fb_px, uint16_t{0U});
+        st.va_visual_profile_opt = prof;
+        render_voice_assistant_overlay(surf, st);
+      }
+      LATTER_CHECK(ppa_host_mock_stats().srm_calls >= 2U);
     }
-    LATTER_CHECK(ppa_host_mock_stats().srm_calls >= 2U);
     fb_clear_bind_raw(nullptr, nullptr);
   }
 

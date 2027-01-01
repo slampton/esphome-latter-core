@@ -36,6 +36,60 @@ struct ContentBand {
   constexpr int mid_y() const noexcept { return cy; }
 };
 
+// 2-pane Master/Detail layout solver for Expanded (>= 800 dp) tablets (1024x600 & 1280x800).
+// Gracefully collapses to a single centered max_content_w(460) column on Compact/Regular/Round panels.
+struct ExpandedSplitLayout {
+  bool split_active{false};
+  int master_x0{0};
+  int master_w{0};
+  int master_cx{0};
+  int detail_x0{0};
+  int detail_w{0};
+  int detail_cx{0};
+  int content_top{0};
+  int content_bot{0};
+  int content_h{0};
+  int gutter_px{0};
+};
+
+inline constexpr ExpandedSplitLayout compute_expanded_split_layout(
+    const UiDisplaySpec &spec, int content_top, int content_bot,
+    int master_ratio_pct = 38, int edge_inset_dp = 20, int gutter_dp = 18) noexcept {
+  const SafeFrame sf = SafeFrame::for_spec(spec);
+  const int s = sf.scale_milli;
+  const int eff_h = (content_bot > content_top + 40) ? (content_bot - content_top) : 40;
+  const int eff_bot = content_top + eff_h;
+  const int cy_band = content_top + eff_h / 2;
+  const int inset_px = dp_px_for(edge_inset_dp, s);
+  const int total_span = sf.band_safe_span(cy_band, eff_h, inset_px);
+  const int left_x = spec.w / 2 - total_span / 2;
+  if (sf.size_class != SizeClass::Expanded || spec.is_round || sf.w_dp < 800) {
+    const int single_w = std::min(total_span, sf.max_content_w(460));
+    const int single_x0 = spec.w / 2 - single_w / 2;
+    return ExpandedSplitLayout{
+        false,
+        single_x0, single_w, spec.w / 2,
+        single_x0, single_w, spec.w / 2,
+        content_top, eff_bot, eff_h, 0};
+  }
+  const int gutter = std::max(12, dp_px_for(gutter_dp, s));
+  const int avail_w = std::max(160, total_span - gutter);
+  const int clamped_pct = safe_clamp(master_ratio_pct, 28, 50);
+  const int min_master = dp_px_for(240, s);
+  const int max_master = std::min(dp_px_for(460, s), avail_w - dp_px_for(280, s));
+  const int master_w = (max_master >= min_master)
+                           ? safe_clamp((avail_w * clamped_pct + 50) / 100, min_master, max_master)
+                           : ((avail_w * clamped_pct + 50) / 100);
+  const int detail_w = std::max(80, avail_w - master_w);
+  const int master_x0 = left_x;
+  const int detail_x0 = master_x0 + master_w + gutter;
+  return ExpandedSplitLayout{
+      true,
+      master_x0, master_w, master_x0 + master_w / 2,
+      detail_x0, detail_w, detail_x0 + detail_w / 2,
+      content_top, eff_bot, eff_h, gutter};
+}
+
 // ==============================================================================
 // 1. Unified Adaptive Panel Geometry (delegates to pure-C++20 compute_panel_layout)
 // ==============================================================================
@@ -180,6 +234,13 @@ struct UiLayout {
     }
     const int avail = (bot > top + 40) ? (bot - top) : 40;
     return ContentBand{top, top + avail, avail, top + avail / 2};
+  }
+
+  constexpr ExpandedSplitLayout expanded_split(bool has_mode_bar, bool has_sub_hdr = false,
+                                               bool has_back_btn = false,
+                                               int master_ratio_pct = 38) const noexcept {
+    const ContentBand cb = content_band(has_mode_bar, has_sub_hdr, has_back_btn);
+    return compute_expanded_split_layout(spec, cb.top, cb.bot, master_ratio_pct);
   }
 
   // Symmetric safe band for full-screen takeovers and modals (no Home pill or mode bar):

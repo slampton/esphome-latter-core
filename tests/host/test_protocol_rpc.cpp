@@ -454,7 +454,7 @@ void test_proto_domain_reducer_and_timer_alarm() {
   home_dock_page() = 3;
   reset_runtime_state();
   LATTER_CHECK(remote_vol_pct() == 70);
-  LATTER_CHECK(latter_site_id() == "primary");
+  LATTER_CHECK(latter_site_id().empty());
   LATTER_CHECK(home_dock_page() == 0);
 
   // Two-way HA timer_list sync (D-138): touchscreen start -> adopt -> rapid +1m echo guard -> cancel/pause/dedupe guards
@@ -964,7 +964,7 @@ void test_proto_wire_escaping_and_base_fold() {
     const std::string wire =
         R"([{"id":"camera.front;door","n":"Front | Entry","a":"area\\foyer","c":63,"u":"lock.front;door|1\\a"},)"
         R"({"id":"camera.back","n":"Back Yard","a":"backyard","c":5,"u":"lock.back_gate"}])";
-    std::vector<CameraRecord> cams;
+    PsramVector<CameraRecord> cams;
     const int n = parse_cameras_records(wire, cams);
     LATTER_CHECK(n == 2);
     LATTER_CHECK(cams[0].entity_id == "camera.front;door");
@@ -2050,7 +2050,7 @@ void test_wave5_comm_layer_hardening() {
     LATTER_CHECK(parse_shortcut_record(sc_rec, si));
     LATTER_CHECK(si.target == "light.a" && si.value_text == "75%");
 
-    std::vector<CameraRecord> cams;
+    PsramVector<CameraRecord> cams;
     const std::string cam_rec =
         R"([{"id":"camera.front","n":"Front","a":"foyer","c":15,"u":"lock.front","v010_extra":true}])";
     LATTER_CHECK(parse_cameras_records(cam_rec, cams) == 1);
@@ -2273,7 +2273,7 @@ void test_domain_split_and_dynamic_caps() {
          {"configured_count", "64"},
          {"slot_states", states64}})));
     remote_slots() = remote_state().catalog_slots;
-    LATTER_CHECK(remote_slot_count() == MAX_REMOTE_SLOTS);
+    LATTER_CHECK(static_cast<int>(remote_slots().size()) == MAX_REMOTE_SLOTS);
     LATTER_CHECK(MAX_REMOTE_SLOTS == 64);
     const auto *last_slot = remote_slot_at(63);
     LATTER_CHECK(last_slot != nullptr && last_slot->entity_id == "media_player.tv_64" &&

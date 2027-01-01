@@ -265,7 +265,6 @@ struct UiFrameContext {
   uint32_t ha_disconnect_ms{0};
   bool local_media_playing{false};
   int spk_vol_pct{60};
-  int alert_vol_pct{latter_core::kPrefDefaultAlertVolume};
   int free_heap_kb{0};
   float wifi_rssi{NAN};
   UiStrView ip_addr{};
@@ -277,39 +276,14 @@ struct UiFrameContext {
   UiStrView fw_release_summary{};
   UiStrView primary_wake_word{"Okay Nabu"};
 
-  // Select options (wired directly to generated protocol/latter_v1.json defaults)
+  // High-fanout effective render overrides (single-reader prefs read ctx.prefs() directly)
   UiStrView clock_face_style_opt{latter_core::kPrefDefaultClockFace.data(), latter_core::kPrefDefaultClockFace.size()};
   UiStrView weather_sim_opt{latter_core::kPrefDefaultWeatherSimCondition.data(), latter_core::kPrefDefaultWeatherSimCondition.size()};
-  UiStrView music_overlay_style_opt{latter_core::kPrefDefaultMusicOverlayStyle.data(), latter_core::kPrefDefaultMusicOverlayStyle.size()};
-  UiStrView music_auto_open_opt{latter_core::kPrefDefaultMusicAutoOpen.data(), latter_core::kPrefDefaultMusicAutoOpen.size()};
   UiStrView music_fullscreen_art_opt{latter_core::kPrefDefaultAlbumArtStyle.data(), latter_core::kPrefDefaultAlbumArtStyle.size()};
-  UiStrView accent_color_opt{latter_core::kPrefDefaultAccentColor.data(), latter_core::kPrefDefaultAccentColor.size()};
-  UiStrView glass_style_opt{latter_core::kPrefDefaultGlassStyle.data(), latter_core::kPrefDefaultGlassStyle.size()};
-  UiStrView tap_wake_opt{latter_core::kPrefDefaultTapToWake.data(), latter_core::kPrefDefaultTapToWake.size()};
-  UiStrView pickup_wake_opt{latter_core::kPrefDefaultPickupToWake.data(), latter_core::kPrefDefaultPickupToWake.size()};
-  UiStrView display_off_timeout_opt{latter_core::kPrefDefaultBatteryScreenTimeout.data(), latter_core::kPrefDefaultBatteryScreenTimeout.size()};
-  UiStrView screensaver_mode_opt{latter_core::kPrefDefaultScreensaverMode.data(), latter_core::kPrefDefaultScreensaverMode.size()};
-  UiStrView screensaver_style_opt{latter_core::kPrefDefaultScreensaverStyle.data(), latter_core::kPrefDefaultScreensaverStyle.size()};
-  UiStrView screensaver_docked_timeout_opt{latter_core::kPrefDefaultDockedIdleTimeout.data(), latter_core::kPrefDefaultDockedIdleTimeout.size()};
-  UiStrView hibernate_timeout_opt{latter_core::kPrefDefaultBatteryHibernateTimeout.data(), latter_core::kPrefDefaultBatteryHibernateTimeout.size()};
-  UiStrView bedtime_display_opt{latter_core::kPrefDefaultBedtimeDisplay.data(), latter_core::kPrefDefaultBedtimeDisplay.size()};
-  UiStrView auto_brightness_opt{latter_core::kPrefDefaultAutoBrightnessMode.data(), latter_core::kPrefDefaultAutoBrightnessMode.size()};
-  UiStrView va_wake_word_mode_opt{latter_core::kPrefDefaultWakeWordMode.data(), latter_core::kPrefDefaultWakeWordMode.size()};
-  UiStrView va_visual_profile_opt{latter_core::kPrefDefaultVaVisualProfile.data(), latter_core::kPrefDefaultVaVisualProfile.size()};
-
-  // Switches
   bool home_weather_bg{true};
-  bool weather_app_bg{true};
   bool home_wake_greeting{true};
   bool home_sun_arc{true};
   bool home_moon_phase{true};
-  bool game_sound_enabled{true};
-  bool va_wake_screen{true};
-  bool screensaver_photo_clock{false};
-  bool clock_show_weather{true};
-  bool clock_show_alarm{true};
-  bool bedtime_active{false};
-  bool do_not_disturb{false};
 
   const latter_core::DeviceRuntimeState *rs_ptr{nullptr};
   const latter_core::PersistedDevicePrefs *prefs_ptr{nullptr};

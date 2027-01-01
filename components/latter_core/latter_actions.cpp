@@ -34,10 +34,54 @@ TimerAlarmSyncTracker &timer_alarm_sync_tracker() {
   return tr;
 }
 
-namespace detail {
+namespace {
+
+void emit_set_device_prefs_raw(uint32_t base_seq, std::string_view changes, uint32_t client_seq) {
+  if (changes.empty()) return;
+  latter_rpc::emit("set_device_prefs", {
+    {"boot_id", static_cast<int64_t>(device_boot_id())},
+    {"client_seq", static_cast<int64_t>(client_seq)},
+    {"base_seq", static_cast<int64_t>(base_seq)},
+    {"changes", latter_rpc::rpc_raw_json(changes)},
+  });
+}
+
+void emit_save_custom_color_rgb_raw(uint32_t rgb24, uint32_t client_seq) {
+  char buf[12];
+  std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(rgb24 & 0xFFFFFFUL));
+  const std::string boot_str = std::to_string(device_boot_id());
+  const std::string cseq_str = std::to_string(client_seq);
+  latter_rpc::emit("save_custom_color", {
+    {"boot_id", boot_str},
+    {"client_seq", cseq_str},
+    {"hex_color", buf},
+  });
+}
+
+void emit_timer_alarm_state_raw(bool timer_running,
+                                bool timer_paused,
+                                int remaining_sec,
+                                bool ringing,
+                                bool stopwatch_running,
+                                bool stopwatch_paused,
+                                int stopwatch_elapsed_sec) {
+  const std::string rem_str = std::to_string(std::max(0, remaining_sec));
+  const std::string sw_el_str = std::to_string(std::max(0, stopwatch_elapsed_sec));
+  latter_rpc::emit("timer_alarm_state", {
+    {"timer_running", timer_running ? "1" : "0"},
+    {"timer_paused", timer_paused ? "1" : "0"},
+    {"remaining_sec", rem_str},
+    {"ringing", ringing ? "1" : "0"},
+    {"stopwatch_running", stopwatch_running ? "1" : "0"},
+    {"stopwatch_paused", stopwatch_paused ? "1" : "0"},
+    {"stopwatch_elapsed_sec", sw_el_str},
+  });
+}
+
+}  // namespace
 
 // 1. device_hello
-uint32_t emit_device_hello_impl() {
+uint32_t emit_device_hello() {
   ensure_persisted_prefs_loaded();
   const auto &prefs = persisted_prefs();
   auto &st = device_prefs_state();
@@ -76,7 +120,7 @@ uint32_t emit_device_hello_impl() {
 }
 
 // 1b. device_telemetry (consolidated heap, link, BLE, and profiler telemetry)
-void emit_device_telemetry_impl(std::string_view link_json,
+void emit_device_telemetry(std::string_view link_json,
                                 int int_ram_free_kb,
                                 int int_ram_min_kb,
                                 int int_ram_largest_kb,
@@ -95,7 +139,7 @@ void emit_device_telemetry_impl(std::string_view link_json,
 }
 
 // 1c. display_state (screen light & active Remote session sync)
-void emit_display_state_impl(int power_state,
+void emit_display_state(int power_state,
                              int brightness_pct,
                              bool remote_active) {
   latter_rpc::emit("display_state", {
@@ -106,7 +150,7 @@ void emit_display_state_impl(int power_state,
 }
 
 // 2. music_browse (wires MediaState::last_speaker by default when last_speaker is omitted)
-int emit_music_browse_impl(std::string_view mode,
+int emit_music_browse(std::string_view mode,
                            int page,
                            std::string_view search,
                            std::string_view speaker,
@@ -147,7 +191,7 @@ int emit_music_browse_impl(std::string_view mode,
   return req_id;
 }
 
-int emit_music_lyrics_fetch_impl(std::string_view track_key,
+int emit_music_lyrics_fetch(std::string_view track_key,
                                  std::string_view speaker,
                                  uint32_t now_ms) {
   auto &rt = runtime_state();
@@ -175,7 +219,7 @@ int emit_music_lyrics_fetch_impl(std::string_view track_key,
 }
 
 // 3. set_active_speaker
-void emit_set_active_speaker_impl(std::string_view entity_id, bool transfer_queue) {
+void emit_set_active_speaker(std::string_view entity_id, bool transfer_queue) {
   latter_rpc::emit("set_active_speaker", {
     {"entity_id", entity_id},
     {"transfer_queue", transfer_queue ? "true" : "false"},
@@ -183,13 +227,13 @@ void emit_set_active_speaker_impl(std::string_view entity_id, bool transfer_queu
 }
 
 // 4. media_command (transport, seek, MA enqueue/radio, queue actions, toggles & grouping)
-void emit_media_command_impl(std::string_view command) {
+void emit_media_command(std::string_view command) {
   latter_rpc::emit("media_command", {
     {"command", command},
   });
 }
 
-void emit_media_seek_impl(int seek_seconds) {
+void emit_media_seek(int seek_seconds) {
   const std::string seek_str = std::to_string(std::max(0, seek_seconds));
   latter_rpc::emit("media_command", {
     {"command", "seek"},
@@ -197,7 +241,7 @@ void emit_media_seek_impl(int seek_seconds) {
   });
 }
 
-void emit_media_play_item_impl(std::string_view entity_id,
+void emit_media_play_item(std::string_view entity_id,
                                std::string_view media_id,
                                std::string_view media_type,
                                std::string_view enqueue,
@@ -216,7 +260,7 @@ void emit_media_play_item_impl(std::string_view entity_id,
   });
 }
 
-void emit_media_queue_play_impl(std::string_view queue_item_id, std::string_view entity_id) {
+void emit_media_queue_play(std::string_view queue_item_id, std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -227,9 +271,9 @@ void emit_media_queue_play_impl(std::string_view queue_item_id, std::string_view
   });
 }
 
-void emit_media_queue_move_impl(std::string_view queue_item_id,
-                                std::string_view pos_shift,
-                                std::string_view entity_id) {
+void emit_media_queue_move(std::string_view queue_item_id,
+                           std::string_view pos_shift,
+                           std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -241,14 +285,14 @@ void emit_media_queue_move_impl(std::string_view queue_item_id,
   });
 }
 
-void emit_media_queue_move_int_impl(std::string_view queue_item_id,
-                                    int pos_shift,
-                                    std::string_view entity_id) {
+void emit_media_queue_move(std::string_view queue_item_id,
+                           int pos_shift,
+                           std::string_view entity_id) {
   const std::string shift_str = std::to_string(pos_shift);
-  emit_media_queue_move_impl(queue_item_id, shift_str, entity_id);
+  emit_media_queue_move(queue_item_id, shift_str, entity_id);
 }
 
-void emit_media_queue_delete_impl(std::string_view queue_item_id, std::string_view entity_id) {
+void emit_media_queue_delete(std::string_view queue_item_id, std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -259,7 +303,7 @@ void emit_media_queue_delete_impl(std::string_view queue_item_id, std::string_vi
   });
 }
 
-void emit_media_mute_toggle_impl(std::string_view entity_id) {
+void emit_media_mute_toggle(std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -269,7 +313,7 @@ void emit_media_mute_toggle_impl(std::string_view entity_id) {
   });
 }
 
-void emit_media_shuffle_toggle_impl(std::string_view entity_id) {
+void emit_media_shuffle_toggle(std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -279,7 +323,7 @@ void emit_media_shuffle_toggle_impl(std::string_view entity_id) {
   });
 }
 
-void emit_media_repeat_cycle_impl(std::string_view entity_id) {
+void emit_media_repeat_cycle(std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -289,7 +333,7 @@ void emit_media_repeat_cycle_impl(std::string_view entity_id) {
   });
 }
 
-void emit_media_favorite_toggle_impl(std::string_view media_id, std::string_view entity_id) {
+void emit_media_favorite_toggle(std::string_view media_id, std::string_view entity_id) {
   const std::string_view eff_spk =
       !entity_id.empty() ? entity_id
                          : std::string_view(runtime_state().music.active_speaker_entity);
@@ -300,7 +344,7 @@ void emit_media_favorite_toggle_impl(std::string_view media_id, std::string_view
   });
 }
 
-void emit_speaker_join_impl(std::string_view active_speaker_entity,
+void emit_speaker_join(std::string_view active_speaker_entity,
                             std::string_view group_member_entity) {
   latter_rpc::emit("media_command", {
     {"command", "join"},
@@ -309,7 +353,7 @@ void emit_speaker_join_impl(std::string_view active_speaker_entity,
   });
 }
 
-void emit_speaker_unjoin_impl(std::string_view target_speaker_entity) {
+void emit_speaker_unjoin(std::string_view target_speaker_entity) {
   latter_rpc::emit("media_command", {
     {"command", "unjoin"},
     {"entity_id", target_speaker_entity},
@@ -317,7 +361,7 @@ void emit_speaker_unjoin_impl(std::string_view target_speaker_entity) {
 }
 
 // 5. media_volume
-void emit_media_volume_impl(std::string_view entity_id,
+void emit_media_volume(std::string_view entity_id,
                             std::string_view action,
                             int volume_pct) {
   const std::string vol_str = (volume_pct >= 0) ? std::to_string(volume_pct) : std::string{};
@@ -329,7 +373,7 @@ void emit_media_volume_impl(std::string_view entity_id,
 }
 
 // 6. area_browse (entities & areas list)
-int emit_area_browse_entities_impl(std::string_view area_id,
+int emit_area_browse_entities(std::string_view area_id,
                                    std::string_view domain_filter,
                                    int page,
                                    int page_size) {
@@ -348,7 +392,7 @@ int emit_area_browse_entities_impl(std::string_view area_id,
   return req_id;
 }
 
-int emit_area_browse_list_impl(std::string_view area_id, int page, int page_size) {
+int emit_area_browse_list(std::string_view area_id, int page, int page_size) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_LIST);
   const std::string req_str = std::to_string(req_id);
   const std::string page_str = std::to_string(std::max(1, page));
@@ -363,7 +407,7 @@ int emit_area_browse_list_impl(std::string_view area_id, int page, int page_size
   return req_id;
 }
 
-int emit_area_browse_entity_impl(std::string_view entity_id) {
+int emit_area_browse_entity(std::string_view entity_id) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_ENTITIES);
   const std::string req_str = std::to_string(req_id);
   latter_rpc::emit("area_browse", {
@@ -378,7 +422,7 @@ int emit_area_browse_entity_impl(std::string_view entity_id) {
 }
 
 // 7. area_action (entity control + alarm panel service)
-void emit_area_action_impl(std::string_view entity_id,
+void emit_area_action(std::string_view entity_id,
                            std::string_view action,
                            int level,
                            std::string_view area_id,
@@ -429,7 +473,7 @@ void emit_area_action_impl(std::string_view entity_id,
   latter_rpc::secure_zero_string(wrapped);
 }
 
-void emit_alarm_action_impl(std::string_view action,
+void emit_alarm_action(std::string_view action,
                             std::string_view code,
                             std::string_view entity_id) {
   if (entity_id.empty()) {
@@ -458,14 +502,14 @@ void emit_alarm_action_impl(std::string_view action,
 }
 
 // 8. set_active_area
-void emit_set_active_area_impl(std::string_view area_id) {
+void emit_set_active_area(std::string_view area_id) {
   latter_rpc::emit("set_active_area", {
     {"area_id", area_id},
   });
 }
 
 // 9. remote_action
-void emit_remote_action_impl(int slot_1based,
+void emit_remote_action(int slot_1based,
                              std::string_view action,
                              std::string_view command,
                              float hold_secs,
@@ -491,7 +535,7 @@ void emit_remote_action_impl(int slot_1based,
 }
 
 // 10. calendar_fetch (windowed events)
-int emit_calendar_fetch_window_impl(std::string_view start_date,
+int emit_calendar_fetch_window(std::string_view start_date,
                                     std::string_view end_date,
                                     int days) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::CALENDAR);
@@ -507,7 +551,7 @@ int emit_calendar_fetch_window_impl(std::string_view start_date,
 }
 
 // 11. calendar_create_event
-void emit_calendar_create_event_impl(std::string_view calendar_entity,
+void emit_calendar_create_event(std::string_view calendar_entity,
                                      std::string_view summary,
                                      bool all_day,
                                      std::string_view start_val,
@@ -538,7 +582,7 @@ void emit_calendar_create_event_impl(std::string_view calendar_entity,
 }
 
 // 11b. calendar_delete_event
-void emit_calendar_delete_event_impl(std::string_view calendar_entity,
+void emit_calendar_delete_event(std::string_view calendar_entity,
                                      std::string_view uid,
                                      std::string_view recurrence_id) {
   latter_rpc::emit("calendar_delete_event", {
@@ -549,14 +593,14 @@ void emit_calendar_delete_event_impl(std::string_view calendar_entity,
 }
 
 // 12. intercom_broadcast
-void emit_intercom_broadcast_impl(std::string_view message) {
+void emit_intercom_broadcast(std::string_view message) {
   latter_rpc::emit("intercom_broadcast", {
     {"message", message},
   });
 }
 
 // 13. intercom_call
-void emit_intercom_call_impl(std::string_view action,
+void emit_intercom_call(std::string_view action,
                              std::string_view call_id,
                              std::string_view target_id,
                              std::string_view camera_entity,
@@ -578,23 +622,7 @@ void emit_intercom_call_impl(std::string_view action,
 }
 
 // 14. save_custom_color
-void emit_save_custom_color_impl(std::string_view hex_color, uint32_t client_seq) {
-  const std::string boot_str = std::to_string(device_boot_id());
-  const std::string cseq_str = std::to_string(client_seq);
-  latter_rpc::emit("save_custom_color", {
-    {"boot_id", boot_str},
-    {"client_seq", cseq_str},
-    {"hex_color", hex_color},
-  });
-}
-
-void emit_save_custom_color_rgb_impl(uint32_t rgb24, uint32_t client_seq) {
-  char buf[12];
-  std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(rgb24 & 0xFFFFFFUL));
-  emit_save_custom_color_impl(buf, client_seq);
-}
-
-bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects) {
+bool record_local_custom_color_save(uint32_t rgb24, uint32_t now_ms, uint32_t &out_effects) {
   auto &p = persisted_prefs();
   const uint32_t clamped_rgb = rgb24 & 0xFFFFFFUL;
   if (p.custom_theme_rgb == clamped_rgb && p.accent_color == 4U) {
@@ -612,17 +640,17 @@ bool record_local_custom_color_save_impl(uint32_t rgb24, uint32_t now_ms, uint32
     const PrefMask sibling_dirty = p.dirty_mask & ~mask;
     if (!sibling_dirty.empty()) {
       const std::string changes = encode_prefs_mask(p.dirty_mask, p);
-      emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
+      emit_set_device_prefs_raw(p.prefs_seq, changes, seq);
     }
-    emit_save_custom_color_rgb_impl(p.custom_theme_rgb, seq);
+    emit_save_custom_color_rgb_raw(p.custom_theme_rgb, seq);
   }
   return true;
 }
 
 // 15. shortcut_action (App Dock & Pinned App entity actions)
-void emit_shortcut_action_impl(std::string_view entity_id,
-                               std::string_view action,
-                               std::string_view code) {
+void emit_shortcut_action(std::string_view entity_id,
+                          std::string_view action,
+                          std::string_view code) {
   if (code.empty()) {
     latter_rpc::emit("shortcut_action", {
       {"entity_id", entity_id},
@@ -647,7 +675,7 @@ void emit_shortcut_action_impl(std::string_view entity_id,
 }
 
 // 15b. verify_settings_pin (Settings PIN unlock round-trip)
-bool emit_verify_settings_pin_impl(std::string_view code) {
+bool emit_verify_settings_pin(std::string_view code) {
   if (!link_state().ha_rpc_ready() || code.empty()) return false;
   std::string wrapped = latter_rpc::wrap_pin_code("system.settings", "unlock", code);
   if (wrapped.empty()) {
@@ -664,20 +692,10 @@ bool emit_verify_settings_pin_impl(std::string_view code) {
 }
 
 // 16. set_device_prefs (outbound local touchscreen preference edits)
-void emit_set_device_prefs_impl(uint32_t base_seq, std::string_view changes, uint32_t client_seq) {
-  if (changes.empty()) return;
-  latter_rpc::emit("set_device_prefs", {
-    {"boot_id", static_cast<int64_t>(device_boot_id())},
-    {"client_seq", static_cast<int64_t>(client_seq)},
-    {"base_seq", static_cast<int64_t>(base_seq)},
-    {"changes", latter_rpc::rpc_raw_json(changes)},
-  });
-}
-
-bool record_local_pref_edit_impl(PrefKey key,
-                                 std::string_view val,
-                                 uint32_t now_ms,
-                                 uint32_t &out_effects) {
+bool record_local_pref_edit(PrefKey key,
+                            std::string_view val,
+                            uint32_t now_ms,
+                            uint32_t &out_effects) {
   out_effects = 0;
   auto &p = persisted_prefs();
   PrefMask changed_mask{};
@@ -688,39 +706,18 @@ bool record_local_pref_edit_impl(PrefKey key,
   schedule_persisted_prefs_save(now_ms);
   if (link_state().ha_rpc_ready()) {
     const std::string changes = encode_prefs_mask(p.dirty_mask, p);
-    emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
+    emit_set_device_prefs_raw(p.prefs_seq, changes, seq);
   }
   return true;
 }
 
-// 17. timer_alarm_state (event-driven timer, alarm & stopwatch transition sync to Tier 2 HA entities)
-void emit_timer_alarm_state_impl(bool timer_running,
-                                 bool timer_paused,
-                                 int remaining_sec,
-                                 bool ringing,
-                                 bool stopwatch_running,
-                                 bool stopwatch_paused,
-                                 int stopwatch_elapsed_sec) {
-  const std::string rem_str = std::to_string(std::max(0, remaining_sec));
-  const std::string sw_el_str = std::to_string(std::max(0, stopwatch_elapsed_sec));
-  latter_rpc::emit("timer_alarm_state", {
-    {"timer_running", timer_running ? "1" : "0"},
-    {"timer_paused", timer_paused ? "1" : "0"},
-    {"remaining_sec", rem_str},
-    {"ringing", ringing ? "1" : "0"},
-    {"stopwatch_running", stopwatch_running ? "1" : "0"},
-    {"stopwatch_paused", stopwatch_paused ? "1" : "0"},
-    {"stopwatch_elapsed_sec", sw_el_str},
-  });
-}
-
 // 17b. timer_action (two-way Home Assistant timer_list synchronization)
-void emit_timer_action_impl(std::string_view action,
-                            int slot,
-                            std::string_view timer_id,
-                            int duration_sec,
-                            int delta_sec,
-                            std::string_view name) {
+void emit_timer_action(std::string_view action,
+                       int slot,
+                       std::string_view timer_id,
+                       int duration_sec,
+                       int delta_sec,
+                       std::string_view name) {
   if (!link_state().ha_rpc_ready() || action.empty()) return;
   const std::string slot_str = std::to_string(std::clamp(slot, 0, kMaxTimers - 1));
   const std::string dur_str = std::to_string(std::max(0, duration_sec));
@@ -735,7 +732,7 @@ void emit_timer_action_impl(std::string_view action,
   });
 }
 
-bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active, bool force_emit) {
+bool check_and_emit_timer_alarm_state(uint32_t now_ms, bool force_if_active, bool force_emit) {
   const auto &rs = runtime_state();
   const bool sc_active = rs.showcase.active;
   const bool hide_slot0 = sc_active && rs.showcase.timer_owned;
@@ -831,23 +828,23 @@ bool check_and_emit_timer_alarm_state_impl(uint32_t now_ms, bool force_if_active
   tr.sw_paused = cur_sw_pau;
   tr.last_emitted_sw_sec = cur_sw_sec;
   tr.last_emitted_ms = now_ms;
-  emit_timer_alarm_state_impl(cur_run, cur_pau, cur_rem, cur_ring,
-                              cur_sw_run, cur_sw_pau, cur_sw_sec);
+  emit_timer_alarm_state_raw(cur_run, cur_pau, cur_rem, cur_ring,
+                             cur_sw_run, cur_sw_pau, cur_sw_sec);
   return true;
 }
 
-void sync_local_pref_key_edit_impl(PrefKey key) {
+void sync_local_pref_key_edit(PrefKey key) {
   auto &p = persisted_prefs();
   const PrefMask bit = pref_key_bit(key);
   const uint32_t seq = stamp_local_pref_dirty(bit, p, device_prefs_state());
   schedule_persisted_prefs_save(hal_millis_now());
   if (link_state().ha_rpc_ready()) {
     const std::string changes = encode_prefs_mask(p.dirty_mask, p);
-    emit_set_device_prefs_impl(p.prefs_seq, changes, seq);
+    emit_set_device_prefs_raw(p.prefs_seq, changes, seq);
   }
 }
 
-DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
+DeviceCommandEffects handle_device_cmd_dismiss_ringing(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   const bool was_any = (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active);
@@ -857,7 +854,7 @@ DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
       auto &ap = prefs.alarms[rs.alarms.ringing_idx - 1];
       if (ap.recurrence == 3) {
         ap.enabled = false;
-        sync_local_pref_key_edit_impl(PrefKey::ALARMS_SUMMARY);
+        sync_local_pref_key_edit(PrefKey::ALARMS_SUMMARY);
       }
     }
     rs.alarms.snooze_until = 0;
@@ -872,11 +869,11 @@ DeviceCommandEffects handle_device_cmd_dismiss_ringing_impl(uint32_t now_ms) {
   }
   (void)timer_alarm_controller().dismiss_ringing();
   rs.nav.ui_dirty_full = true;
-  (void)check_and_emit_timer_alarm_state_impl(now_ms, false, /*force_emit=*/true);
+  (void)check_and_emit_timer_alarm_state(now_ms, false, /*force_emit=*/true);
   return DeviceCommandEffects{was_any, was_any, true, true};
 }
 
-DeviceCommandEffects handle_device_cmd_cancel_timer_impl(uint32_t now_ms) {
+DeviceCommandEffects handle_device_cmd_cancel_timer(uint32_t now_ms) {
   auto &rs = runtime_state();
   auto *slots = timer_slots();
   const bool was_ringing = rs.timers.ringing;
@@ -903,21 +900,19 @@ DeviceCommandEffects handle_device_cmd_cancel_timer_impl(uint32_t now_ms) {
     rs.nav.home_subpage = 0;
   }
   rs.nav.ui_dirty_full = true;
-  (void)check_and_emit_timer_alarm_state_impl(now_ms, false, /*force_emit=*/true);
+  (void)check_and_emit_timer_alarm_state(now_ms, false, /*force_emit=*/true);
   return DeviceCommandEffects{was_ringing, was_ringing, true, true};
 }
 
-DeviceCommandEffects handle_device_cmd_reset_stopwatch_impl(uint32_t now_ms) {
+DeviceCommandEffects handle_device_cmd_reset_stopwatch(uint32_t now_ms) {
   auto &rs = runtime_state();
   rs.stopwatch.reset();
   if (rs.nav.home_subpage == 2 && !rs.timers.running && !rs.stopwatch.running) {
     rs.nav.home_subpage = 0;
   }
   rs.nav.ui_dirty_full = true;
-  (void)check_and_emit_timer_alarm_state_impl(now_ms, false, /*force_emit=*/true);
+  (void)check_and_emit_timer_alarm_state(now_ms, false, /*force_emit=*/true);
   return DeviceCommandEffects{false, false, true, true};
 }
-
-}  // namespace detail
 
 }  // namespace latter_core

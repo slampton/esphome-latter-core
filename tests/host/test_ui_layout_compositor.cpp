@@ -194,8 +194,13 @@ void test_ui_layout_hit_table_and_dirty_band() {
   const uint32_t sig_va   = latter_ui::compute_takeover_signature(false, false, true, 0, false, true,  false, false);
   LATTER_CHECK(sig_idle != sig_va);
 
-  const int home_sub_dock0 = latter_ui::compute_subpage_id(1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
-  const int home_sub_dock1 = latter_ui::compute_subpage_id(1, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+  latter_core::runtime_state().nav.gui_page = latter_core::PageId::HOME;
+  latter_core::runtime_state().nav.home_subpage = latter_ui::HomeSubpage::MAIN;
+  latter_core::runtime_state().nav.home_dock_page = 0;
+  const int home_sub_dock0 = latter_ui::compute_active_subpage_id();
+  latter_core::runtime_state().nav.home_dock_page = 1;
+  const int home_sub_dock1 = latter_ui::compute_active_subpage_id();
+  latter_core::runtime_state().nav.home_dock_page = 0;
   LATTER_CHECK(home_sub_dock0 != home_sub_dock1);
 
   db.begin_frame(1, home_sub_dock0, sig_idle, false);
@@ -214,7 +219,7 @@ void test_ui_layout_hit_table_and_dirty_band() {
   db.begin_frame(1, home_sub_dock1, sig_va, false);
   LATTER_CHECK(db.is_full());
 
-  static_assert(sizeof(latter_ui::HitRegion) == 14, "HitRegion must stay 14 bytes");
+  static_assert(sizeof(latter_ui::HitRegion) == 16, "HitRegion must stay 16 bytes");
   latter_ui::FrameHitTable pad_ht{};
   pad_ht.add_circle(638, 216, 28, latter_ui::WidgetId::MUSIC_VOL_UP_STEP,
                     latter_ui::kHitTap | latter_ui::kHitCircle, 1, 40);
@@ -230,7 +235,10 @@ void test_phase2_glass_and_scissor_compositor() {
   db = latter_ui::DirtyBandTracker{};
   const uint32_t sig_idle = latter_ui::compute_takeover_signature(false, false, true, 0, false, false, false, false);
   const uint32_t sig_notif = latter_ui::compute_takeover_signature(false, false, true, 0, false, false, false, true);
-  const int home_sub = latter_ui::compute_subpage_id(1, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+  latter_core::runtime_state().nav.gui_page = latter_core::PageId::HOME;
+  latter_core::runtime_state().nav.home_subpage = latter_ui::HomeSubpage::MAIN;
+  latter_core::runtime_state().nav.home_dock_page = 0;
+  const int home_sub = latter_ui::compute_active_subpage_id();
 
   db.begin_frame(1, home_sub, sig_idle, false);
   LATTER_CHECK(db.is_full() && db.band_y0() == 0 && db.band_y1() == latter_ui::SCREEN_H - 1);
@@ -263,7 +271,9 @@ void test_phase2_glass_and_scissor_compositor() {
   LATTER_CHECK(db.begin_frame(1, home_sub, sig_idle, false, 721, 85U, 174, false));
   LATTER_CHECK(!db.is_full() && db.band_y0() == 0 && db.band_y1() == 175);
 
-  const int home_overlay_sub = latter_ui::compute_subpage_id(1, 2, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0);
+  latter_core::runtime_state().nav.home_subpage = latter_ui::HomeSubpage::ACTIVITY_OVERLAY;
+  const int home_overlay_sub = latter_ui::compute_active_subpage_id();
+  latter_core::runtime_state().nav.home_subpage = latter_ui::HomeSubpage::MAIN;
   LATTER_CHECK(db.begin_frame(1, home_overlay_sub, sig_idle, false, 721, 85U, 174, false));
   LATTER_CHECK(db.is_full());
   LATTER_CHECK(!db.begin_frame(1, home_overlay_sub, sig_idle, false, 721, 85U, 174, false));
@@ -337,23 +347,23 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(kDefPrefs.auto_brightness_enum() == AutoBrightnessMode::SunSynchronized);
   static_assert(kDefPrefs.battery_screen_timeout_ms() == 30000U);
   static_assert(kDefPrefs.return_to_home_ms() == 30000U);
-  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, false, false) == 38U);
-  static_assert(FrameCadenceController::screensaver_frame_gap_for(false, true, false, false) == 54U);
-  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, false, false, false) == 94U);
-  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, true, false) == 74U);
-  static_assert(FrameCadenceController::screensaver_frame_gap_for(true, true, false, true) == 120U);
+  static_assert(screensaver_frame_gap_for(true, true, false, false) == 38U);
+  static_assert(screensaver_frame_gap_for(false, true, false, false) == 54U);
+  static_assert(screensaver_frame_gap_for(true, false, false, false) == 94U);
+  static_assert(screensaver_frame_gap_for(true, true, true, false) == 74U);
+  static_assert(screensaver_frame_gap_for(true, true, false, true) == 120U);
 
   PersistedDevicePrefs corrupt = kDefPrefs;
   corrupt.battery_screen_timeout = 99U;
   corrupt.return_to_home_timeout = 99U;
   LATTER_CHECK(corrupt.battery_screen_timeout_ms() == 30000U && corrupt.return_to_home_ms() == 30000U);
 
-  static_assert(FrameCadenceController::interactive_gap_for(true, true) == 36U);
-  static_assert(FrameCadenceController::interactive_gap_for(false, true) == 54U);
-  static_assert(FrameCadenceController::va_frame_gap_for(true, false) == 34U);
-  static_assert(FrameCadenceController::va_frame_gap_for(true, true) == 38U);
-  static_assert(FrameCadenceController::va_frame_gap_for(false, false) == 54U);
-  static_assert(FrameCadenceController::va_frame_gap_for(false, true) == 94U);
+  static_assert(interactive_frame_gap_for(true, true) == 36U);
+  static_assert(interactive_frame_gap_for(false, true) == 54U);
+  static_assert(va_frame_gap_for(true, false) == 34U);
+  static_assert(va_frame_gap_for(true, true) == 38U);
+  static_assert(va_frame_gap_for(false, false) == 54U);
+  static_assert(va_frame_gap_for(false, true) == 94U);
 
   static_assert(ambient_frame_gap_for(true, true, false, false, false, false) == 34U);
   static_assert(ambient_frame_gap_for(true, true, true, false, false, false) == 54U);
@@ -366,11 +376,11 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(ambient_frame_gap_for(false, false, false, true, false, false) == 120U);
 
   // S3 passive wake-word runs at 52 ms with >= 20 ms post-QSPI quiet window; speaker audio stays 74 ms / 32 ms.
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1050U, 1000U, 1020U, false, false, false, false, false, true));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1056U, 1000U, 1040U, false, false, false, false, false, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1052U, 1000U, 1020U, false, false, false, false, false, true));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
+  LATTER_CHECK(!ambient_step_ready(1050U, 1000U, 1020U, false, false, false, false, false, true));
+  LATTER_CHECK(!ambient_step_ready(1056U, 1000U, 1040U, false, false, false, false, false, true));
+  LATTER_CHECK(ambient_step_ready(1052U, 1000U, 1020U, false, false, false, false, false, true));
+  LATTER_CHECK(!ambient_step_ready(1060U, 1000U, 1020U, false, false, true, false, false, true));
+  LATTER_CHECK(ambient_step_ready(1080U, 1000U, 1020U, false, false, true, false, false, true));
   // P4 MIPI-DSI runs 34 ms idle (20 ms min post-idle > 16 ms ESPHome Phase-B loop interval);
   // P4 SPI runs 42 ms idle (20 ms min post-idle). Fast 14 ms frames still hit 34/42 ms, while
   // heavy 70 ms frames must wait >= 20 ms post-end so APIServer/VA/Sendspin never starve.
@@ -383,13 +393,13 @@ void test_frame_cadence_and_typed_prefs() {
   static_assert(compute_weather_post_idle_ms(false, false, false, false, 14U) == 18U);
   static_assert(compute_weather_post_idle_ms(false, false, false, true, 14U) == 20U);
   static_assert(compute_weather_post_idle_ms(false, false, true, false, 14U) == 32U);
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1032U, 1000U, 1014U, false, true, false, false, false, true, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1034U, 1000U, 1014U, false, true, false, false, false, true, true));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, true));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1090U, 1000U, 1070U, false, true, false, false, false, true, true));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1040U, 1000U, 1020U, false, true, false, false, false, true, false));
-  LATTER_CHECK(FrameCadenceController::ambient_step_ready(1042U, 1000U, 1020U, false, true, false, false, false, true, false));
-  LATTER_CHECK(!FrameCadenceController::ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, false));
+  LATTER_CHECK(!ambient_step_ready(1032U, 1000U, 1014U, false, true, false, false, false, true, true));
+  LATTER_CHECK(ambient_step_ready(1034U, 1000U, 1014U, false, true, false, false, false, true, true));
+  LATTER_CHECK(!ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, true));
+  LATTER_CHECK(ambient_step_ready(1090U, 1000U, 1070U, false, true, false, false, false, true, true));
+  LATTER_CHECK(!ambient_step_ready(1040U, 1000U, 1020U, false, true, false, false, false, true, false));
+  LATTER_CHECK(ambient_step_ready(1042U, 1000U, 1020U, false, true, false, false, false, true, false));
+  LATTER_CHECK(!ambient_step_ready(1084U, 1000U, 1070U, false, true, false, false, false, true, false));
 
   // Bench Checkpoint A regressions:
   // 1) Static Quick Actions overlay over Home Live Weather must NOT keep scheduling weather frames.
@@ -411,8 +421,7 @@ void test_frame_cadence_and_typed_prefs() {
     ws_qa.condition = "rainy";
     ws_qa.sun_state = "above_horizon";
 
-    FrameCadenceController fc_qa{};
-    fc_qa.reset();
+    reset_ui_cadence();
     last_ambient_anim_ms() = 4000U;
     last_disp_update_ms() = 4000U;
     last_disp_update_end_ms() = 4060U;
@@ -420,20 +429,20 @@ void test_frame_cadence_and_typed_prefs() {
 
     // Static Quick Actions open over rainy Home -> step_20ms & step_250ms stay completely quiet (0 fps).
     rs_qa.nav.open_quick_actions();
-    const auto qa20 = fc_qa.step_20ms(5000U, true, false, true, false, false, false, kHomeActivityRotateMs);
+    const auto qa20 = step_ui_cadence_20ms(5000U, true, false, true, false, false, false, kHomeActivityRotateMs);
     LATTER_CHECK(!qa20.anim_driving_disp && !qa20.schedule_anim_full && !qa20.schedule_anim_band);
     ui_anim_poller_running() = false;
-    const auto qa250 = fc_qa.step_250ms(5000U, false, false, "", kHomeActivityRotateMs);
+    const auto qa250 = step_ui_cadence_250ms(5000U, false, false, "", kHomeActivityRotateMs);
     LATTER_CHECK(!qa250.ensure_anim_poller && !qa250.schedule_disp_now && !qa250.schedule_band_now);
     rs_qa.nav.clear_quick_actions();
 
     // Wake-word verification active over rainy Home -> step_20ms, step_250ms, prepare_frame_plan,
     // and compute_post_frame_schedule all suppress ambient weather stepping.
     rs_qa.voice.wake_word_verifying = true;
-    const auto ww20 = fc_qa.step_20ms(5200U, true, false, false, true, false, false, kHomeActivityRotateMs);
+    const auto ww20 = step_ui_cadence_20ms(5200U, true, false, false, true, false, false, kHomeActivityRotateMs);
     LATTER_CHECK(!ww20.anim_driving_disp && !ww20.schedule_anim_full && !ww20.schedule_anim_band);
     ui_anim_poller_running() = false;
-    const auto ww250 = fc_qa.step_250ms(5200U, false, true, "", kHomeActivityRotateMs);
+    const auto ww250 = step_ui_cadence_250ms(5200U, false, true, "", kHomeActivityRotateMs);
     LATTER_CHECK(!ww250.ensure_anim_poller && !ww250.schedule_disp_now);
 
     UiFrameContext ctx_ww{};
@@ -453,7 +462,7 @@ void test_frame_cadence_and_typed_prefs() {
     rs_qa.nav.display_power_state = 1;
     const auto sched_ss_ww = compute_post_frame_schedule(ctx_ww, plan_ss_ww);
     LATTER_CHECK(!sched_ss_ww.weather_full && !sched_ss_ww.anim_full);
-    const auto ss20_ww = fc_qa.step_screensaver_20ms(5250U, false, false);
+    const auto ss20_ww = step_ui_cadence_screensaver_20ms(5250U, false, false);
     LATTER_CHECK(!ss20_ww.schedule_anim_full);
 
     prefs_qa = saved_prefs;
@@ -498,7 +507,7 @@ void test_frame_cadence_and_typed_prefs() {
     const auto sched_ss_fast = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_fast.anim_full && sched_ss_fast.weather_full &&
                  sched_ss_fast.weather_gap_ms ==
-                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+                     screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
 
     ws_clk.condition = "cloudy";
     const auto sched_ss_calm = compute_post_frame_schedule(ctx_clk, plan_ss);
@@ -511,13 +520,13 @@ void test_frame_cadence_and_typed_prefs() {
     LATTER_CHECK(!sched_ss_rain.anim_full && sched_ss_rain.weather_full &&
                  sched_ss_rain.record_ambient_ms &&
                  sched_ss_rain.weather_gap_ms ==
-                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+                     screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
 
     plan_ss.takeover_st.screensaver_style_opt = "aurora";
     const auto sched_ss_aurora = compute_post_frame_schedule(ctx_clk, plan_ss);
     LATTER_CHECK(!sched_ss_aurora.anim_full && sched_ss_aurora.weather_full &&
                  sched_ss_aurora.weather_gap_ms ==
-                     FrameCadenceController::screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
+                     screensaver_frame_gap_for(LATTER_CHIP_P4 != 0, true, false, false));
 
     plan_ss.takeover_st.screensaver_style_opt = "photo_frame";
     const auto sched_ss_photo = compute_post_frame_schedule(ctx_clk, plan_ss);
@@ -527,73 +536,55 @@ void test_frame_cadence_and_typed_prefs() {
     reset_runtime_state();
   }
 
-  FrameCadenceController fc;
-  fc.reset();
-  Cadence20msInputs in20{};
-  in20.now_ms = 2000U;
-  in20.panel_on = true;
-  in20.va_visible = true;
-  in20.va_running = true;
-  in20.tts_received = true;
-  auto act20 = fc.evaluate_20ms(in20);
-  LATTER_CHECK(act20.va_transition_holdoff && !act20.schedule_anim_full);
-  in20.now_ms = 2100U;
-  act20 = fc.evaluate_20ms(in20);
-  LATTER_CHECK(!act20.va_transition_holdoff && act20.schedule_anim_full);
-  in20 = Cadence20msInputs{};
-  in20.now_ms = 2120U;
-  LATTER_CHECK(!fc.evaluate_20ms(in20).stop_anim_poller);
-  in20.now_ms = 2140U;
-  LATTER_CHECK(fc.evaluate_20ms(in20).stop_anim_poller);
-
-  Cadence250msInputs in250{};
-  in250.now_ms = 8000U;
-  in250.gui_page = 1;
-  in250.activity_mask = 0x02U;
-  in250.rotate_period_ms = 8000U;
-  in250.home_rotate_due_ms = 8000U;
-  in250.pending_wallpaper_fetch = true;
-  auto act250 = fc.evaluate_250ms(in250);
-  LATTER_CHECK(act250.ensure_anim_poller && act250.schedule_disp_now && act250.fetch_wallpaper);
-
-  // Non-rotating deck (home_rotate_due_ms == 0) never fires spurious 8 s redraw,
-  // while rotating deck with active Home card band schedules banded update rather than full screen.
+  // VA transition holdoff -> frame schedule -> 2-tick poller shutdown via unified ui_compositor cadence
   {
-    FrameCadenceController fc_rot{};
-    fc_rot.reset();
-    Cadence250msInputs rot_in{};
-    rot_in.now_ms = 7900U;
-    rot_in.gui_page = 1;
-    rot_in.activity_mask = 0x1FU;
-    rot_in.rotate_period_ms = 8000U;
-    rot_in.home_rotate_due_ms = 0U;
-    (void)fc_rot.evaluate_250ms(rot_in);
-    rot_in.now_ms = 8150U;
-    const auto idle_rot = fc_rot.evaluate_250ms(rot_in);
-    LATTER_CHECK(!idle_rot.schedule_disp_now && !idle_rot.schedule_band_now);
+    reset_runtime_state();
+    reset_ui_cadence();
+    auto &rs_va = runtime_state();
+    rs_va.nav.display_power_state = 0;
+    rs_va.voice.active = true;
+    rs_va.voice.tts_received = true;
+    last_disp_update_ms() = 0U;
+    auto act20 = step_ui_cadence_20ms(2000U, true, false, false, true, false, false, 8000U);
+    LATTER_CHECK(act20.va_transition_holdoff && !act20.schedule_anim_full);
+    act20 = step_ui_cadence_20ms(2100U, true, false, false, true, false, false, 8000U);
+    LATTER_CHECK(!act20.va_transition_holdoff && act20.schedule_anim_full);
+    rs_va.voice.active = false;
+    rs_va.voice.tts_received = false;
+    LATTER_CHECK(!step_ui_cadence_20ms(2120U, false, false, false, false, false, false, 8000U).stop_anim_poller);
+    LATTER_CHECK(step_ui_cadence_20ms(2140U, false, false, false, false, false, false, 8000U).stop_anim_poller);
+    reset_runtime_state();
+  }
 
-    rot_in.home_rotate_due_ms = 250U;
-    rot_in.has_act_band = true;
-    rot_in.act_y0 = 300;
-    rot_in.act_y1 = 410;
-    rot_in.now_ms = 16000U;
-    const auto band_rot = fc_rot.evaluate_250ms(rot_in);
-    LATTER_CHECK(band_rot.ensure_anim_poller && band_rot.schedule_band_now && !band_rot.schedule_disp_now);
-    LATTER_CHECK(band_rot.band_y0 == 300 && band_rot.band_y1 == 410);
+  // Wallpaper fetch trigger via step_ui_cadence_250ms on display wake (1 -> 0)
+  {
+    reset_runtime_state();
+    reset_ui_cadence();
+    auto &rs_wp = runtime_state();
+    rs_wp.nav.gui_page = PageId::HOME;
+    rs_wp.nav.home_subpage = HomeSubpage::MAIN;
+    area_ctx_state().wallpaper_url = "http://10.0.0.1/api/latter/wallpaper/test";
+    rs_wp.music.loaded_wallpaper_url.clear();
+    rs_wp.nav.display_power_state = 1;
+    (void)step_ui_cadence_250ms(7750U, false, false, "", 8000U);
+    rs_wp.nav.display_power_state = 0;
+    const auto act250 = step_ui_cadence_250ms(8000U, false, false, "", 8000U);
+    LATTER_CHECK(act250.fetch_wallpaper);
+    reset_runtime_state();
   }
 
   // Horizontal edge-bounce wakes step_250ms animation poller cleanly on pages with horiz bounce.
   {
     reset_runtime_state();
     ui_anim_poller_running() = false;
-    frame_cadence().reset();
+    reset_ui_cadence();
     auto &rs_b = runtime_state();
     rs_b.nav.gui_page = PageId::AREA;
     rs_b.nav.home_subpage = HomeSubpage::MAIN;
     rs_b.nav.display_power_state = 0;
     edge_bounce().trigger(GestureAxisLock::Horizontal, 1, PageId::AREA, 20000U);
     LATTER_CHECK(any_page_horiz_bounce_active(PageId::AREA, HomeSubpage::MAIN, 20030U));
-    const auto b_act = frame_cadence().step_250ms(20030U, false, false, "", 8000U);
+    const auto b_act = step_ui_cadence_250ms(20030U, false, false, "", 8000U);
     LATTER_CHECK(b_act.ensure_anim_poller);
     edge_bounce() = EdgeBounceState{};
   }
@@ -723,13 +714,17 @@ void test_photo_frame_screensaver_day_night_sky_d067() {
   LATTER_CHECK(std::fabs(resolve_screensaver_brightness(1.00f, true) - 0.70f) < 1e-4f);
   LATTER_CHECK(std::fabs(resolve_screensaver_brightness(1.00f, false) - 0.45f) < 1e-4f);
 
-  FrameCadenceController fc{};
-  CadenceScreensaverInputs in{};
-  in.now_ms = 5000U;
-  in.display_power_state = 1;
-  in.screensaver_style = "photo_frame";
-  const auto pf_act = fc.evaluate_screensaver_20ms(in);
-  LATTER_CHECK(!pf_act.schedule_anim_full && pf_act.sync_disp_poller && !pf_act.sync_disp_poller_val);
+  {
+    reset_runtime_state();
+    reset_ui_cadence();
+    const auto saved_ss = persisted_prefs().screensaver_style;
+    runtime_state().nav.display_power_state = 1;
+    persisted_prefs().screensaver_style = static_cast<uint8_t>(ScreensaverStyle::PhotoFrame);
+    const auto pf_act = step_ui_cadence_screensaver_20ms(5000U, false, false);
+    persisted_prefs().screensaver_style = saved_ss;
+    reset_runtime_state();
+    LATTER_CHECK(!pf_act.schedule_anim_full && pf_act.sync_disp_poller && !pf_act.sync_disp_poller_val);
+  }
 
   static_assert(is_day_night_sky_wallpaper_url("latter://day_night_sky"));
   static_assert(!is_day_night_sky_wallpaper_url("http://ha.local/api/latter/wallpaper/1"));
@@ -1022,29 +1017,6 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   const int max_calm_sky_y = (SCREEN_H * 45) / 100;
   LATTER_CHECK(max_calm_sky_y <= calm_y1);
 
-  FrameCadenceController ctrl{};
-  ctrl.reset();
-  Cadence20msInputs in{};
-  in.panel_on = true;
-  in.display_power_state = 0;
-  in.gui_page = 1;
-  in.home_subpage = 0;
-  in.is_chip_p4 = true;
-  in.dock_y0 = dock_y0;
-  in.dock_y1 = SCREEN_H - 1;
-  in.sky_enabled = true;
-  in.sky_stepping = true;
-  in.sky_fast_motion = false;
-  in.last_ambient_ms = 1000U;
-  in.last_disp_end_ms = 1020U;
-
-  // Before kCalmSkyFrameGapMs (120 ms): calm sky stays warm without triggering an early frame.
-  in.now_ms = 1100U;
-  const auto calm_early = ctrl.evaluate_20ms(in);
-  LATTER_CHECK(calm_early.anim_driving_disp);
-  LATTER_CHECK(!calm_early.schedule_anim_band && !calm_early.schedule_anim_full);
-
-  // At >= kCalmSkyFrameGapMs: calm non-fog Home sky schedules upper-sky band [0, calm_y1] strictly above Dock.
   int exp_y0 = -1, exp_y1 = -1;
   calm_home_sky_band(dock_y0, 0, false, false, SCREEN_H, exp_y0, exp_y1);
   const int cy_haze = (118 * SCREEN_H + 233) / 466;
@@ -1052,11 +1024,43 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
   LATTER_CHECK(exp_y0 == 0 && (exp_y1 & 1) == 1 && exp_y0 < exp_y1 && exp_y1 <= calm_y1);
   LATTER_CHECK(exp_y0 <= (cy_haze - hh_haze - 4) && exp_y1 >= (cy_haze + hh_haze + 4));
 
-  in.now_ms = 1000U + kCalmSkyFrameGapMs;
-  const auto calm_due = ctrl.evaluate_20ms(in);
-  LATTER_CHECK(calm_due.record_ambient_ms);
-  LATTER_CHECK(calm_due.schedule_anim_band && !calm_due.schedule_anim_full);
-  LATTER_CHECK(calm_due.band_y0 == exp_y0 && calm_due.band_y1 == exp_y1);
+  {
+    reset_runtime_state();
+    reset_ui_cadence();
+    auto &rs_sky = runtime_state();
+    const auto saved_prefs = persisted_prefs();
+    persisted_prefs().weather_background = true;
+    rs_sky.hw_usb_connected = true;
+    rs_sky.nav.display_power_state = 0;
+    rs_sky.nav.gui_page = PageId::HOME;
+    rs_sky.nav.home_subpage = HomeSubpage::MAIN;
+    weather_state().condition = "partlycloudy";
+    weather_state().sun_state = "above_horizon";
+    weather_state().temperature = 68.0f;
+    weather_sim_dirty() = false;
+    last_ambient_anim_ms() = 1000U;
+    last_disp_update_end_ms() = 1020U;
+    weather_step_due_ms_ref() = 0U;
+    // Prime initial sky_enabled transition at t=1000 ms
+    (void)step_ui_cadence_20ms(1000U, true, false, false, false, false, false, 8000U);
+    last_ambient_anim_ms() = 1000U;
+    last_disp_update_end_ms() = 1020U;
+
+    // Before kCalmSkyFrameGapMs (120 ms): calm sky stays warm without triggering an early frame.
+    const auto calm_early = step_ui_cadence_20ms(1100U, true, false, false, false, false, false, 8000U);
+    LATTER_CHECK(calm_early.anim_driving_disp);
+    LATTER_CHECK(!calm_early.schedule_anim_band && !calm_early.schedule_anim_full);
+
+    // At >= kCalmSkyFrameGapMs: calm non-fog Home sky schedules upper-sky band [0, exp_y1] strictly above Dock.
+    const auto calm_due = step_ui_cadence_20ms(
+        1000U + kCalmSkyFrameGapMs, true, false, false, false, false, false, 8000U);
+    LATTER_CHECK(calm_due.record_ambient_ms);
+    LATTER_CHECK(calm_due.schedule_anim_band && !calm_due.schedule_anim_full);
+    LATTER_CHECK(calm_due.band_y0 == exp_y0 && calm_due.band_y1 == exp_y1);
+
+    persisted_prefs() = saved_prefs;
+    reset_runtime_state();
+  }
 
   // Calm non-fog Home sky caps its animated band above a static Activity Card, while fog/no-card use calm_y1.
   for (const char *fog_c : {"fog", "mist", "haze"}) {
@@ -1077,17 +1081,6 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     int act_calm_y0 = -1, act_calm_y1 = -1;
     calm_home_sky_band(dock_y0, act_y0, true, false, SCREEN_H, act_calm_y0, act_calm_y1);
     LATTER_CHECK(act_calm_y0 == exp_y0 && act_calm_y1 <= capped_y1 && act_calm_y1 < act_y0);
-
-    Cadence20msInputs act_in = in;
-    act_in.has_act_band = true;
-    act_in.act_y0 = act_y0;
-    act_in.act_y1 = dock_y0 - 4;
-    act_in.sky_is_fog = false;
-    const auto act_calm = ctrl.evaluate_20ms(act_in);
-    LATTER_CHECK(act_calm.schedule_anim_band && act_calm.band_y0 == act_calm_y0 && act_calm.band_y1 == act_calm_y1);
-    act_in.sky_is_fog = true;
-    const auto act_fog = ctrl.evaluate_20ms(act_in);
-    LATTER_CHECK(act_fog.schedule_anim_band && act_fog.band_y0 == 0 && act_fog.band_y1 == calm_y1);
   }
 
   // Sky cache 2-slot P4 budget + Home Main running timer/stopwatch dirty band
@@ -1140,21 +1133,49 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     LATTER_CHECK(!compute_live_sec_active(fx.ctx));
   }
 
-  // Weather app page (gui_page == 5) with calm sky still renders full frame (no Home Dock),
+  // Weather app page with calm sky still renders full frame (no Home Dock),
   // and its scheduled post-render cadence gap uses kCalmSkyFrameGapMs (120 ms) instead of 60-74 ms.
-  in.gui_page = 5;
-  const auto wx_app_due = ctrl.evaluate_20ms(in);
-  LATTER_CHECK(wx_app_due.schedule_anim_full && !wx_app_due.schedule_anim_band);
   LATTER_CHECK(weather_sky_frame_gap_ms(74U, false) == kCalmSkyFrameGapMs);
   LATTER_CHECK(weather_sky_frame_gap_ms(300U, false) == 300U);
   LATTER_CHECK(weather_sky_frame_gap_ms(74U, true) == 74U);
+  {
+    reset_runtime_state();
+    reset_ui_cadence();
+    const auto saved_prefs = persisted_prefs();
+    persisted_prefs().weather_background = true;
+    persisted_prefs().weather_app_background = true;
+    auto &rs_wx = runtime_state();
+    rs_wx.hw_usb_connected = true;
+    rs_wx.nav.display_power_state = 0;
+    rs_wx.nav.gui_page = PageId::WEATHER;
+    weather_state().condition = "partlycloudy";
+    weather_state().sun_state = "above_horizon";
+    weather_state().temperature = 68.0f;
+    weather_sim_dirty() = false;
+    last_ambient_anim_ms() = 1000U;
+    last_disp_update_end_ms() = 1020U;
+    weather_step_due_ms_ref() = 0U;
+    (void)step_ui_cadence_20ms(1000U, true, false, false, false, false, false, 8000U);
+    last_ambient_anim_ms() = 1000U;
+    last_disp_update_end_ms() = 1020U;
+    const auto wx_app_due = step_ui_cadence_20ms(
+        1000U + kCalmSkyFrameGapMs, true, false, false, false, false, false, 8000U);
+    LATTER_CHECK(wx_app_due.schedule_anim_full && !wx_app_due.schedule_anim_band);
 
-  // Fast weather on Home (rain/snow/storm/wind/night-stars) renders full frame at standard ~60 ms cadence.
-  in.gui_page = 1;
-  in.sky_fast_motion = true;
-  in.now_ms = 1080U;
-  const auto fast_due = ctrl.evaluate_20ms(in);
-  LATTER_CHECK(fast_due.schedule_anim_full && !fast_due.schedule_anim_band);
+    // Fast weather on Home (rain/snow/storm/wind) renders full frame at standard ~60 ms cadence.
+    rs_wx.nav.gui_page = PageId::HOME;
+    rs_wx.nav.home_subpage = HomeSubpage::MAIN;
+    weather_state().condition = "rainy";
+    weather_sim_dirty() = true;
+    (void)step_ui_cadence_20ms(1000U, true, false, false, false, false, false, 8000U);
+    last_ambient_anim_ms() = 1000U;
+    last_disp_update_end_ms() = 1020U;
+    weather_step_due_ms_ref() = 0U;
+    const auto fast_due = step_ui_cadence_20ms(1080U, true, false, false, false, false, false, 8000U);
+    LATTER_CHECK(fast_due.schedule_anim_full && !fast_due.schedule_anim_band);
+    persisted_prefs() = saved_prefs;
+    reset_runtime_state();
+  }
 
   // 3. Band-clipped Home render skips Dock pixel drawing while keeping Dock hit targets live.
   {
@@ -1340,7 +1361,7 @@ void test_p4_dma_blit_calm_sky_and_dock_clip() {
     ws.condition = "clear-night";
     ws.sun_state = "below_horizon";
     ws.moon_phase = "full_moon";
-    fx.ctx.weather_app_bg = false;
+    persisted_prefs().weather_app_background = false;
     dirty_band().mark_full();
     dirty_band().begin_frame(5, 3, 0U, true);
     frame_base_begin();
@@ -2869,24 +2890,24 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   LATTER_CHECK(!dirty_band().is_full());
 
   // 3. step_250ms auto-returns VOLUME -> DPAD after 5000ms idle when !touch_gesture().active
-  frame_cadence().reset();
+  reset_ui_cadence();
   touch_gesture() = TouchGestureState{};
   touch_gesture().active = true;
   touch_gesture().start_page = PageId::REMOTE;
   touch_gesture().last_touch_ms = 24900U;
   rs.remote.vol_subpage_enter_ms = 20000U;
-  auto out_held = frame_cadence().step_250ms(26000U, false, false, "", 0U);
+  auto out_held = step_ui_cadence_250ms(26000U, false, false, "", 0U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
   (void)out_held;
 
   touch_gesture().active = false;
   touch_gesture().last_touch_ms = 25000U;
   rs.remote.vol_subpage_enter_ms = 25000U;
-  auto out_4999 = frame_cadence().step_250ms(29999U, false, false, "", 0U);
+  auto out_4999 = step_ui_cadence_250ms(29999U, false, false, "", 0U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
   LATTER_CHECK(!out_4999.schedule_disp_now);
 
-  auto out_5000 = frame_cadence().step_250ms(30000U, false, false, "", 0U);
+  auto out_5000 = step_ui_cadence_250ms(30000U, false, false, "", 0U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(out_5000.schedule_disp_now);
 
@@ -2896,14 +2917,14 @@ void test_remote_compositor_invalidation_and_5s_auto_return() {
   touch_gesture().active = false;
   touch_gesture().start_page = PageId::REMOTE;
   touch_gesture().last_touch_ms = 0x00000100U;
-  auto out_wrap_ext = frame_cadence().step_250ms(0x00000B88U, false, false, "", 0U);
+  auto out_wrap_ext = step_ui_cadence_250ms(0x00000B88U, false, false, "", 0U);
   LATTER_CHECK(rs.remote.vol_subpage_enter_ms == 0x00000100U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
   LATTER_CHECK(!out_wrap_ext.schedule_disp_now);
-  auto out_wrap_4999 = frame_cadence().step_250ms(0x00000100U + 4999U, false, false, "", 0U);
+  auto out_wrap_4999 = step_ui_cadence_250ms(0x00000100U + 4999U, false, false, "", 0U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::VOLUME);
   LATTER_CHECK(!out_wrap_4999.schedule_disp_now);
-  auto out_wrap_5000 = frame_cadence().step_250ms(0x00000100U + 5000U, false, false, "", 0U);
+  auto out_wrap_5000 = step_ui_cadence_250ms(0x00000100U + 5000U, false, false, "", 0U);
   LATTER_CHECK(rs.nav.remote_subpage == RemoteSubpage::DPAD);
   LATTER_CHECK(out_wrap_5000.schedule_disp_now);
 
@@ -2940,7 +2961,10 @@ void test_screensaver_and_clock_minute_rollover() {
   {
     auto &db = dirty_band();
     db = DirtyBandTracker{};
-    const int home_sub = compute_subpage_id(PageId::HOME, HomeSubpage::MAIN, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    runtime_state().nav.gui_page = PageId::HOME;
+    runtime_state().nav.home_subpage = HomeSubpage::MAIN;
+    runtime_state().nav.home_dock_page = 0;
+    const int home_sub = compute_active_subpage_id();
     constexpr uint32_t kSsSig = (1U << 3);
     constexpr int kHomeBandY1 = 160;
     constexpr int kMin55 = 21 * 60 + 55;
@@ -3289,71 +3313,74 @@ void test_dirty_rect_list_and_xy_scissor() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  // 1. 2px alignment + cascading overlap/adjacency merge + 5th-rect minimal-waste merge
+  // 1. DirtyYBands: 2px alignment + overlap/adjacency collapse + 3rd-band minimal-gap merge
   {
-    DirtyRectList dl{};
-    LATTER_CHECK(dl.empty());
-    dl.add_raw(5, 7, 20, 22, 400, 400);
-    LATTER_CHECK(dl.count == 1U);
-    LATTER_CHECK(dl.rects[0].x0 == 4 && dl.rects[0].y0 == 6 && dl.rects[0].x1 == 21 && dl.rects[0].y1 == 23);
+    DirtyYBands db{};
+    LATTER_CHECK(db.empty());
+    db.add_raw(7, 22, 400);
+    LATTER_CHECK(db.count == 1U);
+    LATTER_CHECK(db.bands[0].y0 == 6 && db.bands[0].y1 == 23);
 
-    // Adjacent rect merges cleanly
-    dl.add_raw(22, 6, 40, 23, 400, 400);
-    LATTER_CHECK(dl.count == 1U);
-    LATTER_CHECK(dl.rects[0].x0 == 4 && dl.rects[0].x1 == 41);
+    // Adjacent band merges cleanly
+    db.add_raw(24, 39, 400);
+    LATTER_CHECK(db.count == 1U);
+    LATTER_CHECK(db.bands[0].y0 == 6 && db.bands[0].y1 == 39);
 
-    // Add 3 more disjoint rects -> count == 4
-    dl.add_raw(100, 100, 120, 120, 400, 400);
-    dl.add_raw(200, 200, 220, 220, 400, 400);
-    dl.add_raw(300, 300, 320, 320, 400, 400);
-    LATTER_CHECK(dl.count == 4U);
+    // Disjoint second band stays separate (count == 2)
+    db.add_raw(300, 320, 400);
+    LATTER_CHECK(db.count == 2U);
+    LATTER_CHECK(db.bands[0].y0 == 6 && db.bands[0].y1 == 39);
+    LATTER_CHECK(db.bands[1].y0 == 300 && db.bands[1].y1 == 321);
 
-    // Add 5th rect very close to rect (100..120) -> merges with nearest to minimize wasted area, count stays <= 4
-    dl.add_raw(124, 100, 140, 120, 400, 400);
-    LATTER_CHECK(dl.count <= DirtyRectList::kMaxRects);
-    LATTER_CHECK(dl.intersects(125, 105, 135, 115));
-    LATTER_CHECK(!dl.intersects(250, 10, 270, 30));
-    LATTER_CHECK(dl.contains_row(110));
-    LATTER_CHECK(!dl.contains_row(60));
-    const DirtyRect u = dl.bounding_union();
-    LATTER_CHECK(u.x0 == 4 && u.y0 == 6 && u.x1 == 321 && u.y1 == 321);
+    // 3rd band close to band[0] merges [6..39] with [44..61] (gap=4) while keeping [300..321] disjoint!
+    db.add_raw(44, 60, 400);
+    LATTER_CHECK(db.count == 2U);
+    LATTER_CHECK(db.bands[0].y0 == 6 && db.bands[0].y1 == 61);
+    LATTER_CHECK(db.bands[1].y0 == 300 && db.bands[1].y1 == 321);
+    LATTER_CHECK(db.intersects(50, 55));
+    LATTER_CHECK(!db.intersects(100, 200));
+    const DirtyYBand u = db.bounding_union();
+    LATTER_CHECK(u.y0 == 6 && u.y1 == 321);
   }
 
-  // 2. X+Y scissor enforcement: draws outside clip_x0..clip_x1 & clip_y0..clip_y1 leave sentinel pixels untouched
+  // 2. 1-Pass 2-Band Y-scissor enforcement: draws outside [b0_y0..b0_y1] U [b1_y0..b1_y1] leave sentinel untouched
   {
     HostSurfaceFixture fix{};
     const uint16_t sentinel = encode_hw_rgb565(UiColor(12, 34, 56));
     fix.fill(sentinel);
-    const int rx0 = 24;
-    const int ry0 = 32;
-    const int rx1 = std::min(SCREEN_W - 24, 143);
-    const int ry1 = std::min(SCREEN_H - 32, 111);
-    set_clip_rect(rx0, ry0, rx1, ry1);
+    const int b0_y0 = 24;
+    const int b0_y1 = 71;
+    const int b1_y0 = SCREEN_H - 80;
+    const int b1_y1 = SCREEN_H - 25;
+    set_frame_clip_y_bands(b0_y0, b0_y1, b1_y0, b1_y1, 2U);
 
-    // Attempt full-screen primitive draws: hline, vline, rect, glass, icon, text
     fill_rect_row_major(fix.surf, 0, 0, SCREEN_W, SCREEN_H, UiColor(240, 80, 40));
-    fast_hline_blend(fix.surf, 0, SCREEN_W, (ry0 + ry1) / 2, UiColor(0, 200, 255), 180);
-    render_mdi_icon(fix.surf, "mdi:home", rx0, (ry0 + ry1) / 2, 48, UiColor(255, 255, 255), true);
-    fast_print(fix.surf, rx0, (ry0 + ry1) / 2, fix.ctx.font_small, UiColor(255, 255, 255),
-               UiTextAlign::CENTER, "SCISSOR TEST");
+    fast_hline_blend(fix.surf, 0, SCREEN_W, (b0_y0 + b0_y1) / 2, UiColor(0, 200, 255), 180);
+    render_mdi_icon(fix.surf, "mdi:home", SCREEN_CX, (b0_y0 + b0_y1) / 2, 36, UiColor(255, 255, 255), true);
+    fast_print(fix.surf, SCREEN_CX, (b1_y0 + b1_y1) / 2, fix.ctx.font_small, UiColor(255, 255, 255),
+               UiTextAlign::CENTER, "2-BAND SCISSOR");
 
-    int inside_changed = 0;
+    int b0_changed = 0;
+    int b1_changed = 0;
     for (int y = 0; y < SCREEN_H; ++y) {
+      const bool in_b0 = (y >= b0_y0 && y <= b0_y1);
+      const bool in_b1 = (y >= b1_y0 && y <= b1_y1);
       for (int x = 0; x < SCREEN_W; ++x) {
         const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
-        const bool inside = (x >= rx0 && x <= rx1 && y >= ry0 && y <= ry1);
-        if (inside) {
-          if (px != sentinel) ++inside_changed;
+        if (in_b0) {
+          if (px != sentinel) ++b0_changed;
+        } else if (in_b1) {
+          if (px != sentinel) ++b1_changed;
         } else {
           LATTER_CHECK(px == sentinel);
         }
       }
     }
-    LATTER_CHECK(inside_changed > 200);
+    LATTER_CHECK(b0_changed > 200 && b1_changed > 200);
     reset_clip_rect();
   }
 
-  // 3. Multi-rect DirtyBandTracker + compositor pass freezes FrameHitTable after pass 0
+  // 3. 1-Pass 2-Band render_composed_frame(): untouched middle gap + complete FrameHitTable in 1 pass
   {
     HostSurfaceFixture fix{};
     reset_runtime_state();
@@ -3363,7 +3390,6 @@ void test_dirty_rect_list_and_xy_scissor() {
     rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
     populate_frame_context_state(fix.ctx);
 
-    // Prime full frame first
     FrameRenderPlan plan{};
     LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
     LATTER_CHECK(dirty_band().is_full());
@@ -3372,23 +3398,49 @@ void test_dirty_rect_list_and_xy_scissor() {
     const uint8_t full_hits = frame_hits().count;
     LATTER_CHECK(full_hits > 0U);
 
-    // Mark 2 disjoint rects -> prepare_frame_plan yields count == 2, render_composed_frame preserves hits & clips
+    // Poison framebuffer with sentinel, mark disjoint top + bottom bands, render ONCE
     const uint16_t sentinel = encode_hw_rgb565(UiColor(77, 11, 99));
     std::fill(fix.pixels.begin(), fix.pixels.end(), sentinel);
-    mark_dirty_rect(10, 10, 70, 50);
-    mark_dirty_rect(SCREEN_W - 80, SCREEN_H - 60, SCREEN_W - 12, SCREEN_H - 12);
+    mark_dirty_band(10, 50);
+    mark_dirty_band(SCREEN_H - 60, SCREEN_H - 12);
     LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
     LATTER_CHECK(!dirty_band().is_full());
-    LATTER_CHECK(plan.dirty_rects.count == 2U);
+    LATTER_CHECK(plan.dirty_bands.count == 2U);
     render_composed_frame(fix.surf, fix.ctx, plan);
     LATTER_CHECK(frame_hits().count == full_hits);
-    LATTER_CHECK(!frame_hits().frozen);
-    // Center pixel outside both rects must remain untouched sentinel
-    const uint16_t mid_px = fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_CX)];
-    LATTER_CHECK(mid_px == sentinel);
+    const int gap_y0 = static_cast<int>(plan.dirty_bands.bands[0].y1) + 1;
+    const int gap_y1 = static_cast<int>(plan.dirty_bands.bands[1].y0) - 1;
+    LATTER_CHECK(gap_y1 > gap_y0 + 32);
+    for (int y = gap_y0; y <= gap_y1; ++y) {
+      for (int x = 0; x < SCREEN_W; ++x) {
+        LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] == sentinel);
+      }
+    }
 
     dirty_band() = DirtyBandTracker{};
     reset_runtime_state();
+  }
+
+  // 4. ExpandedSplitLayout 2-pane Master/Detail solver across Compact/Regular/Round vs Expanded tablets
+  {
+    const auto sp_round = compute_expanded_split_layout(
+        UiDisplaySpec{466, 466, 331, true, 0, 0, false}, 60, 380);
+    const auto sp_compact = compute_expanded_split_layout(
+        UiDisplaySpec{320, 480, 165, false, 0, 0, false}, 56, 410);
+    const auto sp_regular = compute_expanded_split_layout(
+        UiDisplaySpec{720, 720, 254, false, 0, 0, true}, 72, 620);
+    LATTER_CHECK(!sp_round.split_active && !sp_compact.split_active && !sp_regular.split_active);
+
+    for (const auto &tab : {UiDisplaySpec{1024, 600, 170, false, 0, 0, true},
+                            UiDisplaySpec{1280, 800, 149, false, 0, 0, true}}) {
+      const auto sp = compute_expanded_split_layout(tab, 72, tab.h - 96);
+      LATTER_CHECK(sp.split_active);
+      LATTER_CHECK(sp.master_x0 >= 0 && sp.master_w >= 240);
+      LATTER_CHECK(sp.gutter_px >= 12);
+      LATTER_CHECK(sp.detail_x0 == sp.master_x0 + sp.master_w + sp.gutter_px);
+      LATTER_CHECK(sp.detail_w > sp.master_w);
+      LATTER_CHECK(sp.detail_x0 + sp.detail_w <= tab.w);
+    }
   }
 }
 
@@ -3397,7 +3449,7 @@ void test_alert_overlay_occludes_home_sky_cadence() {
   using namespace latter_core;
 
   reset_runtime_state();
-  frame_cadence().reset();
+  reset_ui_cadence();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs.weather_background = true;
@@ -3420,7 +3472,7 @@ void test_alert_overlay_occludes_home_sky_cadence() {
   // a full-screen critical pulse frame (never a clipped calm_home_sky_band!).
   record_ambient_frame_ms(4000U);
   last_disp_update_end_ms() = 4000U;
-  const auto act20 = frame_cadence().step_20ms(
+  const auto act20 = step_ui_cadence_20ms(
       5200U, /*panel_on=*/true, /*wallpaper_loaded=*/false,
       /*mww_running=*/false, /*va_running=*/false, /*tts_audio_active=*/false,
       /*speaker_audio_busy=*/false, kHomeActivityRotateMs);
@@ -3429,11 +3481,11 @@ void test_alert_overlay_occludes_home_sky_cadence() {
   LATTER_CHECK(!act20.schedule_anim_band);
 
   // step_250ms must also treat rs.alert.active as occluding Home activity rotations
-  const auto act250 = frame_cadence().step_250ms(
+  const auto act250 = step_ui_cadence_250ms(
       8000U, /*wallpaper_loaded=*/false, /*va_running=*/false, "", kHomeActivityRotateMs);
   LATTER_CHECK(!act250.schedule_band_now && !act250.schedule_activity_rotate);
 
-  frame_cadence().reset();
+  reset_ui_cadence();
   reset_runtime_state();
 }
 
@@ -3687,13 +3739,13 @@ void test_relocated_ui_subfloor_sweep_and_cache_contracts() {
     }
 
     std::vector<uint16_t> fb_clip(static_cast<size_t>(SCREEN_W) * 4U, 0xFFFFU);
-    set_clip_rect(17, 0, 49, 3);
+    set_clip_y_band(1, 2);
     apply_subfloor_gain_rgb565_band(fb_clip.data(), 0, 3, 42U, 1);
     reset_clip_rect();
     for (int y = 0; y < 4; ++y) {
       for (int x = 0; x < SCREEN_W; ++x) {
         const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-        if (x < 17 || x > 49) {
+        if (y < 1 || y > 2) {
           LATTER_CHECK(fb_clip[idx] == 0xFFFFU);
         } else {
           LATTER_CHECK(fb_clip[idx] == fb[idx]);
@@ -3701,24 +3753,22 @@ void test_relocated_ui_subfloor_sweep_and_cache_contracts() {
       }
     }
 
-    set_clip_rect(20, 10, 80, 90);
+    set_frame_clip_y_bands(10, 90);
     set_clip_y_band(30, 50);
-    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    LATTER_CHECK(clip_y0() == 30 && clip_y1() == 50);
     {
       ScopedClipRect guard;
       reset_clip_rect();
-      LATTER_CHECK(clip_x0() == 0 && clip_x1() == SCREEN_W - 1 && clip_y0() == 0 && clip_y1() == SCREEN_H - 1);
+      LATTER_CHECK(clip_y0() == 0 && clip_y1() == SCREEN_H - 1);
     }
-    LATTER_CHECK(clip_x0() == 20 && clip_x1() == 80 && clip_y0() == 30 && clip_y1() == 50);
+    LATTER_CHECK(clip_y0() == 30 && clip_y1() == 50);
     reset_clip_rect();
 
     FrameHitTable fht{};
     fht.add_rect(10, 10, 40, 40, WidgetId::MUSIC_VOL_MUTE_BTN, kHitTap);
-    fht.set_frozen(true);
-    fht.clear();
-    LATTER_CHECK(fht.frozen && fht.count == 1U && fht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
+    LATTER_CHECK(fht.count == 1U && fht.find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
     fht.clear_for_new_frame();
-    LATTER_CHECK(!fht.frozen && fht.count == 0U);
+    LATTER_CHECK(fht.count == 0U);
 
     DirtyBandTracker dbt{};
     runtime_state().nav.subfloor_gain_q8 = 256U;

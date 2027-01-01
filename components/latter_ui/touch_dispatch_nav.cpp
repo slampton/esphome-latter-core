@@ -21,8 +21,6 @@ namespace latter_ui {
 using namespace latter_core;
 using namespace touch_detail;
 
-void arm_remote_dpad_repeat_timeout() noexcept;
-
 namespace {
 
 inline void reset_common_nav_fields(DeviceRuntimeState &rs, uint32_t now_ms) {
@@ -75,10 +73,11 @@ void leave_active_app(DeviceRuntimeState &rs,
                       int next_page,
                       bool force_stop_intercom) {
   const int prev_page = rs.nav.gui_page;
-  if ((rs.nav.active_game > 0 || prev_page == PageId::GAMES) && next_page != PageId::GAMES) {
-    latter_runtime().stop_alarm_sound();
-    teardown_active_game_session();
-    touch_engine().clear_game_drag_state();
+  if (prev_page != next_page && is_valid_page_id(prev_page)) {
+    app_module(prev_page).on_exit(now_ms);
+  }
+  if (rs.nav.active_game > 0 && next_page != PageId::GAMES) {
+    games_app_module().on_exit(now_ms);
   }
   if (next_page != PageId::CAMERAS) {
     if (is_camera_view_active(rs) || rs.cameras.doorbell_live_popup_active) {
@@ -93,41 +92,10 @@ void leave_active_app(DeviceRuntimeState &rs,
   stop_calendar_dictation_if_active(rs, rt, now_ms);
   stop_broadcast_dictation_if_active(rs, rt, now_ms);
   stop_remote_dictation_if_active(rs, rt, now_ms);
-  if (next_page != PageId::MUSIC) {
-    cancel_core_timeout(kTimeoutMusicPeerBrowseId);
-    rs.music.clear_lyrics_auto_state();
-  }
-  if (next_page != PageId::REMOTE) {
-    if (prev_page == PageId::REMOTE) {
-      reconcile_deferred_remote_config_on_exit(now_ms);
-    }
-    rs.remote.mode_bar_win_start = 0;
-    rs.remote.vol_subpage_enter_ms = 0U;
-  }
-  if (next_page != PageId::HOME_HUB) {
-    home_hub_state().more_open = false;
-  }
-  if (next_page != PageId::PINNED) {
-    rs.nav.pinned_return_page = -1;
-  }
-  if (next_page != PageId::SYSTEM) {
-    rs.nav.settings_pin_unlocked = false;
-    rs.nav.pending_settings_route = RouteId::NONE;
-    rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
-  }
-  if (prev_page == PageId::TOOLS && next_page != PageId::TOOLS) {
-    const int prev_tool = rs.nav.tools_subpage;
-    rs.nav.tools_subpage = 0;
-    if (prev_tool == ToolsSubpage::FLASHLIGHT) {
-      rt.sync_display_brightness();
-    }
-    if (prev_tool == ToolsSubpage::LEVEL) {
-      rt.apply_power_policy();
-    }
-  }
   shortcut_confirm_state().clear();
   rs.nav.clear_quick_actions();
   home_dock_page() = 0;
+  sync_tracked_active_page(next_page);
 }
 
 void step_quick_actions_volume(int dir,
@@ -231,117 +199,21 @@ void TouchGestureEngine::enter_settings_route_(RouteId route_id, ShortcutOrigin 
 }
 
 void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs, const UiTouchRuntime &rt, uint32_t now_ms) {
+  if (!can_launch_app_module(chosen_app)) {
+    return;
+  }
   if (chosen_app == PageId::SYSTEM) {
     TouchGestureEngine::enter_settings_route_(RouteId::SETTINGS_ROOT, ShortcutOrigin::NONE, rs, rt, now_ms);
     return;
   }
   rs.nav.shortcut_origin = ShortcutOrigin::NONE;
   leave_active_app(rs, rt, now_ms, chosen_app);
-
-  if (chosen_app == PageId::HOME_HUB) {
-    TouchGestureEngine::enter_home_hub_tab_(-1, rs, rt, now_ms);
-  } else if (chosen_app == PageId::CAMERAS) {
-    enter_cameras_app(-1, "", false, rs, rt, now_ms);
-  } else {
-    rs.nav.gui_page = chosen_app;
-    rs.nav.home_subpage = 0;
-  }
-
-  if (chosen_app == PageId::PINNED) {
-    rs.nav.pinned_menu_page = 0;
-    rs.nav.pinned_return_page = -1;
-    rs.nav.menu_scroll_active = false;
-  } else if (chosen_app == PageId::CALENDAR) {
-    const auto &prefs = persisted_prefs();
-    const int32_t today_ymd = TouchGestureEngine::resolve_touch_today_ymd_(rt);
-    switch (prefs.calendar_default_tab_enum()) {
-      case CalendarDefaultTab::Day:   rs.cal.subpage = CalendarSubpage::DAY; break;
-      case CalendarDefaultTab::Week:  rs.cal.subpage = CalendarSubpage::WEEK; break;
-      case CalendarDefaultTab::Month: rs.cal.subpage = CalendarSubpage::MONTH; break;
-      case CalendarDefaultTab::Overview:
-      default:                        rs.cal.subpage = CalendarSubpage::OVERVIEW; break;
-    }
-    rs.cal.drilldown = CalDrilldown::NONE;
-    rs.cal.delete_confirm_open = false;
-    rs.cal.selected_ymd = today_ymd;
-    rs.cal.overview_page = 0;
-    rs.cal.day_page = 0;
-    rs.cal.week_page = 0;
-    rs.cal.picker_page = 0;
-    snap_mode_bar_entry(0, rs.cal.subpage);
-    ensure_calendar_window_for_ymd(today_ymd, prefs,
-                                   calendar_window_store().window_start_ymd == 0);
-  } else if (chosen_app == PageId::MUSIC) {
-    reset_music_to_now_playing(rs, now_ms, true);
-    snap_mode_bar_entry(0, 0);
-    const auto &prefs = persisted_prefs();
-    if (prefs.music_default_tab_enum() == MusicDefaultTab::Library) {
-      activate_music_peer_tab(MusicView::LIBRARY, now_ms, /*immediate_fetch=*/true);
-      snap_mode_bar_entry(rs.music.mode_bar_win_start,
-                          mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
-    } else if (prefs.music_default_tab_enum() == MusicDefaultTab::Queue) {
-      enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_QUEUE, now_ms);
-      snap_mode_bar_entry(rs.music.mode_bar_win_start,
-                          mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
-    }
-    const auto &ms = media_state();
-    if (rt.select_opt(PrefKey::ALBUM_ART_STYLE) != "none" &&
-        (!ms.is_local || rt.album_art_w == 0) && ms.art_url != rs.music.loaded_art_url) {
-      latter_runtime().fetch_remote_art_debounced();
-    }
-  } else if (chosen_app == PageId::TIME) {
-    rs.nav.time_subpage = TimeSubpage::CLOCK;
-    rs.nav.world_clock_page = 0;
-    rs.nav.alarm_edit_field = 1;
-    timer_view_slot() = 0;
-    rs.alarms.edit_idx = 0;
-    snap_mode_bar_entry(0, rs.nav.time_subpage);
-  } else if (chosen_app == PageId::WEATHER) {
-    rs.nav.sky_weather_subpage = 0;
-    snap_mode_bar_entry(0, 0);
-  } else if (chosen_app == PageId::REMOTE) {
-    rs.remote.mode_bar_win_start = 0;
-    snap_mode_bar_entry(0, -1);
-  } else if (chosen_app == PageId::GAMES) {
-    rs.nav.game_carousel_idx = 0;
-    rs.nav.menu_scroll_active = false;
-  } else if (chosen_app == PageId::TOOLS) {
-    rs.nav.tools_menu_page = 0;
-    rs.nav.menu_scroll_active = false;
-  } else if (chosen_app == PageId::AREA) {
-    area_cat_dock_page() = 0;
-    rs.area.domain_filter = resolve_preferred_area_category();
-    std::string cats[8];
-    const int cat_cnt = collect_area_categories(cats);
-    int act_idx = 0;
-    for (int i = 0; i < cat_cnt; ++i) {
-      if (cats[i] == rs.area.domain_filter) { act_idx = i; break; }
-    }
-    sync_mode_bar_window(area_cat_dock_page(), act_idx, cat_cnt, layout().dock_slot_count);
-    snap_mode_bar_entry(area_cat_dock_page(), act_idx);
-    if (rs.area.active_area_id.empty()) {
-      rs.nav.area_subpage = AreaSubpage::PICKER;
-      rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
-      TouchGestureEngine::do_fetch_area_list_browse_();
-    } else {
-      rs.nav.area_subpage = AreaSubpage::OVERVIEW;
-      rs.area.browse_mode = "entities";
-      rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-      if (rs.area.domain_filter.empty()) {
-        auto *eslots = rs.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        for (size_t si = 0; si < DeviceRuntimeState::kSlotsPerPage; ++si) {
-          eslots[si] = BrowseSlotItem{};
-        }
-        rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-      } else {
-        TouchGestureEngine::do_fetch_area_browse_();
-      }
-    }
-  }
-
+  rs.nav.gui_page = chosen_app;
+  rs.nav.home_subpage = 0;
   rs.nav.tools_subpage = 0;
   rs.nav.remote_subpage = 0;
   rs.nav.active_game = 0;
+  app_module(chosen_app).on_enter(now_ms);
   mark_dirty_full();
   rt.schedule_disp();
 }
@@ -488,7 +360,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       else if (route_id == RouteId::HOME_HUB_ENTRY) tab = HomeHubTab::ENTRY;
       else if (route_id == RouteId::HOME_HUB_VACUUM) tab = HomeHubTab::VACUUM;
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-      TouchGestureEngine::enter_home_hub_tab_(tab, rs, rt, now_ms);
+      enter_home_hub_tab(tab, rs, rt, now_ms);
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -501,7 +373,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       rs.nav.home_subpage = 0;
       rs.nav.area_subpage = AreaSubpage::PICKER;
       rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
-      TouchGestureEngine::do_fetch_area_list_browse_();
+      fetch_area_list_browse();
       mark_dirty_full();
       rt.schedule_disp();
       return;
@@ -534,12 +406,12 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       if (rs.area.active_area_id.empty()) {
         rs.nav.area_subpage = AreaSubpage::PICKER;
         rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
-        TouchGestureEngine::do_fetch_area_list_browse_();
+        fetch_area_list_browse();
       } else {
         rs.nav.area_subpage = AreaSubpage::OVERVIEW;
         rs.area.browse_mode = "entities";
         rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-        TouchGestureEngine::do_fetch_area_browse_();
+        fetch_area_entities_browse();
       }
       mark_dirty_full();
       rt.schedule_disp();
@@ -560,7 +432,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
         mode_bar_anim().snap(rs.music.mode_bar_win_start,
                              mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
         reset_music_loading_slots(rs, "Loading...");
-        TouchGestureEngine::fetch_music_browse_for_current_view_(rs, now_ms);
+        fetch_music_browse_for_current_view(rs, now_ms);
       } else if (route_id == RouteId::MUSIC_SPEAKERS) {
         activate_music_peer_tab(MusicView::SPEAKERS, now_ms, /*immediate_fetch=*/true);
         mode_bar_anim().snap(rs.music.mode_bar_win_start,
@@ -991,7 +863,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
           bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
         rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
       } else {
-        const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+        const PrefKey pk = brightness_pref_key_for_kind(bri.kind);
         rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
       }
       rt.sync_display_brightness();
@@ -1044,7 +916,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     if (quick_actions_controls_remote_volume(rs, ms, now_rel)) {
       if (music_has_mute_cap(ms)) {
         rs.music.note_opt_muted(ms, !ms.muted, now_rel);
-        latter_core::emit_media_mute_toggle(TouchGestureEngine::resolve_music_speaker_entity_(rs));
+        latter_core::emit_media_mute_toggle(resolve_music_speaker_entity(rs));
       }
     } else {
       const int cur_vol = rt.speaker_vol_pct();
@@ -1072,7 +944,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
         bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
       rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
     } else {
-      const PrefKey pk = TouchGestureEngine::brightness_pref_key_for_kind_(bri.kind);
+      const PrefKey pk = brightness_pref_key_for_kind(bri.kind);
       rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
     }
     rt.sync_display_brightness();

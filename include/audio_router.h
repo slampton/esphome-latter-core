@@ -22,7 +22,7 @@
 #include "esphome/components/i2c/i2c_bus.h"
 #endif
 
-#include "hal/hal_registry.h"
+#include "hal/hal_drivers.h"
 #include "hal_manifest.h"
 #include "latter_prof.h"
 
@@ -669,6 +669,70 @@ inline bool &audio_codec_wake_retry_pending() noexcept {
 // Lower I2S clock pad drive strength (default 20 mA -> 5 mA) to suppress 2.4 GHz Wi-Fi Ch 11
 // harmonics from 12.288 MHz MCLK while full-duplex audio or wake word is actively running.
 void hal_set_i2s_clock_pins_low_emi(int mclk_pin, int bclk_pin, int lrclk_pin) noexcept;
+
+// ------------------------------------------------------------------------------
+// On-Demand Streamed VA Character Pack (`va_jazzy.lpk2`) SPIRAM Loader
+// (Implemented in components/latter_core/va_asset_loader.cpp)
+// ------------------------------------------------------------------------------
+inline constexpr size_t kMinVaLpk2AssetBytes = 16U;
+inline constexpr size_t kMaxVaLpk2AssetBytes = 48U * 1024U;  // 48 KB hard ceiling
+
+inline constexpr bool validate_lpk2_asset_bytes(const uint8_t *data, size_t len) noexcept {
+  if (data == nullptr || len < kMinVaLpk2AssetBytes || len > kMaxVaLpk2AssetBytes) {
+    return false;
+  }
+  return data[0] == 'L' && data[1] == 'P' && data[2] == 'K' && data[3] == '2';
+}
+
+class VaAssetLoader {
+ public:
+  VaAssetLoader() noexcept;
+  ~VaAssetLoader() noexcept;
+
+  VaAssetLoader(const VaAssetLoader &) = delete;
+  VaAssetLoader &operator=(const VaAssetLoader &) = delete;
+
+  // Synchronizes desired state from area_ctx_state().va_asset_url + effective/persisted
+  // va_visual_profile ("jazzy"). Immediately frees SPIRAM and zeroes dynamic_lpk2_data/len
+  // whenever va_visual_profile != "jazzy", va_asset_url clears/changes, or OTA/hibernate is active.
+  void sync(uint32_t now_ms) noexcept;
+
+  // Drains completed background HTTP fetch results onto runtime_state().voice.{dynamic_lpk2_data,len}
+  // on loopTask and schedules a UI redraw if VA / Showcase VA preview is currently visible.
+  void poll_loop(uint32_t now_ms) noexcept;
+
+  // Unconditionally aborts any in-flight download, frees SPIRAM buffer, and zeroes voice state.
+  void evict() noexcept;
+
+  bool is_loaded() const noexcept { return active_buf_ != nullptr && active_len_ > 0U; }
+  bool is_inflight() const noexcept { return inflight_; }
+  size_t loaded_size() const noexcept { return active_len_; }
+  std::string_view loaded_url() const noexcept { return loaded_url_; }
+  std::string_view requested_url() const noexcept { return requested_url_; }
+
+  // Deterministic host/unit-test completion hook exercising the exact magic/size/generation/SPIRAM path.
+  bool inject_downloaded_bytes_for_test(std::string_view url,
+                                        const uint8_t *bytes,
+                                        size_t len,
+                                        uint32_t now_ms = 1000U) noexcept;
+
+ private:
+  struct Impl;
+  void release_active_on_loop_() noexcept;
+  void publish_validated_buffer_on_loop_(uint8_t *buf, size_t len, std::string_view url, uint32_t now_ms) noexcept;
+
+  Impl *impl_{nullptr};
+  uint8_t *active_buf_{nullptr};
+  size_t active_len_{0U};
+  std::string loaded_url_{};
+  std::string requested_url_{};
+  uint32_t active_gen_{0U};
+  uint32_t retry_after_ms_{0U};
+  uint8_t fail_count_{0U};
+  bool inflight_{false};
+};
+
+VaAssetLoader &va_asset_loader() noexcept;
 
 #ifdef USE_I2C
 void hal_reset_audio_codec_standby_state() noexcept;

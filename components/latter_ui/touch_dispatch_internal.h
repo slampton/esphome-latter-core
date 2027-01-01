@@ -9,6 +9,8 @@
 #include "ui_touch_engine.h"
 #include "ui_touch_recognizer.h"
 #include "audio_router.h"
+#include "hal_panel_power.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cctype>
@@ -26,7 +28,6 @@ inline bool is_thumb_roll_eligible_button(const latter_core::DeviceRuntimeState 
   if ((h->flags & (kHitHorizSlider | kHitVertSlider)) != 0U) return false;
   switch (h->widget_id) {
     case WidgetId::VA_CANCEL_BTN:
-    case WidgetId::MUSIC_ART_TAP:
     case WidgetId::MUSIC_TAKEOVER_BACKDROP:
     case WidgetId::REMOTE_VOL_BACKDROP:
     case WidgetId::CAM_VIDEO_TAP:
@@ -214,7 +215,24 @@ inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
   latter_core::latter_runtime().sync_audio_hw(latter_core::kHwHintNone);
 }
 
-// System & Tools helpers (touch_dispatch_system_tools.cpp)
+inline uint32_t now_or_hal_ms(uint32_t fallback_ms = 0U) noexcept {
+  const uint32_t h = latter_core::hal_millis_now();
+  return (h != 0U) ? h : fallback_ms;
+}
+
+inline latter_core::PrefKey brightness_pref_key_for_kind(
+    latter_core::ActiveBrightnessTargetKind kind) noexcept {
+  switch (kind) {
+    case latter_core::ActiveBrightnessTargetKind::DAY:     return latter_core::PrefKey::DAY_BRIGHTNESS;
+    case latter_core::ActiveBrightnessTargetKind::NIGHT:   return latter_core::PrefKey::NIGHT_BRIGHTNESS;
+    case latter_core::ActiveBrightnessTargetKind::BEDTIME: return latter_core::PrefKey::BEDTIME_BRIGHTNESS;
+    case latter_core::ActiveBrightnessTargetKind::MANUAL:
+    default:                                               return latter_core::PrefKey::MANUAL_BRIGHTNESS;
+  }
+}
+
+void arm_remote_dpad_repeat_timeout() noexcept;
+
 // Unified non-scrolling 3/4-slot Remote mode bar (D-117):
 //   With Mic:    0: Back | 1: Home | 2: Mic | 3: Volume (bottom-right)
 //   Without Mic: 0: Back | 1: Home | 2: Volume (bottom-right)
@@ -246,8 +264,19 @@ inline void stop_remote_dictation_if_active(latter_core::DeviceRuntimeState &rs,
   stop_dictation_common_(rs, rt);
 }
 
-// Time & Calendar helpers (touch_dispatch_time_cal.cpp)
-void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_ms) noexcept;
+// Remote helpers (page_remote.cpp)
+int remote_key_for_widget(uint16_t wid) noexcept;
+void send_remote_key(int key_idx, int target_slot, bool long_press = false,
+                     uint32_t now_override_ms = 0U);
+void step_remote_volume(int dir, int act_slot, const UiTouchRuntime &rt,
+                        uint32_t now_ms, bool from_render_frame = false);
+void toggle_remote_mute(int act_slot, const UiTouchRuntime &rt,
+                        uint32_t now_ms, bool from_popover);
+
+// Time & Calendar helpers (page_calendar.cpp)
+inline void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_ms) noexcept {
+  sw.record_lap_elapsed(cur_ms);
+}
 void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
                                     const latter_core::PersistedDevicePrefs &prefs,
                                     bool force = false);
@@ -265,8 +294,13 @@ inline void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &r
   stop_dictation_common_(rs, rt);
 }
 
-// Home & Area helpers (touch_dispatch_home_area.cpp)
+// Area & Home Hub helpers (page_area_hub.cpp / page_home_hub.cpp)
 void do_select_active_area_latter();
+void enter_home_hub_tab(int target_tab,
+                        latter_core::DeviceRuntimeState &rs,
+                        const UiTouchRuntime &rt,
+                        uint32_t now_ms,
+                        bool already_left = false);
 inline void stop_broadcast_dictation_if_active(latter_core::DeviceRuntimeState &rs,
                                                const UiTouchRuntime &rt,
                                                uint32_t now_ms,
@@ -276,7 +310,7 @@ inline void stop_broadcast_dictation_if_active(latter_core::DeviceRuntimeState &
   stop_dictation_common_(rs, rt);
 }
 
-// Music helpers (touch_dispatch_music.cpp)
+// Music helpers (page_music.cpp)
 void reset_music_loading_slots(latter_core::DeviceRuntimeState &rs, const char *msg);
 void resolve_music_track_strings(const latter_core::DeviceRuntimeState &rs,
                                  const UiTouchRuntime &rt,
@@ -287,8 +321,11 @@ void resolve_music_track_strings(const latter_core::DeviceRuntimeState &rs,
 void reset_music_to_now_playing(latter_core::DeviceRuntimeState &rs,
                                 uint32_t now_ms,
                                 bool show_hud = true);
+std::string resolve_music_speaker_entity(const latter_core::DeviceRuntimeState &rs);
+void step_music_volume(int dir, const UiTouchRuntime &rt,
+                       uint32_t now_ms, bool from_render_frame = false);
 
-// Cameras & Games helpers (touch_dispatch_cameras_games.cpp)
+// Cameras helpers (page_cameras.cpp)
 void leave_home_hub_cameras_if_active(latter_core::DeviceRuntimeState &rs,
                                       const UiTouchRuntime &rt,
                                       uint32_t now_ms);
@@ -297,7 +334,8 @@ void enter_cameras_app(int target_tab,
                        bool start_listen,
                        latter_core::DeviceRuntimeState &rs,
                        const UiTouchRuntime &rt,
-                       uint32_t now_ms);
+                       uint32_t now_ms,
+                       bool already_left = false);
 
 // Shared IApp swipe/pager & browse fetch helpers (used by page_*.cpp on_swipe / on_hit)
 inline void commit_swipe_gesture(uint32_t now_ms) noexcept {

@@ -558,7 +558,7 @@ size_t parse_proto_slots_payload(std::string_view slots_blob, BrowseSlotItem *ou
 }
 
 void append_music_lyrics_records_blob(std::string_view blob,
-                                      std::vector<MusicLyricLine> &dst,
+                                      PsramVector<MusicLyricLine> &dst,
                                       size_t max_total) {
   const std::string_view trimmed = trim_ascii_ws(blob);
   if (trimmed.empty() || dst.size() >= max_total) return;
@@ -581,7 +581,7 @@ void append_music_lyrics_records_blob(std::string_view blob,
     JsonArrayIter pair{};
     if (!cur.enter_array(pair)) break;
     int t_ms = -1;
-    std::string text;
+    PsramString text;
     if (!cur.next_elem(pair) || !cur.read_int_or(t_ms, -1)) break;
     if (!cur.next_elem(pair) || !cur.read_string_or_null(text)) break;
     while (cur.next_elem(pair)) {
@@ -1032,15 +1032,15 @@ int resolve_active_remote_slot(int active_slot) {
   return 0;
 }
 
-std::string resolve_active_carousel_camera_id(const std::vector<CameraRecord> &cams_vec,
-                                              const std::string &fallback_cam_url) {
+std::string resolve_active_carousel_camera_id(const CameraRecord *cams,
+                                              size_t cam_cnt,
+                                              std::string_view fallback_cam_url) {
   auto &rs = runtime_state();
   if (rs.alert.active && !rs.alert.camera_entity.empty()) {
     return rs.alert.camera_entity;
   }
-  const int cnt = static_cast<int>(cams_vec.size());
-  if (cnt > 0) {
-    const CameraRecord *cams = cams_vec.data();
+  const int cnt = static_cast<int>(cam_cnt);
+  if (cams != nullptr && cnt > 0) {
     int idx = rs.cameras.selected_idx;
     if (rs.nav.gui_page == PageId::CAMERAS && rs.cameras.tab == CamerasTab::PINNED) {
       const int pidx = find_pinned_camera_index(cams, cnt);
@@ -1054,25 +1054,26 @@ std::string resolve_active_carousel_camera_id(const std::vector<CameraRecord> &c
       rs.cameras.selected_idx = 0;
       idx = 0;
     }
-    return cams[idx].entity_id;
+    return cams[idx].entity_id.str();
   }
   const size_t epos = fallback_cam_url.find("entity_id=");
-  if (epos != std::string::npos) {
-    const size_t start = epos + 10;
+  if (epos != std::string_view::npos) {
+    const size_t start = epos + 10U;
     const size_t amp = fallback_cam_url.find('&', start);
-    return (amp == std::string::npos)
-               ? fallback_cam_url.substr(start)
-               : fallback_cam_url.substr(start, amp - start);
+    return std::string((amp == std::string_view::npos)
+                           ? fallback_cam_url.substr(start)
+                           : fallback_cam_url.substr(start, amp - start));
   }
   return "";
 }
 
-std::string build_carousel_camera_url(const std::string &base_cam_url,
-                                      const std::vector<CameraRecord> &cams,
+std::string build_carousel_camera_url(std::string_view base_cam_url,
+                                      const CameraRecord *cams,
+                                      size_t cam_cnt,
                                       uint32_t now_ms) {
   if (base_cam_url.empty()) return "";
   const auto &rs = runtime_state();
-  const std::string ent = resolve_active_carousel_camera_id(cams, base_cam_url);
+  const std::string ent = resolve_active_carousel_camera_id(cams, cam_cnt, base_cam_url);
   const bool eff_rot90 = (rs.cameras.tab == CamerasTab::CAROUSEL) ? false : cam_landscape_mode();
   return build_camera_snapshot_url(
       base_cam_url, ent, rs.cameras.effective_fill(persisted_prefs()), eff_rot90, now_ms);

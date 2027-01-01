@@ -722,137 +722,135 @@ int pm_lpclk_is_xtal() noexcept {
   return pm_lpclk_regs().is_xtal;
 }
 
-namespace {
+#if !defined(LATTER_HOST_TEST)
+namespace hal {
 
-class Esp32PowerSleepHal final : public hal::IPowerSleepHal {
- public:
-  const char *name() const noexcept override {
+const char *Esp32PowerSleepHal::name() const noexcept {
 #if LATTER_PM_AUTO_SLEEP
-    return "esp32_s3_light_sleep";
+  return "esp32_s3_light_sleep";
 #elif LATTER_PM_QUIET_LOOP_ONLY
-    return "esp32_p4_quiet_loop";
+  return "esp32_p4_quiet_loop";
 #else
-    return "esp32_generic";
+  return "esp32_generic";
 #endif
-  }
+}
 
-  void init() noexcept override { pm_init(); }
+void Esp32PowerSleepHal::init() noexcept { pm_init(); }
 
-  void apply(bool stay_awake, uint32_t wake_mask) noexcept override {
-    pm_apply(stay_awake, wake_mask);
-  }
+void Esp32PowerSleepHal::apply(bool stay_awake, uint32_t wake_mask) noexcept {
+  pm_apply(stay_awake, wake_mask);
+}
 
-  void poll_loop(uint32_t now_ms) noexcept override { pm_poll_loop(now_ms); }
+void Esp32PowerSleepHal::poll_loop(uint32_t now_ms) noexcept { pm_poll_loop(now_ms); }
 
-  void arm_wake_grace(uint32_t now_ms) noexcept override { pm_wake_grace_arm(now_ms); }
+void Esp32PowerSleepHal::arm_wake_grace(uint32_t now_ms) noexcept { pm_wake_grace_arm(now_ms); }
 
-  void configure_hibernate_holds(const hal::HibernateHoldPin *pins, size_t count) noexcept override {
-    hold_count_ = 0U;
-    if (pins == nullptr || count == 0U) return;
-    const size_t n = (count < hal::kMaxHibernateHoldPins) ? count : hal::kMaxHibernateHoldPins;
-    for (size_t i = 0U; i < n; ++i) {
-      if (pins[i].gpio >= 0) {
-        holds_[hold_count_++] = pins[i];
-      }
+void Esp32PowerSleepHal::configure_hibernate_holds(const HibernateHoldPin *pins,
+                                                   size_t count) noexcept {
+  hold_count_ = 0U;
+  if (pins == nullptr || count == 0U) return;
+  const size_t n = (count < kMaxHibernateHoldPins) ? count : kMaxHibernateHoldPins;
+  for (size_t i = 0U; i < n; ++i) {
+    if (pins[i].gpio >= 0) {
+      holds_[hold_count_++] = pins[i];
     }
   }
+}
 
-  void release_deep_sleep_holds() noexcept override {
-    if (hold_count_ == 0U) return;
+void Esp32PowerSleepHal::release_deep_sleep_holds() noexcept {
+  if (hold_count_ == 0U) return;
 #if !LATTER_CHIP_P4
-    gpio_deep_sleep_hold_dis();
+  gpio_deep_sleep_hold_dis();
 #endif
-    for (size_t i = 0U; i < hold_count_; ++i) {
-      if (holds_[i].gpio >= 0) {
-        gpio_hold_dis(static_cast<gpio_num_t>(holds_[i].gpio));
-      }
+  for (size_t i = 0U; i < hold_count_; ++i) {
+    if (holds_[i].gpio >= 0) {
+      gpio_hold_dis(static_cast<gpio_num_t>(holds_[i].gpio));
     }
   }
+}
 
-  void apply_deep_sleep_holds() noexcept override {
-    if (hold_count_ == 0U) return;
-    for (size_t i = 0U; i < hold_count_; ++i) {
-      if (holds_[i].gpio >= 0) {
-        const auto pin = static_cast<gpio_num_t>(holds_[i].gpio);
-        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
-        gpio_set_level(pin, holds_[i].level ? 1 : 0);
-        gpio_hold_en(pin);
-      }
+void Esp32PowerSleepHal::apply_deep_sleep_holds() noexcept {
+  if (hold_count_ == 0U) return;
+  for (size_t i = 0U; i < hold_count_; ++i) {
+    if (holds_[i].gpio >= 0) {
+      const auto pin = static_cast<gpio_num_t>(holds_[i].gpio);
+      gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+      gpio_set_level(pin, holds_[i].level ? 1 : 0);
+      gpio_hold_en(pin);
     }
+  }
 #if !LATTER_CHIP_P4
-    gpio_deep_sleep_hold_en();
+  gpio_deep_sleep_hold_en();
 #endif
-  }
+}
 
-  void release_pwr_key_wake_pad() noexcept override {
-    hal_release_pwr_key_wake_pad();
-  }
+void Esp32PowerSleepHal::release_pwr_key_wake_pad() noexcept {
+  hal_release_pwr_key_wake_pad();
+}
 
-  void prepare_for_deep_sleep() noexcept override {
+void Esp32PowerSleepHal::prepare_for_deep_sleep() noexcept {
 #ifdef USE_WIFI
-    // Mirror esphome#22715 (espressif/esp-idf#19443): leave the AP cleanly before
-    // esp_deep_sleep_start() or PMIC rail cut so esp_wifi_stop() never retransmits
-    // 32 duplicate PMF Disassociation frames.
-    wifi_ap_record_t ap_info;
-    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
-      ESP_LOGD("power", "Disconnecting Wi-Fi station cleanly before hibernate/deep sleep");
-      (void)esp_wifi_disconnect();
-      esphome::delay(100);
-    }
-#endif
+  // Mirror esphome#22715 (espressif/esp-idf#19443): leave the AP cleanly before
+  // esp_deep_sleep_start() or PMIC rail cut so esp_wifi_stop() never retransmits
+  // 32 duplicate PMF Disassociation frames.
+  wifi_ap_record_t ap_info;
+  if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+    ESP_LOGD("power", "Disconnecting Wi-Fi station cleanly before hibernate/deep sleep");
+    (void)esp_wifi_disconnect();
+    esphome::delay(100);
   }
+#endif
+}
 
-  void enter_deep_sleep(int32_t sec_until_alarm) noexcept override {
-    BatteryModel &batt = battery_model();
-    if (batt.cutoff_tripped && sec_until_alarm > 0) {
-      ESP_LOGW("power", "Battery at cutoff: entering deep sleep without alarm wake (alarm in %lds)",
-               (long)sec_until_alarm);
-      sec_until_alarm = -1;
-    }
+void Esp32PowerSleepHal::enter_deep_sleep(int32_t sec_until_alarm) noexcept {
+  BatteryModel &batt = battery_model();
+  if (batt.cutoff_tripped && sec_until_alarm > 0) {
+    ESP_LOGW("power", "Battery at cutoff: entering deep sleep without alarm wake (alarm in %lds)",
+             (long)sec_until_alarm);
+    sec_until_alarm = -1;
+  }
 #if defined(LATTER_PWR_KEY_PIN) && LATTER_PWR_KEY_DEEP_SLEEP_WAKE
 #if defined(SOC_PM_SUPPORT_EXT0_WAKEUP) && SOC_PM_SUPPORT_EXT0_WAKEUP
-    esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(LATTER_PWR_KEY_PIN),
-                                 LATTER_PWR_KEY_ACTIVE_HIGH ? 1 : 0);
+  esp_sleep_enable_ext0_wakeup(static_cast<gpio_num_t>(LATTER_PWR_KEY_PIN),
+                               LATTER_PWR_KEY_ACTIVE_HIGH ? 1 : 0);
 #elif defined(SOC_PM_SUPPORT_EXT1_WAKEUP) && SOC_PM_SUPPORT_EXT1_WAKEUP
-    esp_sleep_enable_ext1_wakeup_io(
-        1ULL << LATTER_PWR_KEY_PIN,
-        LATTER_PWR_KEY_ACTIVE_HIGH ? ESP_EXT1_WAKEUP_ANY_HIGH : ESP_EXT1_WAKEUP_ANY_LOW);
+  esp_sleep_enable_ext1_wakeup_io(
+      1ULL << LATTER_PWR_KEY_PIN,
+      LATTER_PWR_KEY_ACTIVE_HIGH ? ESP_EXT1_WAKEUP_ANY_HIGH : ESP_EXT1_WAKEUP_ANY_LOW);
 #else
 #error "LATTER_PWR_KEY_DEEP_SLEEP_WAKE requires EXT0 or EXT1 wakeup support"
 #endif
 #endif
-    if (sec_until_alarm > 0 && sec_until_alarm <= 43200) {
-      const uint64_t wake_sec =
-          static_cast<uint64_t>((sec_until_alarm > 90) ? (sec_until_alarm - 90) : 15);
-      ESP_LOGD("power", "Armed alarm in %lds: entering timer-wake deep sleep (wake in %llus)",
-               (long)sec_until_alarm, (unsigned long long)wake_sec);
-      esp_sleep_enable_timer_wakeup(wake_sec * 1000000ULL);
+  if (sec_until_alarm > 0 && sec_until_alarm <= 43200) {
+    const uint64_t wake_sec =
+        static_cast<uint64_t>((sec_until_alarm > 90) ? (sec_until_alarm - 90) : 15);
+    ESP_LOGD("power", "Armed alarm in %lds: entering timer-wake deep sleep (wake in %llus)",
+             (long)sec_until_alarm, (unsigned long long)wake_sec);
+    esp_sleep_enable_timer_wakeup(wake_sec * 1000000ULL);
 #if defined(LATTER_C6_RESET_PIN) && !defined(CONFIG_ESP32P4_SELECTS_REV_LESS_V3)
-      gpio_set_level(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN), 0);
-      gpio_hold_en(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN));
+    gpio_set_level(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN), 0);
+    gpio_hold_en(static_cast<gpio_num_t>(LATTER_C6_RESET_PIN));
 #endif
-      esp_deep_sleep_start();
-      return;
-    }
-    esphome::delay(100);
     esp_deep_sleep_start();
+    return;
   }
-
-  void note_imu(bool armed, uint32_t events) noexcept override {
-    pm_note_imu(armed, events);
-  }
-
- private:
-  hal::HibernateHoldPin holds_[hal::kMaxHibernateHoldPins]{};
-  size_t hold_count_{0U};
-};
-
-}  // namespace
-
-void register_esp32_power_sleep_hal() noexcept {
-  static Esp32PowerSleepHal s_hal{};
-  hal::hal_registry().set_power_sleep(&s_hal);
+  esphome::delay(100);
+  esp_deep_sleep_start();
 }
+
+void Esp32PowerSleepHal::note_imu(bool armed, uint32_t events) noexcept {
+  pm_note_imu(armed, events);
+}
+
+ActivePowerSleep &hal_power_sleep() noexcept {
+  static ActivePowerSleep s_hal{};
+  return s_hal;
+}
+
+}  // namespace hal
+#endif  // !LATTER_HOST_TEST
+
+void register_esp32_power_sleep_hal() noexcept {}
 
 }  // namespace latter_core
 #endif  // USE_ESP32

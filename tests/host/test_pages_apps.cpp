@@ -198,7 +198,7 @@ void test_calendar_app_d058() {
   reset_runtime_state();
   reset_all_proto_rev_guards();
 
-  static_assert(FrameHitTable::kMaxRegions == 128U);
+  static_assert(FrameHitTable::kMaxRegions == 192U);
   static_assert(is_leap_year(2028) && !is_leap_year(2027));
   LATTER_CHECK(parse_ymd_iso("2026-11-17") == 20261117);
   LATTER_CHECK(weekday_sun0_from_ymd(20261117) == 2);
@@ -805,8 +805,8 @@ void test_intercom_call_and_hub_ui_9geom() {
   const HitRegion *end_r = frame_hits().find_by_id(WidgetId::CALL_HANGUP_BTN);
   LATTER_CHECK(mute_r != nullptr && end_r != nullptr);
   // Active call occludes Home Live Weather Sky (stops 8 FPS background anim poller)
-  frame_cadence().reset();
-  const auto cad_active = frame_cadence().step_20ms(
+  reset_ui_cadence();
+  const auto cad_active = step_ui_cadence_20ms(
       15600U, true, false, false, false, false, true, 8000U);
   LATTER_CHECK(!cad_active.anim_driving_disp);
 
@@ -838,8 +838,8 @@ void test_intercom_call_and_hub_ui_9geom() {
   rs.nav.gui_page = PageId::HOME_HUB;
   ic.state = "ringing_in";
   ic.state_rev = 30U;
-  frame_cadence().reset();
-  const auto cad_ring = frame_cadence().step_20ms(
+  reset_ui_cadence();
+  const auto cad_ring = step_ui_cadence_20ms(
       15900U, true, false, false, false, false, false, 8000U);
   LATTER_CHECK(cad_ring.anim_driving_disp);
   ic.state = "active";
@@ -970,6 +970,14 @@ void test_intercom_call_and_hub_ui_9geom() {
   LATTER_CHECK(intercom_call_busy());
   eng.teardown_before_remote_nav_(rs, 21100U, /*target_is_camera=*/true);
   LATTER_CHECK(ic.is_idle());
+
+  // 9. Verify IApp::required_caps() / min_role_mask() gating via can_launch_app_module()
+  LATTER_CHECK(games_app_module().required_caps() == kProtoCapGames);
+  LATTER_CHECK(system_app_module().min_role_mask() != 0U);
+  LATTER_CHECK(can_launch_app_module(PageId::HOME, 0U, 0x01U));
+  LATTER_CHECK(!can_launch_app_module(PageId::GAMES, 0U, 0xFFU));
+  LATTER_CHECK(can_launch_app_module(PageId::GAMES, kProtoCapGames, 0x01U));
+  LATTER_CHECK(!can_launch_app_module(PageId::HOME, kProtoCapGames, 0x00U));
 
   reset_runtime_state();
 }

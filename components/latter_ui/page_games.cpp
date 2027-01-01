@@ -4,6 +4,7 @@
 #include "ui_app_module.h"
 #include "ui_touch_engine.h"
 #include "touch_dispatch_internal.h"
+#include "audio_router.h"
 
 #include <algorithm>
 #include <cmath>
@@ -283,7 +284,8 @@ namespace {
 // ==============================================================================
 void draw_games_speaker_icon(Rgb565Surface &it, int cx, int cy, int r, UiColor col, bool shadow, void *user_ctx) {
   const bool sound_on = (user_ctx != nullptr);
-  ui::draw_icon_speaker(it, cx, cy, r, col, sound_on, shadow, !sound_on);
+  render_mdi_icon(it, sound_on ? "mdi:volume-high" : "mdi:volume-off",
+                  cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -292,7 +294,7 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
   const int cx = ctx.cx;
   const auto &ly = layout();
   const auto &prefs = persisted_prefs();
-  const bool game_sound_on = ctx.game_sound_enabled;
+  const bool game_sound_on = prefs.game_sound_effects;
   const bool stacked_hero = (ly.size_class == SizeClass::Compact && SCREEN_H > SCREEN_W);
   const int hdr_y = ly.hdr_y + dp_px(18);
 
@@ -1129,6 +1131,16 @@ class GamesAppModule final : public IApp {
 #endif
     return false;
   }
+  void on_enter(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    rs.nav.game_carousel_idx = 0;
+    rs.nav.menu_scroll_active = false;
+  }
+  void on_exit(uint32_t) noexcept override {
+    latter_runtime().stop_alarm_sound();
+    teardown_active_game_session();
+    touch_engine().clear_game_drag_state();
+  }
   void on_sleep_teardown() noexcept override {
     teardown_active_game_session();
   }
@@ -1142,11 +1154,11 @@ class GamesAppModule final : public IApp {
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
-    uint32_t gm_sig = 2166136261U;
-    for (unsigned char c : effective_games_items_sv(prefs)) gm_sig = (gm_sig ^ c) * 16777619U;
-    gm_sig = (gm_sig ^ static_cast<uint32_t>(rs.nav.game_carousel_idx)) * 16777619U;
-    gm_sig = (gm_sig ^ active_game_idle_sig()) * 16777619U;
-    return gm_sig | 1U;
+    Fnv1a32 h;
+    h.add_bytes(effective_games_items_sv(prefs));
+    h.add_i32(rs.nav.game_carousel_idx);
+    h.add_u32(active_game_idle_sig());
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_games_page(it, ctx);
@@ -1201,9 +1213,182 @@ class GamesAppModule final : public IApp {
     out_sub = rs.nav.active_game;
     out_drill = 0;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    auto &gest = touch_gesture();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_ms = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::GAMES, wid, 0);
+
+    if (rs.nav.active_game > 0) {
+      if (wid == WidgetId::BACK_BUTTON) {
+        return true;
+      }
+      if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) {
+        return true;
+      }
+      if (rs.nav.active_game == GameId::BLOCKS) {
+        if (wid == WidgetId::GAME_CTRL_LEFT) {
+          game_input().push(GameInputCmd::LEFT);
+          game_input().set_held(GameInputCmd::LEFT, now_ms);
+          gest.tap_cancelled = true;
+          rt.schedule_disp();
+        } else if (wid == WidgetId::GAME_CTRL_RIGHT) {
+          game_input().push(GameInputCmd::RIGHT);
+          game_input().set_held(GameInputCmd::RIGHT, now_ms);
+          gest.tap_cancelled = true;
+          rt.schedule_disp();
+        } else if (wid == WidgetId::GAME_CTRL_ROTATE) {
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::ROTATE);
+            rt.schedule_disp();
+          }
+          gest.tap_cancelled = true;
+        } else if (wid == WidgetId::GAME_CTRL_DROP) {
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::HARD_DROP);
+            rt.schedule_disp();
+          }
+          gest.tap_cancelled = true;
+        } else if (wid == WidgetId::GAME_CTRL_HOLD) {
+          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
+            game_input().push(GameInputCmd::HOLD);
+            rt.schedule_disp();
+          }
+          gest.tap_cancelled = true;
+        } else if (wid == WidgetId::GAME_BOARD_TAP && !active_game_is_round_over()) {
+          ev.engine->begin_blocks_drag(ev.tx, ev.ty);
+        }
+        return true;
+      }
+      if (rs.nav.active_game == GameId::DROP_FOUR) {
+        if (wid == WidgetId::GAME_MODE_AI) {
+          drop4_clear_hover();
+          game_input().push(GameInputCmd::MODE_AI);
+          gest.tap_cancelled = true;
+          mark_dirty_full();
+          rt.schedule_disp();
+        } else if (wid == WidgetId::GAME_MODE_2P) {
+          drop4_clear_hover();
+          game_input().push(GameInputCmd::MODE_2P);
+          gest.tap_cancelled = true;
+          mark_dirty_full();
+          rt.schedule_disp();
+        } else if (!active_game_is_round_over()) {
+          if (drop4_update_hover(ev.tx, ev.ty)) {
+            mark_dirty_full();
+            rt.schedule_disp();
+          }
+          gest.tap_cancelled = true;
+        }
+        return true;
+      }
+      if (rs.nav.active_game == GameId::BRICKS) {
+#if LATTER_HAS_IMU
+        if (!active_game_is_round_over()) {
+          rs.nav.game_action_pending = true;
+          rt.schedule_disp();
+        }
+#else
+        if (!active_game_is_round_over() && bricks_touch_slider_event(ev.tx, ev.ty, false)) {
+          gest.tap_cancelled = true;
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+#endif
+        return true;
+      }
+      if (rs.nav.active_game == GameId::MARBLES) {
+        gest.tap_cancelled = true;
+        return true;
+      }
+      if (rs.nav.active_game == GameId::ARCHERY) {
+        if (!active_game_is_round_over()) {
+          rs.nav.game_action_pending = true;
+          rt.schedule_disp();
+        }
+      }
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_cameras_games_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_rel = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::GAMES, wid, ev.param);
+
+    if (rs.nav.active_game > 0 && wid == WidgetId::BACK_BUTTON) {
+      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        teardown_active_game_session();
+        ev.engine->clear_game_drag_state();
+        latter_runtime().stop_alarm_sound();
+        if (ev.engine->return_from_shortcut_origin(now_rel)) {
+          return true;
+        }
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+    if (wid == WidgetId::GAME_OVER_CTA && rs.nav.active_game > 0 && active_game_is_round_over()) {
+      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        game_input().push(GameInputCmd::PLAY_AGAIN);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+    if (rs.nav.active_game == GameId::BLOCKS) {
+      if (wid == WidgetId::GAME_BOARD_TAP && !ev.engine->blocks_drag_stepped()) {
+        game_input().push(GameInputCmd::ROTATE);
+        rt.schedule_disp();
+      }
+    } else if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active) {
+      if (wid == WidgetId::GAMES_SOUND_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rt.sw_toggle(PrefKey::GAME_SOUND_EFFECTS);
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::GAMES_PLAY_BTN || wid == WidgetId::GAMES_HERO_CARD) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        int enabled_ids[kMaxGamesLauncherItems]{};
+        const int game_cnt = collect_enabled_games(enabled_ids, persisted_prefs());
+        if (game_cnt > 0) {
+          const int slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
+          rs.nav.game_carousel_idx = slot;
+          const int resolved_game =
+              (ev.hit != nullptr && ev.param >= 1 && ev.param <= GameId::COUNT &&
+               game_supported_for_imu(static_cast<int>(ev.param), LATTER_HAS_IMU != 0))
+                  ? static_cast<int>(ev.param)
+                  : enabled_ids[slot];
+          rs.nav.active_game = resolved_game;
+          game_input().clear();
+          audio_arbitrator().cancel_media_idle_debounce();
+          if (rt.local_mp_playing) {
+            latter_runtime().pause_local_mp();
+            audio_arbitrator().cancel_media_idle_debounce();
+          }
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if ((wid == WidgetId::GAMES_PREV_BTN || wid == WidgetId::GAMES_NEXT_BTN) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int game_cnt = active_games_launcher_count(persisted_prefs());
+        if (game_cnt > 1) {
+          const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
+          rs.nav.game_carousel_idx = cur_slot;
+          const int dir = (wid == WidgetId::GAMES_NEXT_BTN) ? 1 : -1;
+          rs.nav.menu_scroll_active = true;
+          rs.nav.menu_scroll_dir = dir;
+          rs.nav.menu_scroll_target_page = step_wrap(cur_slot, dir, game_cnt);
+          latter_runtime().menu_scroll_transition(now_rel);
+        }
+      }
+    }
+    return true;
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
 #if LATTER_HAS_GAMES

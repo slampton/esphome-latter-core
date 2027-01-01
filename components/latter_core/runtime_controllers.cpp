@@ -39,6 +39,10 @@ LATTER_NOINLINE void reinit_in_place(T &obj) {
   std::destroy_at(&obj);
   std::construct_at(&obj);
 }
+
+constexpr uint64_t proto_str_sig(std::string_view sv) noexcept {
+  return fnv1a_64(sv) ^ (static_cast<uint64_t>(sv.size()) * 0x9E3779B97F4A7C15ULL);
+}
 }  // namespace
 
 // ==============================================================================
@@ -46,7 +50,7 @@ LATTER_NOINLINE void reinit_in_place(T &obj) {
 // ==============================================================================
 
 void ProtoDomainReducer::reset() {
-  reinit_in_place(*this);
+  *this = ProtoDomainReducer{};
 }
 
 void ProtoDomainReducer::sync_remote_availability(bool has_remote) noexcept {
@@ -242,14 +246,14 @@ void ProtoDomainReducer::reduce_area_telemetry_(uint32_t now_ms) {
   auto &ui = ui_bridge();
   const bool first_area_tel = !area_telemetry_primed_;
   area_telemetry_primed_ = true;
-  const bool area_icon_changed = (st.area_icon != prev_area_icon_);
-  prev_area_icon_ = st.area_icon;
-  const bool ambient_light_changed = (st.area_ambient_light != prev_area_ambient_light_);
-  prev_area_ambient_light_ = st.area_ambient_light;
+  const uint64_t cur_icon_hash = proto_str_sig(st.area_icon);
+  const bool area_icon_changed = (cur_icon_hash != prev_area_icon_hash_);
+  prev_area_icon_hash_ = cur_icon_hash;
+  const uint64_t cur_amb_hash = proto_str_sig(st.area_ambient_light);
+  const bool ambient_light_changed = (cur_amb_hash != prev_area_ambient_light_hash_);
+  prev_area_ambient_light_hash_ = cur_amb_hash;
 
   r.area.active_area_name = st.area_name;
-  latter_area_label() = st.area_name;
-  latter_ble_proxy() = st.ble_closest_proxy;
 
   const bool was_unassigned = r.area.active_area_id.empty();
   const bool area_changed = !st.area_id.empty() && st.area_id != r.area.active_area_id;
@@ -259,8 +263,9 @@ void ProtoDomainReducer::reduce_area_telemetry_(uint32_t now_ms) {
     if (std::isnan(a) || std::isnan(b)) return false;
     return std::fabs(a - b) < 0.05f;
   };
-  const bool area_name_changed = (st.area_name != prev_area_name_);
-  prev_area_name_ = st.area_name;
+  const uint64_t cur_area_name_hash = proto_str_sig(st.area_name);
+  const bool area_name_changed = (cur_area_name_hash != prev_area_name_hash_);
+  prev_area_name_hash_ = cur_area_name_hash;
   const bool area_temp_changed = !same_opt_float(st.area_temp, prev_area_temp_);
   prev_area_temp_ = st.area_temp;
   const bool area_humidity_changed = !same_opt_float(st.area_humidity, prev_area_humidity_);
@@ -409,8 +414,9 @@ void ProtoDomainReducer::reduce_device_media_urls_(uint32_t now_ms) {
   bool ensure_anim = false;
   bool sched_disp = false;
 
-  const bool wallpaper_changed = (st.wallpaper_url != prev_wallpaper_url_);
-  prev_wallpaper_url_ = st.wallpaper_url;
+  const uint64_t cur_wp_hash = proto_str_sig(st.wallpaper_url);
+  const bool wallpaper_changed = (cur_wp_hash != prev_wallpaper_url_hash_);
+  prev_wallpaper_url_hash_ = cur_wp_hash;
   bool wallpaper_cleared = false;
   if (st.wallpaper_url.empty() || is_day_night_sky_wallpaper_url(st.wallpaper_url)) {
     if (!r.music.loaded_wallpaper_url.empty()) {
@@ -479,6 +485,7 @@ void ProtoDomainReducer::reduce_device_media_urls_(uint32_t now_ms) {
   if (stop_wp && !cold_wall) {
     boot_settled_now = clear_boot_sync_wallpaper_pending(now_ms);
   }
+  va_asset_loader().sync(now_ms);
   if (note_boot_sync_domain_pushed("device_media_urls", cold_wall, now_ms) || boot_settled_now) {
     rt.on_boot_sync_settled(now_ms);
   }
@@ -486,10 +493,6 @@ void ProtoDomainReducer::reduce_device_media_urls_(uint32_t now_ms) {
 
 void ProtoDomainReducer::reduce_device_runtime_config_(uint32_t now_ms) {
   auto &r = runtime_state();
-  const auto &st = area_ctx_state();
-  if (!st.site_id.empty()) {
-    latter_site_id() = st.site_id;
-  }
   reduce_home_hub_(now_ms);
   if (r.nav.display_power_state == 0 && !r.nav.is_hibernating && !r.nav.quick_actions_open) {
     const int gp = r.nav.gui_page;
@@ -562,15 +565,18 @@ void ProtoDomainReducer::reduce_cameras_(uint32_t now_ms) {
     live_cams_hash = (live_cams_hash ^ static_cast<uint64_t>(rec.caps)) * 1099511628211ULL;
     live_cams_hash = fnv1a_64_mix(live_cams_hash, rec.unlock_entity);
   }
+  const uint64_t cur_stream_hash = proto_str_sig(cs.camera_stream_url);
+  const uint64_t cur_grid_hash = proto_str_sig(cs.camera_grid_url);
+  const uint64_t cur_ss_cams_hash = proto_str_sig(cs.screensaver_cameras);
   const bool cams_changed =
       (live_cams_hash != prev_cameras_catalog_hash_) ||
-      (cs.camera_stream_url != prev_camera_stream_url_) ||
-      (cs.camera_grid_url != prev_camera_grid_url_);
-  const bool ss_cams_changed = (cs.screensaver_cameras != prev_screensaver_cameras_);
+      (cur_stream_hash != prev_camera_stream_url_hash_) ||
+      (cur_grid_hash != prev_camera_grid_url_hash_);
+  const bool ss_cams_changed = (cur_ss_cams_hash != prev_screensaver_cameras_hash_);
   prev_cameras_catalog_hash_ = live_cams_hash;
-  prev_camera_stream_url_ = cs.camera_stream_url;
-  prev_camera_grid_url_ = cs.camera_grid_url;
-  prev_screensaver_cameras_ = cs.screensaver_cameras;
+  prev_camera_stream_url_hash_ = cur_stream_hash;
+  prev_camera_grid_url_hash_ = cur_grid_hash;
+  prev_screensaver_cameras_hash_ = cur_ss_cams_hash;
 
   bool mark_full = false;
   bool fetch_cam = false;
@@ -650,13 +656,17 @@ void ProtoDomainReducer::reduce_intercom_call_(uint32_t now_ms) {
   auto &rt = latter_runtime();
   auto &ui = ui_bridge();
 
-  const bool was_ringing_in = (prev_intercom_call_state_ == "ringing_in");
+  constexpr uint64_t kRingingInHash = proto_str_sig("ringing_in");
+  constexpr uint64_t kIdleHash = proto_str_sig("idle");
+  const uint64_t cur_state_hash = proto_str_sig(ic.state);
+  const uint64_t cur_call_id_hash = proto_str_sig(ic.call_id);
+  const bool was_ringing_in = (prev_intercom_call_state_hash_ == kRingingInHash);
   const bool became_ringing_in =
       ic.is_ringing_in() &&
-      (!was_ringing_in || prev_intercom_call_id_ != ic.call_id);
-  const bool became_idle = ic.is_idle() && (prev_intercom_call_state_ != "idle");
-  prev_intercom_call_state_ = ic.state;
-  prev_intercom_call_id_ = ic.call_id;
+      (!was_ringing_in || prev_intercom_call_id_hash_ != cur_call_id_hash);
+  const bool became_idle = ic.is_idle() && (prev_intercom_call_state_hash_ != kIdleHash);
+  prev_intercom_call_state_hash_ = cur_state_hash;
+  prev_intercom_call_id_hash_ = cur_call_id_hash;
 
   if (ic.is_ringing_in() || was_ringing_in) {
     LATTER_PROF_LOGI("[PROF:AUDIO] event=IC_CALL_PUSH state=%s cid=%s was=%d became=%d pwr=%d",
@@ -723,8 +733,17 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
 
   {
     auto &ms = media_state();
+    constexpr uint64_t kPlayingHash = proto_str_sig("playing");
+    const uint64_t cur_title_hash = proto_str_sig(ms.title);
+    const uint64_t cur_artist_hash = proto_str_sig(ms.artist);
+    const uint64_t cur_album_hash = proto_str_sig(ms.album);
+    const uint64_t cur_state_hash = proto_str_sig(ms.state);
+    const uint64_t cur_spk_hash = proto_str_sig(ms.active_speaker);
+    const uint64_t cur_spk_name_hash = proto_str_sig(ms.speaker_name);
+    const uint64_t cur_art_hash = proto_str_sig(ms.art_url);
+
     float prev_interp_pos = r.music.pos_base;
-    if (r.music.pos_sync_time > 0 && prev_state_ == "playing") {
+    if (r.music.pos_sync_time > 0 && prev_state_hash_ == kPlayingHash) {
       prev_interp_pos += static_cast<float>(now_ms - r.music.pos_sync_time) / 1000.0f;
     }
 
@@ -775,7 +794,7 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
           std::clamp(static_cast<int>(std::lround(ms.volume * 200.0f)), 0, 200);
       const bool local_vol_holdoff =
           ms.is_local && r.music.has_local_vol_tap &&
-          (ms.active_speaker == prev_spk_) &&
+          (cur_spk_hash == prev_spk_hash_) &&
           (static_cast<uint32_t>(now_ms - last_local_vol_tap_ms()) <=
            MusicRuntimeState::kVolHoldoffMs);
       if (!local_vol_holdoff) {
@@ -792,8 +811,9 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
       }
     }
 
-    const bool track_changed = (ms.title != prev_title_) || (ms.artist != prev_artist_);
-    if (ms.title != prev_title_) {
+    const bool track_changed =
+        (cur_title_hash != prev_title_hash_) || (cur_artist_hash != prev_artist_hash_);
+    if (cur_title_hash != prev_title_hash_) {
       r.music.action_feedback.clear();
       if (!ms.title.empty()) music_queue_cleared() = false;
     }
@@ -900,7 +920,7 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
                std::string_view(pref_album_art_style_cstr(prefs)) != "none" &&
                (!ms.is_local || loc_art_w == 0) &&
                ms.art_url != r.music.loaded_art_url) {
-      if (ms.art_url != prev_art_ || !rt.remote_art_fetch_running()) {
+      if (cur_art_hash != prev_art_hash_ || !rt.remote_art_fetch_running()) {
         fetch_rem_art = true;
       }
     }
@@ -911,26 +931,27 @@ void ProtoDomainReducer::reduce_active_media_(uint32_t now_ms) {
         (remote_vol_half_pct() != prev_vol_half_pct_);
     const bool mute_changed = (ms.muted != prev_muted_);
     const bool non_vol_media_changed =
-        (ms.title != prev_title_) || (ms.artist != prev_artist_) || (ms.album != prev_album_) ||
-        (ms.state != prev_state_) || (ms.active_speaker != prev_spk_) ||
-        (ms.speaker_name != prev_spk_name_) || (ms.art_url != prev_art_) ||
+        (cur_title_hash != prev_title_hash_) || (cur_artist_hash != prev_artist_hash_) ||
+        (cur_album_hash != prev_album_hash_) || (cur_state_hash != prev_state_hash_) ||
+        (cur_spk_hash != prev_spk_hash_) || (cur_spk_name_hash != prev_spk_name_hash_) ||
+        (cur_art_hash != prev_art_hash_) ||
         (ms.is_local != prev_is_local_) || (ms.shuffle != prev_shuffle_) ||
         (ms.repeat_mode != prev_repeat_mode_) || (ms.favorite != prev_favorite_) ||
         (ms.queue_count != prev_queue_count_) || (ms.media_caps != prev_media_caps_) ||
         pos_jumped;
     const bool media_ui_changed = non_vol_media_changed || vol_changed || mute_changed;
     const bool qa_struct_changed =
-        (ms.state != prev_state_) || (ms.active_speaker != prev_spk_) ||
-        (ms.speaker_name != prev_spk_name_) || (ms.is_local != prev_is_local_) ||
+        (cur_state_hash != prev_state_hash_) || (cur_spk_hash != prev_spk_hash_) ||
+        (cur_spk_name_hash != prev_spk_name_hash_) || (ms.is_local != prev_is_local_) ||
         (ms.media_caps != prev_media_caps_);
 
-    prev_title_ = ms.title;
-    prev_artist_ = ms.artist;
-    prev_album_ = ms.album;
-    prev_state_ = ms.state;
-    prev_spk_ = ms.active_speaker;
-    prev_spk_name_ = ms.speaker_name;
-    prev_art_ = ms.art_url;
+    prev_title_hash_ = cur_title_hash;
+    prev_artist_hash_ = cur_artist_hash;
+    prev_album_hash_ = cur_album_hash;
+    prev_state_hash_ = cur_state_hash;
+    prev_spk_hash_ = cur_spk_hash;
+    prev_spk_name_hash_ = cur_spk_name_hash;
+    prev_art_hash_ = cur_art_hash;
     prev_is_local_ = ms.is_local;
     prev_vol_pct_ = remote_vol_pct();
     prev_vol_half_pct_ = remote_vol_half_pct();
@@ -1091,12 +1112,13 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, uint32_t
   auto &ui = ui_bridge();
 
   if (sv_dom == "weather_forecast") {
-    const bool sun_changed = (weather_state().sun_state != prev_sun_);
+    const uint64_t cur_sun_hash = proto_str_sig(weather_state().sun_state);
+    const bool sun_changed = (cur_sun_hash != prev_sun_hash_);
     bool mark_full = false;
     bool ensure_anim = false;
     bool sched_disp = false;
     if (sun_changed) {
-      prev_sun_ = weather_state().sun_state;
+      prev_sun_hash_ = cur_sun_hash;
       mark_full = true;
     }
     const bool weather_page =
@@ -1126,7 +1148,9 @@ void ProtoDomainReducer::reduce_other_domains_(std::string_view sv_dom, uint32_t
     prev_calendars_meta_hash_ = cur_cal_hash;
     if (meta_changed) {
       r.cal.draft_cal_idx = 0U;
-      if (r.nav.gui_page != PageId::CALENDAR) calendar_window_store().window_start_ymd = 0;
+      if (r.nav.gui_page != PageId::CALENDAR && has_calendar_window_store()) {
+        calendar_window_store().window_start_ymd = 0;
+      }
     }
     if (r.alert.active && r.cameras.doorbell_live_popup_active) rt.sync_camera_stream();
     if (!r.nav.quick_actions_open && r.nav.display_power_state == 0 &&
@@ -1745,7 +1769,8 @@ void reset_runtime_state(bool preserve_hooks) {
   reinit_in_place(remote_state());
   reinit_in_place(weather_state());
   reinit_in_place(calendar_state());
-  reset_calendar_window_store();
+  evict_calendar_window_store();
+  va_asset_loader().evict();
   reinit_in_place(shortcuts_state());
   reinit_in_place(device_prefs_state());
   reinit_in_place(persisted_prefs());

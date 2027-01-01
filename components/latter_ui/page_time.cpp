@@ -4,6 +4,7 @@
 #include "ui_touch_recognizer.h"
 #include "touch_dispatch_internal.h"
 #include "hal_display_lifecycle.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cctype>
@@ -44,73 +45,25 @@ void format_stopwatch_tenths(uint32_t ms, char *out_buf, size_t out_sz) {
   }
 }
 
+void toggle_timer_slot_run(int slot_idx, uint32_t now_ms, const UiTouchRuntime &rt) {
+  timer_alarm_controller().toggle_slot_run(slot_idx, now_ms);
+  rt.apply_power_policy();
+  rt.schedule_disp();
+}
+
 void draw_time_mode_icon(Rgb565Surface &it, int i,
                          int bx, int by, int ir,
                          UiColor fg_c, bool shadow, void *) {
-  if (i == TimeSubpage::CLOCK) {
-    ui::draw_icon_clock_solid(it, bx, by, ir, fg_c, shadow);
-  } else if (i == TimeSubpage::TIMERS) {
-    ui::draw_icon_hourglass(it, bx, by, ir, fg_c, shadow);
-  } else if (i == TimeSubpage::ALARMS) {
-    ui::draw_icon_alarm_clock(it, bx, by, ir, fg_c, shadow);
-  } else {
-    ui::draw_icon_stopwatch(it, bx, by, ir, fg_c, shadow);
-  }
+  const char *slug = "mdi:timer-outline";
+  if (i == TimeSubpage::CLOCK) slug = "mdi:clock-outline";
+  else if (i == TimeSubpage::TIMERS) slug = "mdi:timer-sand";
+  else if (i == TimeSubpage::ALARMS) slug = "mdi:alarm";
+  (void)render_mdi_icon(it, slug, bx, by, ir * 2, fg_c, shadow);
 }
 
 void render_time_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int active_sub) {
   ui::mode_bar(it, ctx.cx, 4, active_sub, 0, ctx.theme_primary, ctx.col_white,
                draw_time_mode_icon, nullptr);
-}
-
-void measure_tabular_metrics(UiFontView font, int &digit_w, int &colon_w, int &dot_w) {
-  digit_w = 12;
-  colon_w = 6;
-  dot_w = 6;
-  if (font == nullptr) return;
-  int max_d = 0;
-  for (char c = '0'; c <= '9'; ++c) {
-    char s[2] = {c, '\0'};
-    int w = 0, xo = 0, bl = 0, th = 0;
-    font->measure(s, &w, &xo, &bl, &th);
-    const int span = std::max(w, xo + w);
-    if (span > max_d) max_d = span;
-  }
-  if (max_d > 0) digit_w = max_d;
-  int cw = 0, cxo = 0, cbl = 0, cth = 0;
-  font->measure(":", &cw, &cxo, &cbl, &cth);
-  colon_w = std::max(4, std::max(cw, cxo + cw));
-  int dw = 0, dxo = 0, dbl = 0, dth = 0;
-  font->measure(".", &dw, &dxo, &dbl, &dth);
-  dot_w = std::max(4, std::max(dw, dxo + dw));
-}
-
-int measure_tabular_width(const char *str, int digit_w, int colon_w, int dot_w) noexcept {
-  if (str == nullptr) return 0;
-  int total = 0;
-  for (const char *p = str; *p != '\0'; ++p) {
-    if (*p >= '0' && *p <= '9') total += digit_w;
-    else if (*p == ':') total += colon_w;
-    else total += dot_w;
-  }
-  return total;
-}
-
-void draw_tabular_digits(Rgb565Surface &it, int x_left, int cy,
-                         UiFontView font, UiColor col, const char *str,
-                         int digit_w, int colon_w, int dot_w, bool shadow) {
-  if (str == nullptr) return;
-  int cur_x = x_left;
-  for (const char *p = str; *p != '\0'; ++p) {
-    const int cw = (*p >= '0' && *p <= '9') ? digit_w : ((*p == ':') ? colon_w : dot_w);
-    char glyph[2] = {*p, '\0'};
-    const int g_cx = cur_x + cw / 2;
-    if (shadow) {
-      fast_print(it, g_cx + 1, cy + 1, font, kChromeShadow, TextAlign::CENTER, glyph);
-    }
-    fast_print(it, g_cx, cy, font, col, TextAlign::CENTER, glyph);
-    cur_x += cw;
-  }
 }
 
 LATTER_NOINLINE void render_time_world_clock_rows(
@@ -250,14 +203,14 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     UiFontView sec_font = ctx.font_chrono_time;
     int m_dw = 0, m_cw = 0, m_ptw = 0;
     int s_dw = 0, s_cw = 0, s_ptw = 0;
-    measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
-    measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+    ui::measure_tabular_font_metrics(main_font, m_dw, m_cw, &m_ptw);
+    ui::measure_tabular_font_metrics(sec_font, s_dw, s_cw, &s_ptw);
 
     int ap_w = 0, ax_off = 0, base = 0, th = 0;
     if (!prefs.is_24h()) {
       it.get_text_bounds(0, 0, ap_buf, ctx.font_small, TextAlign::TOP_LEFT, &ax_off, &base, &ap_w, &th);
     }
-    int main_span = measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
+    int main_span = ui::measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
     int sec_span = s_cw + 2 * s_dw;
     const int ap_span = prefs.is_24h() ? 0 : std::max(ap_w, ax_off + ap_w);
     const int gap = dp_px(10);
@@ -265,20 +218,20 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
 
     if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
       sec_font = ctx.font_date;
-      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+      ui::measure_tabular_font_metrics(sec_font, s_dw, s_cw, &s_ptw);
       sec_span = s_cw + 2 * s_dw;
     }
     if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
       sec_font = ctx.font_small;
-      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
+      ui::measure_tabular_font_metrics(sec_font, s_dw, s_cw, &s_ptw);
       sec_span = s_cw + 2 * s_dw;
     }
     if (main_span + gap + std::max(sec_span, s_cw + ap_span) > max_row_w) {
       main_font = ctx.font_chrono_time;
       sec_font = ctx.font_small;
-      measure_tabular_metrics(main_font, m_dw, m_cw, m_ptw);
-      measure_tabular_metrics(sec_font, s_dw, s_cw, s_ptw);
-      main_span = measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
+      ui::measure_tabular_font_metrics(main_font, m_dw, m_cw, &m_ptw);
+      ui::measure_tabular_font_metrics(sec_font, s_dw, s_cw, &s_ptw);
+      main_span = ui::measure_tabular_width(hhmm_buf, m_dw, m_cw, m_ptw);
       sec_span = s_cw + 2 * s_dw;
     }
 
@@ -287,16 +240,16 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
     const int x_start = cx - (total_w / 2);
     const int stack_x = x_start + main_span + gap;
 
-    draw_tabular_digits(it, x_start, time_y, main_font, ctx.col_white, hhmm_buf,
-                        m_dw, m_cw, m_ptw, has_bd_shadow);
+    ui::draw_tabular_digits(it, x_start, time_y, main_font, ctx.col_white, hhmm_buf,
+                            m_dw, m_cw, m_ptw, has_bd_shadow);
 
     const int main_cap = (main_font != nullptr && main_font->get_height() > 0)
                              ? main_font->get_height()
                              : kAutoFonts.time;
     if (prefs.is_24h()) {
       const int ss_y = time_y + std::max(dp_px(2), main_cap / 14);
-      draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
-                          s_dw, s_cw, s_ptw, has_bd_shadow);
+      ui::draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
+                              s_dw, s_cw, s_ptw, has_bd_shadow);
     } else {
       const int sec_h = (sec_font != nullptr && sec_font->get_height() > 0)
                             ? sec_font->get_height()
@@ -307,8 +260,8 @@ LATTER_NOINLINE void render_time_clock_tab(Rgb565Surface &it, const UiFrameConte
       const int half_stack = std::max((sec_h + ap_h) / 4 + dp_px(3), main_cap / 4);
       const int ss_y = time_y - half_stack + dp_px(2);
       const int ap_y = time_y + half_stack;
-      draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
-                          s_dw, s_cw, s_ptw, has_bd_shadow);
+      ui::draw_tabular_digits(it, stack_x, ss_y, sec_font, ctx.theme_primary, ss_buf,
+                              s_dw, s_cw, s_ptw, has_bd_shadow);
       const int ap_x = stack_x + s_cw;
       ui::chrome_print(it, ap_x, ap_y, ctx.font_small, ctx.col_slate, TextAlign::CENTER_LEFT, ap_buf);
     }
@@ -934,11 +887,11 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
   bool drew_readout = false;
   if (cur_sw_ms < 3600000U) {
     int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
-    measure_tabular_metrics(ctx.font_time, sw_dw, sw_cw, sw_ptw);
-    const int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+    ui::measure_tabular_font_metrics(ctx.font_time, sw_dw, sw_cw, &sw_ptw);
+    const int sw_total_w = ui::measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
     if (sw_total_w <= max_sw_w) {
-      draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_time, ctx.col_white, sw_buf,
-                          sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+      ui::draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_time, ctx.col_white, sw_buf,
+                              sw_dw, sw_cw, sw_ptw, has_bd_shadow);
       drew_readout = true;
     } else {
       // Narrow portrait fallback (e.g. Remote 320x480): keep full hero font_time for MM:SS
@@ -951,9 +904,9 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
                     static_cast<unsigned>(total_s / 60U), static_cast<unsigned>(total_s % 60U));
       std::snprintf(tenths_buf, sizeof(tenths_buf), ".%u", static_cast<unsigned>(tenths));
       int t_dw = 0, t_cw = 0, t_ptw = 0;
-      measure_tabular_metrics(ctx.font_chrono_time, t_dw, t_cw, t_ptw);
-      const int mmss_w = measure_tabular_width(mmss_buf, sw_dw, sw_cw, sw_ptw);
-      const int tenths_w = measure_tabular_width(tenths_buf, t_dw, t_cw, t_ptw);
+      ui::measure_tabular_font_metrics(ctx.font_chrono_time, t_dw, t_cw, &t_ptw);
+      const int mmss_w = ui::measure_tabular_width(mmss_buf, sw_dw, sw_cw, sw_ptw);
+      const int tenths_w = ui::measure_tabular_width(tenths_buf, t_dw, t_cw, t_ptw);
       if (mmss_w + tenths_w <= max_sw_w) {
         const int x0 = cx - (mmss_w + tenths_w) / 2;
         const int main_h = (ctx.font_time != nullptr && ctx.font_time->get_height() > 0)
@@ -963,20 +916,20 @@ LATTER_NOINLINE void render_time_stopwatch_tab(Rgb565Surface &it, const UiFrameC
                                  ? ctx.font_chrono_time->get_height()
                                  : kAutoFonts.chrono;
         const int t_y = sw_y + ((main_h - tenths_h) * 34) / 100;
-        draw_tabular_digits(it, x0, sw_y, ctx.font_time, ctx.col_white, mmss_buf,
-                            sw_dw, sw_cw, sw_ptw, has_bd_shadow);
-        draw_tabular_digits(it, x0 + mmss_w, t_y, ctx.font_chrono_time, ctx.col_white, tenths_buf,
-                            t_dw, t_cw, t_ptw, has_bd_shadow);
+        ui::draw_tabular_digits(it, x0, sw_y, ctx.font_time, ctx.col_white, mmss_buf,
+                                sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+        ui::draw_tabular_digits(it, x0 + mmss_w, t_y, ctx.font_chrono_time, ctx.col_white, tenths_buf,
+                                t_dw, t_cw, t_ptw, has_bd_shadow);
         drew_readout = true;
       }
     }
   }
   if (!drew_readout) {
     int sw_dw = 0, sw_cw = 0, sw_ptw = 0;
-    measure_tabular_metrics(ctx.font_chrono_time, sw_dw, sw_cw, sw_ptw);
-    const int sw_total_w = measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
-    draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_chrono_time, ctx.col_white, sw_buf,
-                        sw_dw, sw_cw, sw_ptw, has_bd_shadow);
+    ui::measure_tabular_font_metrics(ctx.font_chrono_time, sw_dw, sw_cw, &sw_ptw);
+    const int sw_total_w = ui::measure_tabular_width(sw_buf, sw_dw, sw_cw, sw_ptw);
+    ui::draw_tabular_digits(it, cx - sw_total_w / 2, sw_y, ctx.font_chrono_time, ctx.col_white, sw_buf,
+                            sw_dw, sw_cw, sw_ptw, has_bd_shadow);
   }
 
   // 3. Primary Stopwatch Action Pills (D-048 / D-070 / D-125 / D-131: system accent for primary actions)
@@ -1047,6 +1000,18 @@ class TimeAppModule final : public IApp {
   }
   bool shows_hhmm(int subpage) const noexcept override {
     return (subpage & 0x0F) == TimeSubpage::ALARMS;
+  }
+  bool needs_anim(const DeviceRuntimeState &rs, uint32_t) const noexcept override {
+    return rs.nav.time_subpage == TimeSubpage::STOPWATCH && rs.stopwatch.running;
+  }
+  void on_enter(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    rs.nav.time_subpage = TimeSubpage::CLOCK;
+    rs.nav.world_clock_page = 0;
+    rs.nav.alarm_edit_field = 1;
+    timer_view_slot() = 0;
+    rs.alarms.edit_idx = 0;
+    touch_detail::snap_mode_bar_entry(0, rs.nav.time_subpage);
   }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
@@ -1169,9 +1134,293 @@ class TimeAppModule final : public IApp {
     if (rs.nav.time_subpage == TimeSubpage::STOPWATCH) return rs.stopwatch.running;
     return false;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    auto &gest = touch_gesture();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_ms = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::TIME, wid, ev.param);
+    const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
+
+    if (sub == TimeSubpage::TIMERS && timer_view_slot() > 0) {
+      int &view_idx = timer_view_slot();
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        view_idx = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      const int s_idx = std::clamp(view_idx - 1, 0, t_cnt - 1);
+      auto &s = timer_slots()[s_idx];
+      if (wid == WidgetId::TIMER_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        toggle_timer_slot_run(s_idx, now_ms, rt);
+        return true;
+      }
+      if (wid == WidgetId::TIMER_DELETE_BTN && !s.running && !s.paused && t_cnt > 1 &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        if (delete_timer_slot(rs.timers, s_idx)) {
+          const int next_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+          const int per_pg = time_tile_grid_per_page();
+          const int max_pg = std::max(0, (next_cnt - 1) / per_pg);
+          rs.nav.timer_page = std::clamp(rs.nav.timer_page, 0, max_pg);
+          sync_multi_timer_state();
+          latter_core::check_and_emit_timer_alarm_state(now_ms);
+          rt.apply_power_policy();
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4) {
+        gest.active = false;
+        if (!s.running && !s.paused && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+          static constexpr int kStepSecs[4] = {-300, -60, 60, 300};
+          const int col = static_cast<int>(wid - WidgetId::STEPPER_BASE);
+          s.duration_sec = std::clamp(s.duration_sec + kStepSecs[col], 60, 3600);
+          s.remaining_sec = s.duration_sec;
+          sync_multi_timer_state();
+          rt.apply_power_policy();
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (wid == WidgetId::TIMER_PLUS_1M_BTN && (s.running || s.paused) &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        gest.active = false;
+        timer_alarm_controller().add_time_to_slot(s_idx, 60, now_ms);
+        rt.apply_power_policy();
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::TIMER_RESET_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        timer_alarm_controller().reset_or_cancel_slot(s_idx, now_ms);
+        rt.apply_power_policy();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+
+    if (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx > 0) {
+      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        rs.alarms.edit_idx = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      if ((wid == WidgetId::ALARM_HH_BTN || wid == WidgetId::ALARM_MM_BTN) &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        gest.active = false;
+        rs.nav.alarm_edit_field = (wid == WidgetId::ALARM_HH_BTN) ? 0 : 1;
+        rt.schedule_disp();
+        return true;
+      }
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      if (a_cnt <= 0) {
+        rs.alarms.edit_idx = 0;
+        mark_dirty_full();
+        rt.schedule_disp();
+        return true;
+      }
+      const int a_idx = std::clamp(rs.alarms.edit_idx - 1, 0, a_cnt - 1);
+      auto &ap = prefs.alarms[a_idx];
+      if (wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4) {
+        gest.active = false;
+        if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+          const int col = static_cast<int>(wid - WidgetId::STEPPER_BASE);
+          if (rs.nav.alarm_edit_field == 0) {
+            static constexpr int kHSteps[4] = {-6, -1, 1, 6};
+            ap.hour = static_cast<uint8_t>((static_cast<int>(ap.hour) + 24 + kHSteps[col]) % 24);
+          } else {
+            static constexpr int kMSteps[4] = {-5, -1, 1, 5};
+            ap.minute = static_cast<uint8_t>((static_cast<int>(ap.minute) + 60 + kMSteps[col]) % 60);
+          }
+          latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (wid == WidgetId::ALARM_RECUR_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        ap.recurrence = static_cast<uint8_t>((ap.recurrence + 1) % 4);
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::ALARM_DELETE_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        for (int i = a_idx; i + 1 < a_cnt; ++i) {
+          prefs.alarms[i] = prefs.alarms[i + 1];
+        }
+        prefs.alarms[a_cnt - 1] = PersistedAlarmPref{8, 0, false, 0};
+        prefs.alarm_count = static_cast<uint8_t>(a_cnt - 1);
+        const int deleted_1based = a_idx + 1;
+        if (rs.alarms.ringing_idx == deleted_1based) rs.alarms.ringing_idx = 0;
+        else if (rs.alarms.ringing_idx > deleted_1based) --rs.alarms.ringing_idx;
+        if (snoozed_alarm_slot() == deleted_1based) {
+          rs.alarms.snooze_until = 0;
+          snoozed_alarm_slot() = 0;
+        } else if (snoozed_alarm_slot() > deleted_1based) {
+          --snoozed_alarm_slot();
+        }
+        rs.alarms.edit_idx = 0;
+        const int rem_cnt = static_cast<int>(prefs.alarm_count);
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (std::max(1, rem_cnt) - 1) / per_pg);
+        rs.nav.alarm_page = std::clamp(rs.nav.alarm_page, 0, max_pg);
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      return true;
+    }
+
+    if (sub == TimeSubpage::STOPWATCH) {
+      if (wid == WidgetId::SW_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        if (!rs.stopwatch.running) {
+          rs.stopwatch.running = true;
+          rs.stopwatch.started_in_analog = false;
+          rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
+        } else {
+          rs.stopwatch.running = false;
+          rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;
+        }
+        latter_core::check_and_emit_timer_alarm_state(now_ms);
+        rt.schedule_disp();
+        return true;
+      }
+      if (wid == WidgetId::SW_LAP_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        gest.active = false;
+        if (rs.stopwatch.running) {
+          touch_detail::record_stopwatch_lap(rs.stopwatch, now_ms - rs.stopwatch.start_time_ms);
+          rt.schedule_disp();
+        }
+        return true;
+      }
+      if (wid == WidgetId::SW_RESET_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        gest.active = false;
+        rs.stopwatch.reset();
+        latter_core::check_and_emit_timer_alarm_state(now_ms);
+        rt.schedule_disp();
+      }
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_time_cal_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_rel = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::TIME, wid, ev.param);
+    const int sub = std::clamp(rs.nav.time_subpage, 0, 3);
+    if (touch_detail::handle_mode_bar_tap(
+            wid, ev.hit, now_rel, PageId::TIME, 4, sub, nullptr, rt,
+            [&](int target_sub) {
+              rs.nav.time_subpage = target_sub;
+              mark_dirty_full();
+              rt.schedule_disp();
+            })) {
+      return true;
+    }
+    if (sub == TimeSubpage::CLOCK) {
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        WorldClockEntry wc_entries[kMaxWorldClocks + 1]{};
+        const int tot_wc = collect_active_world_clocks(prefs, area_ctx_state(), wc_entries);
+        const int per_pg = time_world_clock_per_page();
+        const int max_pg = std::max(0, (tot_wc - 1) / per_pg);
+        rs.nav.world_clock_page = std::clamp(
+            rs.nav.world_clock_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (sub == TimeSubpage::TIMERS && timer_view_slot() == 0) {
+      const int t_cnt = std::clamp<int>(rs.timers.active_count, 1, kMaxTimers);
+      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (t_cnt - 1) / per_pg);
+        rs.nav.timer_page = std::clamp(
+            rs.nav.timer_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::TIMER_ADD_BTN &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int new_idx = add_timer_slot(rs.timers, 300);
+        if (new_idx >= 0) {
+          rs.nav.timer_page = new_idx / time_tile_grid_per_page();
+          timer_view_slot() = new_idx + 1;
+          sync_multi_timer_state();
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+      } else if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        timer_view_slot() = std::clamp(static_cast<int>(ev.param), 0, t_cnt - 1) + 1;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int idx = std::clamp(static_cast<int>(ev.param), 0, t_cnt - 1);
+        toggle_timer_slot_run(idx, now_rel, rt);
+      }
+    } else if (sub == TimeSubpage::ALARMS && rs.alarms.edit_idx == 0) {
+      const int a_cnt = std::min<int>(prefs.alarm_count, kMaxAlarms);
+      if (wid == WidgetId::ALARM_SNOOZE_CANCEL &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.alarms.snooze_until = 0;
+        snoozed_alarm_slot() = 0;
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        const int per_pg = time_tile_grid_per_page();
+        const int max_pg = std::max(0, (std::max(1, a_cnt) - 1) / per_pg);
+        rs.nav.alarm_page = std::clamp(
+            rs.nav.alarm_page + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 0, max_pg);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::ALARM_ADD_BTN && a_cnt < kMaxAlarms &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        prefs.alarms[a_cnt] = PersistedAlarmPref{8, 0, true, 0};
+        prefs.alarm_count = static_cast<uint8_t>(a_cnt + 1);
+        rs.nav.alarm_page = a_cnt / time_tile_grid_per_page();
+        rs.alarms.edit_idx = a_cnt + 1;
+        rs.nav.alarm_edit_field = 1;
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (a_cnt > 0 && wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int a_idx = std::clamp(static_cast<int>(ev.param), 0, a_cnt - 1);
+        prefs.alarms[a_idx].enabled = !prefs.alarms[a_idx].enabled;
+        if (!prefs.alarms[a_idx].enabled &&
+            (rs.alarms.ringing_idx == a_idx + 1 || snoozed_alarm_slot() == a_idx + 1)) {
+          rs.alarms.snooze_until = 0;
+          snoozed_alarm_slot() = 0;
+        }
+        latter_core::sync_local_pref_key_edit(latter_core::PrefKey::ALARMS_SUMMARY);
+        rt.schedule_disp();
+      } else if (a_cnt > 0 && wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int a_idx = std::clamp(static_cast<int>(ev.param), 0, a_cnt - 1);
+        rs.alarms.edit_idx = a_idx + 1;
+        rs.nav.alarm_edit_field = 1;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    }
+    return true;
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
     auto &rs = runtime_state();

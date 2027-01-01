@@ -50,8 +50,8 @@ struct DecodedHibernateData {
   std::string area_name{};
   std::string area_icon{};
   SnapshotTimezoneInfo tz{};
-  std::vector<ShortcutItem> dock_items{};
-  std::vector<ShortcutItem> pinned_items{};
+  PsramVector<ShortcutItem> dock_items{};
+  PsramVector<ShortcutItem> pinned_items{};
 };
 
 #ifndef USE_ESP32
@@ -610,7 +610,7 @@ bool load_hibernate_snapshot_from_buffer(const void *buf, size_t len) {
       sc.pinned_items = std::move(snap.pinned_items);
     }
     if (sc.pinned_page_titles.empty() && !snap.pinned_page0_title.empty()) {
-      sc.pinned_page_titles.push_back(PinnedPageTitle{0U, snap.pinned_page0_title});
+      sc.pinned_page_titles.push_back(PinnedPageTitle{0U, std::string_view(snap.pinned_page0_title)});
     }
   }
 

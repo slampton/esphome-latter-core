@@ -259,6 +259,42 @@ inline float hash2d_01(int x, int y) {
   return static_cast<float>((n ^ (n >> 16)) & 0xFFFFU) * (1.0f / 65535.0f);
 }
 
+// Canonical zero-heap 32-bit FNV-1a streaming hasher for IApp::state_rev() & compositor signatures.
+struct Fnv1a32 {
+  uint32_t h{2166136261U};
+
+  constexpr void add_u8(uint8_t v) noexcept {
+    h = (h ^ static_cast<uint32_t>(v)) * 16777619U;
+  }
+  constexpr void add_u32(uint32_t v) noexcept {
+    h = (h ^ v) * 16777619U;
+  }
+  constexpr void add_i32(int32_t v) noexcept {
+    add_u32(static_cast<uint32_t>(v));
+  }
+  constexpr void add_bool(bool v) noexcept {
+    add_u32(v ? 1U : 0U);
+  }
+  constexpr void add_str(std::string_view sv) noexcept {
+    for (char ch : sv) {
+      add_u8(static_cast<uint8_t>(ch));
+    }
+    add_u8(0xFFU);
+  }
+  constexpr void add_bytes(const void *data, size_t len) noexcept {
+    const auto *p = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < len; ++i) {
+      add_u8(p[i]);
+    }
+  }
+  constexpr void add_bytes(std::string_view sv) noexcept {
+    add_bytes(sv.data(), sv.size());
+  }
+  constexpr uint32_t finish_non_zero() const noexcept {
+    return (h == 0U) ? 1U : h;
+  }
+};
+
 // One motion system (docs/device-ui-design.md): kMotionMs = 210 ms, ease-out cubic.
 static constexpr uint32_t kMotionMs = 210U;
 

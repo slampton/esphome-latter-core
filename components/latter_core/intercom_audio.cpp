@@ -1093,4 +1093,130 @@ void IntercomAecProcessor::process(const int16_t *mic_in,
 #endif
 }
 
+// ------------------------------------------------------------------------------
+// 48 kHz -> 16 kHz 3:1 Anti-Aliased Speaker-Reference Decimator & Shared AFE Seam
+// ------------------------------------------------------------------------------
+size_t SpeakerRefDownsampler3x::process(const int16_t *in_pcm_48k,
+                                        size_t in_frames_48k,
+                                        uint8_t in_channels,
+                                        int16_t *out_pcm_16k,
+                                        size_t out_cap_16k) noexcept {
+  if (in_pcm_48k == nullptr || out_pcm_16k == nullptr || in_frames_48k == 0U || out_cap_16k == 0U) {
+    return 0U;
+  }
+  const uint8_t ch = (in_channels >= 2U) ? 2U : 1U;
+  size_t written = 0U;
+  for (size_t i = 0U; i < in_frames_48k; ++i) {
+    int32_t mono = 0;
+    if (ch == 2U) {
+      const int32_t l = in_pcm_48k[i * 2U];
+      const int32_t r = in_pcm_48k[i * 2U + 1U];
+      mono = (l + r) >> 1;
+    } else {
+      mono = in_pcm_48k[i];
+    }
+
+    // 5-tap sinc^2 FIR: [1, 2, 3, 2, 1] / 9 evaluated every 3rd 48 kHz input frame.
+    if (phase_ == 2U) {
+      phase_ = 0U;
+      if (written < out_cap_16k) {
+        const int32_t acc = static_cast<int32_t>(hist_[0]) +
+                            2 * static_cast<int32_t>(hist_[1]) +
+                            3 * static_cast<int32_t>(hist_[2]) +
+                            2 * static_cast<int32_t>(hist_[3]) +
+                            mono;
+        const int32_t rounded = (acc >= 0) ? ((acc + 4) / 9) : ((acc - 4) / 9);
+        out_pcm_16k[written++] = clamp_i16(rounded);
+      }
+    } else {
+      ++phase_;
+    }
+
+    hist_[0] = hist_[1];
+    hist_[1] = hist_[2];
+    hist_[2] = hist_[3];
+    hist_[3] = clamp_i16(mono);
+  }
+  return written;
+}
+
+void LatterAfeMicrophone::reset() noexcept {
+  clear_barge_in_consumer();
+  ref_downsampler_.reset();
+  mic_cb_count_.store(0U, std::memory_order_relaxed);
+  dma_cb_count_.store(0U, std::memory_order_relaxed);
+}
+
+void LatterAfeMicrophone::bind_barge_in_consumer(void *ctx,
+                                                 RawMicCallbackFn on_mic_fn,
+                                                 SpeakerRefCallbackFn on_ref_fn,
+                                                 SpeakerDmaPlayedFn on_dma_fn) noexcept {
+  barge_in_mic_fn_.store(nullptr, std::memory_order_release);
+  barge_in_ref_fn_.store(nullptr, std::memory_order_release);
+  barge_in_dma_fn_.store(nullptr, std::memory_order_release);
+  ref_downsampler_.reset();
+  barge_in_ctx_.store(ctx, std::memory_order_release);
+  barge_in_ref_fn_.store(on_ref_fn, std::memory_order_release);
+  barge_in_dma_fn_.store(on_dma_fn, std::memory_order_release);
+  barge_in_mic_fn_.store(on_mic_fn, std::memory_order_release);
+}
+
+void LatterAfeMicrophone::clear_barge_in_consumer() noexcept {
+  barge_in_mic_fn_.store(nullptr, std::memory_order_release);
+  barge_in_ref_fn_.store(nullptr, std::memory_order_release);
+  barge_in_dma_fn_.store(nullptr, std::memory_order_release);
+  barge_in_ctx_.store(nullptr, std::memory_order_release);
+}
+
+void LatterAfeMicrophone::on_raw_mic_pcm16(const int16_t *samples,
+                                           size_t count,
+                                           int64_t capture_time_us) noexcept {
+  if (samples == nullptr || count == 0U) return;
+  mic_cb_count_.fetch_add(1U, std::memory_order_relaxed);
+  intercom_audio_client().on_mic_pcm16(samples, count, capture_time_us);
+  const auto fn = barge_in_mic_fn_.load(std::memory_order_acquire);
+  if (fn != nullptr) {
+    fn(barge_in_ctx_.load(std::memory_order_relaxed), samples, count, capture_time_us);
+  }
+}
+
+void LatterAfeMicrophone::on_speaker_dma_played(uint32_t frames_48k, int64_t end_ts_us) noexcept {
+  if (frames_48k == 0U) return;
+  dma_cb_count_.fetch_add(1U, std::memory_order_relaxed);
+  intercom_audio_client().on_speaker_played(frames_48k, end_ts_us);
+  const auto fn = barge_in_dma_fn_.load(std::memory_order_acquire);
+  if (fn != nullptr) {
+    fn(barge_in_ctx_.load(std::memory_order_relaxed), frames_48k, end_ts_us);
+  }
+}
+
+size_t LatterAfeMicrophone::on_post_mixer_speaker_pcm48(const int16_t *pcm_48k,
+                                                        size_t frames_48k,
+                                                        uint8_t channels) noexcept {
+  if (pcm_48k == nullptr || frames_48k == 0U) return 0U;
+  const auto fn = barge_in_ref_fn_.load(std::memory_order_acquire);
+  void *const ctx = barge_in_ctx_.load(std::memory_order_relaxed);
+  const uint8_t ch = (channels >= 2U) ? 2U : 1U;
+  constexpr size_t kChunk48 = 384U;   // -> 128 mono 16 kHz samples (256 B stack)
+  int16_t ref_chunk16[128];
+  size_t total_out16 = 0U;
+  size_t offset_frames = 0U;
+  while (offset_frames < frames_48k) {
+    const size_t take48 = std::min<size_t>(kChunk48, frames_48k - offset_frames);
+    const size_t n16 = ref_downsampler_.process(
+        pcm_48k + offset_frames * ch, take48, ch, ref_chunk16, 128U);
+    total_out16 += n16;
+    if (fn != nullptr && n16 > 0U) {
+      fn(ctx, ref_chunk16, n16, static_cast<uint32_t>(take48));
+    }
+    offset_frames += take48;
+  }
+  return total_out16;
+}
+
+LatterAfeMicrophone &latter_afe_microphone() noexcept {
+  static LatterAfeMicrophone inst{};
+  return inst;
+}
+
 }  // namespace latter_core

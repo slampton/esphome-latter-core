@@ -31,6 +31,17 @@
 #include "latter_protocol.h"
 #include "latter_json.h"
 
+#if defined(ESP_PLATFORM) && !defined(LATTER_HOST_TEST) && __has_include(<esp_heap_caps.h>)
+#include <esp_heap_caps.h>
+#ifndef LATTER_HAS_SPIRAM_ALLOC
+#define LATTER_HAS_SPIRAM_ALLOC 1
+#endif
+#else
+#ifndef LATTER_HAS_SPIRAM_ALLOC
+#define LATTER_HAS_SPIRAM_ALLOC 0
+#endif
+#endif
+
 #ifndef LATTER_NOINLINE
 #if defined(__GNUC__) || defined(__clang__)
 #define LATTER_NOINLINE __attribute__((noinline))
@@ -42,6 +53,385 @@
 #endif
 
 namespace latter_core {
+
+// ==============================================================================
+// SPIRAM-Backed Allocator, Vector & Compact Zero-SSO String (PsramString)
+// ==============================================================================
+// ESP-IDF's default malloc() places allocations < 16 KB (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL)
+// into internal SRAM. High-cardinality Protocol v1 catalogs (shortcuts, cameras,
+// Home Hub, remotes, synced lyrics, intercom peers) use PsramAllocator / PsramString
+// so 1,000+ small strings & dynamic arrays occupy 0 B of internal SRAM on ESP32-S3/P4.
+// ==============================================================================
+
+inline void *psram_raw_alloc(size_t bytes) noexcept {
+  if (bytes == 0U) return nullptr;
+#if LATTER_HAS_SPIRAM_ALLOC
+  void *p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p == nullptr) {
+    p = heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+  }
+  return p;
+#else
+  return std::malloc(bytes);
+#endif
+}
+
+inline void *psram_raw_calloc(size_t count, size_t elem_bytes) noexcept {
+  if (count == 0U || elem_bytes == 0U) return nullptr;
+#if LATTER_HAS_SPIRAM_ALLOC
+  void *p = heap_caps_calloc(count, elem_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p == nullptr) {
+    p = heap_caps_calloc(count, elem_bytes, MALLOC_CAP_8BIT);
+  }
+  return p;
+#else
+  return std::calloc(count, elem_bytes);
+#endif
+}
+
+inline void psram_raw_free(void *ptr) noexcept {
+  if (ptr == nullptr) return;
+#if LATTER_HAS_SPIRAM_ALLOC
+  heap_caps_free(ptr);
+#else
+  std::free(ptr);
+#endif
+}
+
+template <typename T>
+struct PsramAllocator {
+  using value_type = T;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using propagate_on_container_move_assignment = std::true_type;
+  using is_always_equal = std::true_type;
+
+  constexpr PsramAllocator() noexcept = default;
+  template <typename U>
+  constexpr PsramAllocator(const PsramAllocator<U> &) noexcept {}
+
+  [[nodiscard]] T *allocate(std::size_t n) {
+    if (n == 0U) return nullptr;
+    if (n > (static_cast<std::size_t>(-1) / sizeof(T))) {
+      std::abort();
+    }
+    void *p = psram_raw_alloc(n * sizeof(T));
+    if (p == nullptr) {
+      std::abort();
+    }
+    return static_cast<T *>(p);
+  }
+
+  void deallocate(T *p, std::size_t /*n*/) noexcept {
+    psram_raw_free(p);
+  }
+
+  template <typename U>
+  constexpr bool operator==(const PsramAllocator<U> &) const noexcept { return true; }
+  template <typename U>
+  constexpr bool operator!=(const PsramAllocator<U> &) const noexcept { return false; }
+};
+
+template <typename T>
+class PsramVector : public std::vector<T, PsramAllocator<T>> {
+  using Base = std::vector<T, PsramAllocator<T>>;
+
+ public:
+  using Base::Base;
+  using Base::operator=;
+
+  PsramVector() noexcept = default;
+  PsramVector(const PsramVector &) = default;
+  PsramVector(PsramVector &&) noexcept = default;
+  PsramVector &operator=(const PsramVector &) = default;
+  PsramVector &operator=(PsramVector &&) noexcept = default;
+
+  template <typename OtherAlloc>
+    requires(!std::is_same_v<OtherAlloc, PsramAllocator<T>>)
+  PsramVector(const std::vector<T, OtherAlloc> &other) : Base(other.begin(), other.end()) {}
+
+  template <typename OtherAlloc>
+    requires(!std::is_same_v<OtherAlloc, PsramAllocator<T>>)
+  PsramVector &operator=(const std::vector<T, OtherAlloc> &other) {
+    this->assign(other.begin(), other.end());
+    return *this;
+  }
+};
+
+// Compact 12-byte (32-bit ESP32) / 16-byte (64-bit host) zero-SSO SPIRAM string.
+// Empty instances perform 0 heap allocations; non-empty buffers allocate directly in SPIRAM.
+class PsramString {
+ public:
+  using value_type = char;
+  using size_type = std::size_t;
+  using const_iterator = const char *;
+  using iterator = const char *;
+  static constexpr size_t npos = std::string_view::npos;
+
+  constexpr PsramString() noexcept = default;
+
+  PsramString(const char *s) {
+    if (s != nullptr && s[0] != '\0') {
+      assign(s, std::strlen(s));
+    }
+  }
+
+  PsramString(const char *s, size_t len) {
+    assign(s, len);
+  }
+
+  PsramString(std::string_view sv) {
+    assign(sv.data(), sv.size());
+  }
+
+  explicit PsramString(const std::string &s) {
+    assign(s.data(), s.size());
+  }
+
+  PsramString(const PsramString &other) {
+    assign(other.data_, other.size_);
+  }
+
+  PsramString(PsramString &&other) noexcept
+      : data_(other.data_), size_(other.size_), cap_(other.cap_) {
+    other.data_ = nullptr;
+    other.size_ = 0U;
+    other.cap_ = 0U;
+  }
+
+  ~PsramString() noexcept {
+    psram_raw_free(data_);
+  }
+
+  PsramString &operator=(const PsramString &other) {
+    if (this != &other) {
+      assign(other.data_, other.size_);
+    }
+    return *this;
+  }
+
+  PsramString &operator=(PsramString &&other) noexcept {
+    if (this != &other) {
+      psram_raw_free(data_);
+      data_ = other.data_;
+      size_ = other.size_;
+      cap_ = other.cap_;
+      other.data_ = nullptr;
+      other.size_ = 0U;
+      other.cap_ = 0U;
+    }
+    return *this;
+  }
+
+  PsramString &operator=(const char *s) {
+    assign(s);
+    return *this;
+  }
+
+  PsramString &operator=(std::string_view sv) {
+    assign(sv.data(), sv.size());
+    return *this;
+  }
+
+  PsramString &operator=(const std::string &s) {
+    assign(s.data(), s.size());
+    return *this;
+  }
+
+  void clear() noexcept {
+    psram_raw_free(data_);
+    data_ = nullptr;
+    size_ = 0U;
+    cap_ = 0U;
+  }
+
+  void reserve(size_t new_cap) {
+    if (new_cap <= cap_) return;
+    const uint32_t target = static_cast<uint32_t>(new_cap);
+    char *next = static_cast<char *>(psram_raw_alloc(static_cast<size_t>(target) + 1U));
+    if (next == nullptr) std::abort();
+    if (size_ > 0U && data_ != nullptr) {
+      std::memcpy(next, data_, size_);
+    }
+    next[size_] = '\0';
+    psram_raw_free(data_);
+    data_ = next;
+    cap_ = target;
+  }
+
+  void assign(const char *s, size_t len) {
+    if (s == nullptr || len == 0U) {
+      clear();
+      return;
+    }
+    // Safe against self/aliasing slices before freeing data_.
+    if (data_ != nullptr && s >= data_ && s <= data_ + size_) {
+      std::memmove(data_, s, len);
+      size_ = static_cast<uint32_t>(len);
+      data_[size_] = '\0';
+      return;
+    }
+    if (len > cap_) {
+      psram_raw_free(data_);
+      data_ = static_cast<char *>(psram_raw_alloc(len + 1U));
+      if (data_ == nullptr) std::abort();
+      cap_ = static_cast<uint32_t>(len);
+    }
+    std::memcpy(data_, s, len);
+    size_ = static_cast<uint32_t>(len);
+    data_[size_] = '\0';
+  }
+
+  void assign(const char *s) {
+    assign(s, (s != nullptr) ? std::strlen(s) : 0U);
+  }
+
+  void assign(std::string_view sv) {
+    assign(sv.data(), sv.size());
+  }
+
+  void append(const char *s, size_t len) {
+    if (s == nullptr || len == 0U) return;
+    const size_t next_len = static_cast<size_t>(size_) + len;
+    if (next_len > cap_) {
+      const size_t grow = std::max(next_len, static_cast<size_t>(cap_) * 2U);
+      reserve(grow);
+    }
+    std::memcpy(data_ + size_, s, len);
+    size_ = static_cast<uint32_t>(next_len);
+    data_[size_] = '\0';
+  }
+
+  void append(std::string_view sv) {
+    append(sv.data(), sv.size());
+  }
+
+  void push_back(char ch) {
+    append(&ch, 1U);
+  }
+
+  PsramString &operator+=(std::string_view sv) {
+    append(sv);
+    return *this;
+  }
+
+  PsramString &operator+=(char ch) {
+    push_back(ch);
+    return *this;
+  }
+
+  constexpr const char *c_str() const noexcept { return (data_ != nullptr) ? data_ : ""; }
+  constexpr const char *data() const noexcept { return c_str(); }
+  constexpr size_t size() const noexcept { return size_; }
+  constexpr size_t length() const noexcept { return size_; }
+  constexpr size_t capacity() const noexcept { return cap_; }
+  constexpr bool empty() const noexcept { return size_ == 0U; }
+
+  constexpr std::string_view view() const noexcept { return std::string_view(c_str(), size_); }
+  std::string str() const { return std::string(c_str(), size_); }
+
+  constexpr operator std::string_view() const noexcept { return view(); }
+  operator std::string() const { return str(); }
+
+  constexpr char operator[](size_t i) const noexcept { return c_str()[i]; }
+  constexpr char front() const noexcept { return c_str()[0]; }
+  constexpr char back() const noexcept { return (size_ > 0U) ? data_[size_ - 1U] : '\0'; }
+
+  constexpr const char *begin() const noexcept { return c_str(); }
+  constexpr const char *end() const noexcept { return c_str() + size_; }
+  constexpr const char *cbegin() const noexcept { return begin(); }
+  constexpr const char *cend() const noexcept { return end(); }
+
+  constexpr size_t find(std::string_view sv, size_t pos = 0U) const noexcept { return view().find(sv, pos); }
+  constexpr size_t find(char ch, size_t pos = 0U) const noexcept { return view().find(ch, pos); }
+  constexpr size_t rfind(std::string_view sv, size_t pos = npos) const noexcept { return view().rfind(sv, pos); }
+  constexpr size_t rfind(char ch, size_t pos = npos) const noexcept { return view().rfind(ch, pos); }
+  constexpr bool starts_with(std::string_view sv) const noexcept { return view().starts_with(sv); }
+  constexpr bool starts_with(char ch) const noexcept { return view().starts_with(ch); }
+  constexpr bool ends_with(std::string_view sv) const noexcept { return view().ends_with(sv); }
+  constexpr bool ends_with(char ch) const noexcept { return view().ends_with(ch); }
+  std::string substr(size_t pos = 0U, size_t count = npos) const {
+    return std::string(view().substr(pos, count));
+  }
+
+  friend constexpr bool operator==(const PsramString &a, const PsramString &b) noexcept {
+    return a.view() == b.view();
+  }
+  friend constexpr bool operator!=(const PsramString &a, const PsramString &b) noexcept {
+    return a.view() != b.view();
+  }
+  friend constexpr bool operator==(const PsramString &a, std::string_view b) noexcept {
+    return a.view() == b;
+  }
+  friend constexpr bool operator!=(const PsramString &a, std::string_view b) noexcept {
+    return a.view() != b;
+  }
+  friend constexpr bool operator==(std::string_view a, const PsramString &b) noexcept {
+    return a == b.view();
+  }
+  friend constexpr bool operator!=(std::string_view a, const PsramString &b) noexcept {
+    return a != b.view();
+  }
+  friend constexpr bool operator==(const PsramString &a, const char *b) noexcept {
+    return a.view() == (b != nullptr ? std::string_view(b) : std::string_view{});
+  }
+  friend constexpr bool operator!=(const PsramString &a, const char *b) noexcept {
+    return !(a == b);
+  }
+  friend constexpr bool operator==(const char *a, const PsramString &b) noexcept {
+    return b == a;
+  }
+  friend constexpr bool operator!=(const char *a, const PsramString &b) noexcept {
+    return !(b == a);
+  }
+  friend bool operator==(const PsramString &a, const std::string &b) noexcept {
+    return a.view() == std::string_view(b);
+  }
+  friend bool operator!=(const PsramString &a, const std::string &b) noexcept {
+    return a.view() != std::string_view(b);
+  }
+  friend bool operator==(const std::string &a, const PsramString &b) noexcept {
+    return std::string_view(a) == b.view();
+  }
+  friend bool operator!=(const std::string &a, const PsramString &b) noexcept {
+    return std::string_view(a) != b.view();
+  }
+
+  friend std::string operator+(const PsramString &a, std::string_view b) {
+    std::string out;
+    out.reserve(a.size() + b.size());
+    out.append(a.data(), a.size());
+    out.append(b.data(), b.size());
+    return out;
+  }
+  friend std::string operator+(std::string_view a, const PsramString &b) {
+    std::string out;
+    out.reserve(a.size() + b.size());
+    out.append(a.data(), a.size());
+    out.append(b.data(), b.size());
+    return out;
+  }
+  friend std::string operator+(const PsramString &a, const char *b) {
+    return a + (b != nullptr ? std::string_view(b) : std::string_view{});
+  }
+  friend std::string operator+(const char *a, const PsramString &b) {
+    return (a != nullptr ? std::string_view(a) : std::string_view{}) + b;
+  }
+  friend std::string operator+(const PsramString &a, const std::string &b) {
+    return a + std::string_view(b);
+  }
+  friend std::string operator+(const std::string &a, const PsramString &b) {
+    return std::string_view(a) + b;
+  }
+  friend std::string operator+(const PsramString &a, const PsramString &b) {
+    return a + b.view();
+  }
+
+ private:
+  char *data_{nullptr};
+  uint32_t size_{0U};
+  uint32_t cap_{0U};
+};
 
 // Canonical top-level page IDs.
 namespace PageId {

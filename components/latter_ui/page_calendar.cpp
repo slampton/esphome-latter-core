@@ -3,6 +3,7 @@
 #include "ui_touch_engine.h"
 #include "ui_touch_recognizer.h"
 #include "touch_dispatch_internal.h"
+#include "latter_actions.h"
 
 #include <algorithm>
 #include <cmath>
@@ -98,12 +99,12 @@ inline void format_cal_short_date(int32_t ymd, int32_t today_ymd, char *out, siz
 
 inline void draw_cal_chevron_left(Rgb565Surface &it, int cx, int cy, int r,
                                   UiColor col, bool shadow, void *) {
-  ui::draw_icon_chevron(it, cx, cy, r, false, col, shadow);
+  render_mdi_icon(it, "mdi:chevron-left", cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 inline void draw_cal_chevron_right(Rgb565Surface &it, int cx, int cy, int r,
                                    UiColor col, bool shadow, void *) {
-  ui::draw_icon_chevron(it, cx, cy, r, true, col, shadow);
+  render_mdi_icon(it, "mdi:chevron-right", cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -231,7 +232,7 @@ LATTER_NOINLINE void render_calendar_detail_drilldown(Rgb565Surface &it, const U
 
 void draw_cal_mic(Rgb565Surface &it, int cx, int cy, int r,
                   UiColor col, bool shadow, void *) {
-  ui::draw_icon_mic(it, cx, cy, r, col, shadow);
+  render_mdi_icon(it, "mdi:microphone", cx, cy, std::max(14, 2 * r), col, shadow);
 }
 
 
@@ -578,10 +579,11 @@ bool is_event_live_now(const CalendarWindowEvent &ev, int32_t today_ymd, int now
 }
 
 void draw_calendar_mode_icon(Rgb565Surface &it, int global_idx, int bx, int by, int ir, UiColor fg_c, bool shadow, void *) {
-  if (global_idx == CalendarSubpage::OVERVIEW) ui::draw_icon_cal_agenda(it, bx, by, ir, fg_c, shadow);
-  else if (global_idx == CalendarSubpage::DAY) ui::draw_icon_cal_day(it, bx, by, ir, fg_c, shadow);
-  else if (global_idx == CalendarSubpage::WEEK) ui::draw_icon_cal_week(it, bx, by, ir, fg_c, shadow);
-  else render_mdi_icon(it, "mdi:calendar-month", bx, by, std::max(16, 2 * ir), fg_c, shadow, "mdi:calendar");
+  const int icon_px = std::max(16, 2 * ir);
+  if (global_idx == CalendarSubpage::OVERVIEW) render_mdi_icon(it, "mdi:view-agenda-outline", bx, by, icon_px, fg_c, shadow, "mdi:calendar");
+  else if (global_idx == CalendarSubpage::DAY) render_mdi_icon(it, "mdi:calendar-today", bx, by, icon_px, fg_c, shadow, "mdi:calendar");
+  else if (global_idx == CalendarSubpage::WEEK) render_mdi_icon(it, "mdi:calendar-week", bx, by, icon_px, fg_c, shadow, "mdi:calendar");
+  else render_mdi_icon(it, "mdi:calendar-month", bx, by, icon_px, fg_c, shadow, "mdi:calendar");
 }
 
 void render_calendar_mode_bar(Rgb565Surface &it, const UiFrameContext &ctx, int active_sub) {
@@ -1297,7 +1299,7 @@ void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx) {
                         ui::chrome_card_bg_on(), ctx.theme_primary,
                         GlassVariant::Clear, ctx.col_white);
     const int plus_r = std::max(7, (fab.vis_r * 45) / 100);
-    ui::draw_icon_plus(it, fab.cx, fab.cy, plus_r, ctx.col_white, true);
+    render_mdi_icon(it, "mdi:plus", fab.cx, fab.cy, std::max(14, 2 * plus_r), ctx.col_white, true);
     frame_hits().add_circle(fab.cx, fab.cy, fab.vis_r,
                             WidgetId::CAL_ADD_BTN,
                             kHitTap | kHitCircle,
@@ -1305,7 +1307,183 @@ void render_calendar_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   }
 }
 
+namespace touch_detail {
+
+void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
+                                    const PersistedDevicePrefs &prefs,
+                                    bool force) {
+  auto &store = calendar_window_store();
+  const auto &rs = runtime_state();
+  const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
+                               ? rs.nav.session_calendar_lookahead_days
+                               : prefs.calendar_lookahead_days_val();
+  const int lookahead = static_cast<int>(eff_days);
+  int ay = 2026, am = 1, ad = 1;
+  (void)split_ymd(anchor_ymd, ay, am, ad);
+  const int32_t month_grid_start =
+      start_of_week_ymd(make_ymd(ay, am, 1), prefs.calendar_week_start == 1U);
+  const bool out_of_bounds =
+      (store.window_start_ymd == 0) ||
+      (store.window_start_ymd > month_grid_start) ||
+      (anchor_ymd < add_days_ymd(store.window_start_ymd, 14)) ||
+      (anchor_ymd > add_days_ymd(store.window_end_ymd, -21));
+  if (!force && !out_of_bounds) return;
+
+  const int32_t want_start =
+      std::min(add_days_ymd(anchor_ymd, -35), add_days_ymd(month_grid_start, -7));
+  const int32_t want_end = add_days_ymd(anchor_ymd, std::max(62, lookahead + 7));
+  char s_iso[12];
+  char e_iso[12];
+  format_ymd_iso(want_start, s_iso);
+  format_ymd_iso(want_end, e_iso);
+  store.loading = true;
+  store.loading_started_ms = hal_millis_now();
+  latter_core::emit_calendar_fetch_window(s_iso, e_iso, lookahead);
+}
+
+bool step_calendar_period(DeviceRuntimeState &rs,
+                          const PersistedDevicePrefs &prefs,
+                          int32_t today_ymd,
+                          int dir,
+                          bool include_overview) {
+  if (dir == 0) return false;
+  if (include_overview && rs.cal.subpage == CalendarSubpage::OVERVIEW) {
+    static constexpr uint8_t kHorizons[4] = {7U, 14U, 30U, 60U};
+    const uint8_t cur_d = (rs.nav.session_calendar_lookahead_days > 0U)
+                              ? rs.nav.session_calendar_lookahead_days
+                              : prefs.calendar_lookahead_days_val();
+    int idx = 2;
+    for (int i = 0; i < 4; ++i) {
+      if (kHorizons[i] == cur_d) { idx = i; break; }
+    }
+    const uint8_t next_d = kHorizons[std::clamp(idx + dir, 0, 3)];
+    if (next_d != cur_d) {
+      rs.nav.session_calendar_lookahead_days = next_d;
+      rs.cal.overview_page = 0;
+      ensure_calendar_window_for_ymd(today_ymd, prefs);
+    }
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::DAY) {
+    rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir);
+    rs.cal.day_page = 0;
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::WEEK) {
+    rs.cal.selected_ymd = add_days_ymd(rs.cal.selected_ymd, dir * 7);
+    rs.cal.week_page = 0;
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  if (rs.cal.subpage == CalendarSubpage::MONTH) {
+    rs.cal.selected_ymd = add_months_ymd(rs.cal.selected_ymd, dir);
+    ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+    return true;
+  }
+  return false;
+}
+
+}  // namespace touch_detail
+
 namespace {
+
+inline CalendarSourceMeta *cal_touch_sources_scratch() {
+  static_assert(std::is_trivially_copyable_v<CalendarSourceMeta>,
+                "CalendarSourceMeta must stay POD for evictable PSRAM scratch");
+  static CalendarSourceMeta *s_buf = nullptr;
+  static const bool s_touch_cal_evictor_reg = register_psram_cache_evictor([]() noexcept {
+    if (s_buf != nullptr) {
+      ui_psram_free(s_buf);
+      s_buf = nullptr;
+    }
+  });
+  (void)s_touch_cal_evictor_reg;
+  if (s_buf == nullptr) {
+    s_buf = static_cast<CalendarSourceMeta *>(
+        ui_psram_calloc(static_cast<size_t>(kMaxCalendarSources), sizeof(CalendarSourceMeta)));
+  }
+  return s_buf;
+}
+
+inline void open_calendar_composer(DeviceRuntimeState &rs,
+                                   const UiTouchRuntime &rt,
+                                   int32_t today_ymd,
+                                   uint32_t now_ms) {
+  touch_detail::stop_calendar_dictation_if_active(rs, rt, now_ms);
+  const int writable_cnt =
+      collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr);
+  rs.cal.drilldown = CalDrilldown::ADD_STEP1;
+  rs.cal.delete_confirm_open = false;
+  rs.cal.picker_page = 0;
+  rs.cal.draft_ymd = (rs.cal.subpage == CalendarSubpage::OVERVIEW || rs.cal.selected_ymd <= 0)
+                         ? today_ymd
+                         : rs.cal.selected_ymd;
+  rs.cal.draft_title = "Reminder";
+  rs.cal.draft_location.clear();
+  rs.cal.draft_rrule_idx = 0U;
+  rs.cal.draft_all_day = false;
+  rs.cal.draft_cal_idx =
+      (writable_cnt > 0)
+          ? static_cast<uint8_t>(std::clamp<int>(rs.cal.draft_cal_idx, 0, writable_cnt - 1))
+          : 0U;
+  const int next_h = (rt.time_valid && rt.time_hour >= 0)
+                         ? ((rt.time_hour >= 23) ? 23 : std::clamp(rt.time_hour + 1, 8, 22))
+                         : 9;
+  rs.cal.draft_start_min = static_cast<int16_t>(next_h * 60);
+  rs.cal.draft_end_min = static_cast<int16_t>(std::min(1440, (next_h + 1) * 60));
+  rs.cal.draft_time_field = 0U;
+}
+
+inline void submit_calendar_draft_event(DeviceRuntimeState &rs, uint32_t now_ms) {
+  CalendarSourceMeta *writable_sources = cal_touch_sources_scratch();
+  const int writable_cnt = (writable_sources != nullptr)
+      ? collect_writable_calendar_sources(calendar_state().calendars_meta, writable_sources, nullptr)
+      : 0;
+  std::string_view cal_ent{};
+  if (writable_cnt > 0) {
+    const int w_idx = std::clamp<int>(rs.cal.draft_cal_idx, 0, writable_cnt - 1);
+    cal_ent = writable_sources[w_idx].entity_id;
+  }
+  const std::string_view title_sv =
+      rs.cal.draft_title.empty() ? std::string_view("Reminder") : std::string_view(rs.cal.draft_title);
+  const int r_idx = std::clamp<int>(rs.cal.draft_rrule_idx, 0, 6);
+  const std::string_view rrule_sv = kCalRepeatRrules[r_idx];
+  const int32_t ev_ymd = (rs.cal.draft_ymd > 0) ? rs.cal.draft_ymd : 20260101;
+
+  if (rs.cal.draft_all_day) {
+    char s_date[12];
+    char e_date[12];
+    format_ymd_iso(ev_ymd, s_date);
+    format_ymd_iso(add_days_ymd(ev_ymd, 1), e_date);
+    latter_core::emit_calendar_create_event(
+        cal_ent, title_sv, true, s_date, e_date, rs.cal.draft_location, rrule_sv);
+  } else {
+    const int s_min = std::clamp<int>(rs.cal.draft_start_min, 0, 1425);
+    const int e_min = std::clamp<int>(std::max<int>(rs.cal.draft_end_min, s_min + 15), 15, 1440);
+    char s_date[12];
+    char e_date[12];
+    format_ymd_iso(ev_ymd, s_date);
+    const int32_t end_ymd = (e_min >= 1440) ? add_days_ymd(ev_ymd, 1) : ev_ymd;
+    const int eff_e_min = (e_min >= 1440) ? 0 : e_min;
+    format_ymd_iso(end_ymd, e_date);
+    char s_dt[32];
+    char e_dt[32];
+    std::snprintf(s_dt, sizeof(s_dt), "%sT%02d:%02d:00", s_date, s_min / 60, s_min % 60);
+    std::snprintf(e_dt, sizeof(e_dt), "%sT%02d:%02d:00", e_date, eff_e_min / 60, eff_e_min % 60);
+    latter_core::emit_calendar_create_event(
+        cal_ent, title_sv, false, s_dt, e_dt, rs.cal.draft_location, rrule_sv);
+  }
+
+  rs.cal.selected_ymd = ev_ymd;
+  rs.cal.drilldown = CalDrilldown::NONE;
+  rs.cal.delete_confirm_open = false;
+  rs.cal.feedback_text = std::string("Added: ") + std::string(title_sv);
+  rs.cal.feedback_ms = now_ms;
+  auto &st = calendar_window_store();
+  st.loading = true;
+  st.loading_started_ms = now_ms;
+}
 
 class CalendarAppModule final : public IApp {
  public:
@@ -1317,35 +1495,62 @@ class CalendarAppModule final : public IApp {
     return rs.cal.drilldown == CalDrilldown::NONE && !rs.cal.delete_confirm_open;
   }
   bool shows_hhmm(int) const noexcept override { return true; }
+  void on_enter(uint32_t) noexcept override {
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = touch_engine().runtime();
+    const int32_t today_ymd = touch_detail::resolve_touch_today_ymd(rt);
+    switch (prefs.calendar_default_tab_enum()) {
+      case CalendarDefaultTab::Day:   rs.cal.subpage = CalendarSubpage::DAY; break;
+      case CalendarDefaultTab::Week:  rs.cal.subpage = CalendarSubpage::WEEK; break;
+      case CalendarDefaultTab::Month: rs.cal.subpage = CalendarSubpage::MONTH; break;
+      case CalendarDefaultTab::Overview:
+      default:                        rs.cal.subpage = CalendarSubpage::OVERVIEW; break;
+    }
+    rs.cal.drilldown = CalDrilldown::NONE;
+    rs.cal.delete_confirm_open = false;
+    rs.cal.selected_ymd = today_ymd;
+    rs.cal.overview_page = 0;
+    rs.cal.day_page = 0;
+    rs.cal.week_page = 0;
+    rs.cal.picker_page = 0;
+    touch_detail::snap_mode_bar_entry(0, rs.cal.subpage);
+    touch_detail::ensure_calendar_window_for_ymd(
+        today_ymd, prefs, calendar_window_store().window_start_ymd == 0);
+  }
+  void on_exit(uint32_t now_ms) noexcept override {
+    touch_detail::stop_calendar_dictation_if_active(
+        runtime_state(), touch_engine().runtime(), now_ms);
+  }
   uint32_t state_rev(const UiFrameContext &ctx) const noexcept override {
     const auto &rs = ctx.state();
     const auto &prefs = ctx.prefs();
-    uint32_t cl_sig = 2166136261U;
-    cl_sig = (cl_sig ^ calendar_state().rev) * 16777619U;
-    cl_sig = (cl_sig ^ calendar_window_store().rev) * 16777619U;
-    cl_sig = (cl_sig ^ (is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms) ? 1U : 0U)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.selected_ymd)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.selected_event_idx + 2)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.dictation_field)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_ymd)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_start_min + 2)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_end_min + 2)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_all_day ? 1 : 0)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_time_field)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_cal_idx)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.cal.draft_rrule_idx)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_lookahead_days)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(rs.nav.session_calendar_lookahead_days)) * 16777619U;
-    cl_sig = (cl_sig ^ static_cast<uint32_t>(prefs.calendar_week_start)) * 16777619U;
-    cl_sig = (cl_sig ^ (prefs.is_24h() ? 1U : 0U)) * 16777619U;
+    Fnv1a32 h;
+    h.add_u32(calendar_state().rev);
+    h.add_u32(calendar_window_store().rev);
+    h.add_bool(is_calendar_window_loading_active(calendar_window_store(), ctx.now_ms));
+    h.add_i32(rs.cal.selected_ymd);
+    h.add_i32(rs.cal.selected_event_idx + 2);
+    h.add_u8(rs.cal.dictation_field);
+    h.add_i32(rs.cal.draft_ymd);
+    h.add_i32(rs.cal.draft_start_min + 2);
+    h.add_i32(rs.cal.draft_end_min + 2);
+    h.add_bool(rs.cal.draft_all_day);
+    h.add_u8(rs.cal.draft_time_field);
+    h.add_u8(rs.cal.draft_cal_idx);
+    h.add_u8(rs.cal.draft_rrule_idx);
+    h.add_u8(prefs.calendar_lookahead_days);
+    h.add_u8(rs.nav.session_calendar_lookahead_days);
+    h.add_u8(prefs.calendar_week_start);
+    h.add_bool(prefs.is_24h());
     const bool fb_vis = is_feedback_active(ctx.now_ms, rs.cal.feedback_ms, kCalFeedbackDurationMs, rs.cal.feedback_text);
-    cl_sig = (cl_sig ^ (fb_vis ? 1U : 0U)) * 16777619U;
+    h.add_bool(fb_vis);
     if (fb_vis) {
-      for (unsigned char c : rs.cal.feedback_text) cl_sig = (cl_sig ^ c) * 16777619U;
+      h.add_bytes(rs.cal.feedback_text);
     }
-    for (unsigned char c : rs.cal.draft_title) cl_sig = (cl_sig ^ c) * 16777619U;
-    for (unsigned char c : rs.cal.draft_location) cl_sig = (cl_sig ^ c) * 16777619U;
-    return cl_sig | 1U;
+    h.add_str(rs.cal.draft_title);
+    h.add_str(rs.cal.draft_location);
+    return h.finish_non_zero();
   }
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_calendar_page(it, ctx);
@@ -1451,9 +1656,330 @@ class CalendarAppModule final : public IApp {
     }
     return false;
   }
+  bool on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    auto &gest = touch_gesture();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_ms = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::CALENDAR, wid, ev.param);
+
+    const bool touch_time_ok = rt.time_valid && rt.time_year >= 2020;
+    const int32_t today_ymd = touch_detail::resolve_touch_today_ymd(rt);
+    sync_calendar_today_anchor(rs.cal, today_ymd, touch_time_ok);
+
+    if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      gest.active = false;
+      if (rs.cal.delete_confirm_open) {
+        rs.cal.delete_confirm_open = false;
+      } else if (rs.cal.drilldown == CalDrilldown::DETAIL) {
+        rs.cal.drilldown = CalDrilldown::NONE;
+      } else if ((rs.cal.drilldown >= CalDrilldown::PICK_TITLE &&
+                  rs.cal.drilldown <= CalDrilldown::PICK_REPEAT) ||
+                 rs.cal.drilldown == CalDrilldown::ADD_STEP2) {
+        rs.cal.drilldown = CalDrilldown::ADD_STEP1;
+      } else if (rs.cal.drilldown == CalDrilldown::ADD_STEP1) {
+        touch_detail::stop_calendar_dictation_if_active(rs, rt, now_ms);
+        rs.cal.drilldown = CalDrilldown::NONE;
+      }
+      mark_dirty_full();
+      rt.schedule_disp();
+      return true;
+    }
+
+    if (rs.cal.drilldown == CalDrilldown::NONE &&
+        (wid == WidgetId::CAL_NAV_PREV || wid == WidgetId::CAL_NAV_NEXT) &&
+        touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      gest.active = false;
+      const int dir = (wid == WidgetId::CAL_NAV_NEXT) ? 1 : -1;
+      (void)touch_detail::step_calendar_period(rs, prefs, today_ymd, dir, /*include_overview=*/true);
+      mark_dirty_full();
+      rt.schedule_disp();
+      return true;
+    }
+
+    if (rs.cal.drilldown == CalDrilldown::ADD_STEP2) {
+      if ((wid == WidgetId::CAL_ADD_DATE_PREV || wid == WidgetId::CAL_ADD_DATE_NEXT) &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        gest.active = false;
+        rs.cal.draft_ymd = add_days_ymd(rs.cal.draft_ymd, (wid == WidgetId::CAL_ADD_DATE_NEXT) ? 1 : -1);
+        rt.schedule_disp();
+        return true;
+      }
+      if (!rs.cal.draft_all_day &&
+          wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4 &&
+          touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        gest.active = false;
+        static constexpr int kDeltas[4] = {-60, -15, 15, 60};
+        const int delta = kDeltas[static_cast<int>(wid - WidgetId::STEPPER_BASE)];
+        if (rs.cal.draft_time_field == 0U) {
+          const int dur = std::max(15, static_cast<int>(rs.cal.draft_end_min) - static_cast<int>(rs.cal.draft_start_min));
+          const int next_s = std::clamp(static_cast<int>(rs.cal.draft_start_min) + delta, 0, 1425);
+          rs.cal.draft_start_min = static_cast<int16_t>(next_s);
+          rs.cal.draft_end_min = static_cast<int16_t>(std::clamp(next_s + dur, next_s + 15, 1440));
+        } else {
+          const int min_e = static_cast<int>(rs.cal.draft_start_min) + 15;
+          rs.cal.draft_end_min = static_cast<int16_t>(
+              std::clamp(static_cast<int>(rs.cal.draft_end_min) + delta, min_e, 1440));
+        }
+        rt.schedule_disp();
+      }
+    }
+    return true;
+  }
   bool on_hit(const HitEvent &ev) override {
-    return ev.engine != nullptr &&
-           ev.engine->handle_tap_time_cal_(ev.tx, ev.ty, ev.now_ms, ev.hit, ev.widget_id);
+    if (ev.engine == nullptr) return false;
+    auto &rs = runtime_state();
+    const auto &prefs = persisted_prefs();
+    const auto &rt = ev.engine->runtime();
+    const uint16_t wid = ev.widget_id;
+    const uint32_t now_rel = ev.now_ms;
+    const uint32_t tkey = make_tap_target_key(PageId::CALENDAR, wid, ev.param);
+    const int32_t today_ymd = touch_detail::resolve_touch_today_ymd(rt);
+    const auto &store = calendar_window_store();
+
+    if (rs.cal.delete_confirm_open) {
+      if ((wid == WidgetId::CONFIRM_CANCEL || wid == WidgetId::NONE) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.cal.delete_confirm_open = false;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if (wid == WidgetId::CONFIRM_ACCEPT &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        if (rs.cal.selected_event_idx >= 0 && rs.cal.selected_event_idx < store.count) {
+          const auto &cev = store.events[rs.cal.selected_event_idx];
+          CalendarSourceMeta *sources = cal_touch_sources_scratch();
+          const int src_cnt = parse_calendar_sources_meta(calendar_state().calendars_meta, sources);
+          const std::string_view ent_sv =
+              (static_cast<int>(cev.cal_idx) < src_cnt) ? std::string_view(sources[cev.cal_idx].entity_id)
+                                                        : std::string_view{};
+          if (!ent_sv.empty() && cev.uid[0] != '\0') {
+            latter_core::emit_calendar_delete_event(ent_sv, cev.uid, cev.recurrence_id);
+            rs.cal.feedback_text = "Event deleted";
+            rs.cal.feedback_ms = now_rel;
+            auto &mut_store = calendar_window_store();
+            mut_store.loading = true;
+            mut_store.loading_started_ms = now_rel;
+          }
+        }
+        rs.cal.delete_confirm_open = false;
+        rs.cal.drilldown = CalDrilldown::NONE;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (rs.cal.drilldown == CalDrilldown::DETAIL) {
+      if (wid == WidgetId::CAL_DELETE_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.cal.delete_confirm_open = true;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (rs.cal.drilldown == CalDrilldown::ADD_STEP1) {
+      if ((wid == WidgetId::CAL_ADD_TITLE_MIC || wid == WidgetId::CAL_ADD_LOC_MIC) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const uint8_t target_f = (wid == WidgetId::CAL_ADD_TITLE_MIC) ? 1U : 2U;
+        if (cal_dictation_active(rs)) {
+          touch_detail::stop_calendar_dictation_if_active(rs, rt, now_rel, "Cancelled");
+        } else {
+          start_calendar_dictation(target_f, now_rel, rs);
+          latter_runtime().start_dictation(DictationTarget::Calendar);
+        }
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::CAL_ADD_TITLE_BTN || wid == WidgetId::CAL_ADD_LOC_BTN ||
+                  wid == WidgetId::CAL_ADD_CAL_BTN || wid == WidgetId::CAL_ADD_REPEAT_BTN ||
+                  wid == WidgetId::CAL_ADD_NEXT_BTN) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        touch_detail::stop_calendar_dictation_if_active(rs, rt, now_rel);
+        rs.cal.picker_page = 0;
+        if (wid == WidgetId::CAL_ADD_TITLE_BTN) rs.cal.drilldown = CalDrilldown::PICK_TITLE;
+        else if (wid == WidgetId::CAL_ADD_LOC_BTN) rs.cal.drilldown = CalDrilldown::PICK_LOCATION;
+        else if (wid == WidgetId::CAL_ADD_CAL_BTN) rs.cal.drilldown = CalDrilldown::PICK_CALENDAR;
+        else if (wid == WidgetId::CAL_ADD_REPEAT_BTN) rs.cal.drilldown = CalDrilldown::PICK_REPEAT;
+        else rs.cal.drilldown = CalDrilldown::ADD_STEP2;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (rs.cal.drilldown == CalDrilldown::ADD_STEP2) {
+      if (wid == WidgetId::CAL_ADD_ALLDAY_BTN &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        rs.cal.draft_all_day = !rs.cal.draft_all_day;
+        mark_dirty_full();
+        rt.schedule_disp();
+      } else if ((wid == WidgetId::CAL_ADD_START_BTN || wid == WidgetId::CAL_ADD_END_BTN) &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        rs.cal.draft_time_field = (wid == WidgetId::CAL_ADD_START_BTN) ? 0U : 1U;
+        rt.schedule_disp();
+      } else if (wid == WidgetId::CAL_ADD_SAVE_BTN &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        submit_calendar_draft_event(rs, now_rel);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (rs.cal.drilldown >= CalDrilldown::PICK_TITLE &&
+               rs.cal.drilldown <= CalDrilldown::PICK_REPEAT) {
+      if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        int total_opts = 10;
+        if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
+          total_opts = 1 + touch_detail::count_calendar_locations_catalog(calendar_state().locations_catalog, 15);
+        } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
+          total_opts = std::max(1, collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr));
+        } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT) {
+          total_opts = 7;
+        }
+        const int max_pg = std::max(0, (total_opts - 1) / 5);
+        rs.cal.picker_page = std::clamp(rs.cal.picker_page + ((wid == WidgetId::CHEVRON_UP) ? -1 : 1), 0, max_pg);
+        rt.schedule_disp();
+      } else if (wid >= WidgetId::CAL_PICKER_SLOT_BASE && wid < WidgetId::CAL_PICKER_SLOT_BASE + 5 &&
+                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        const int opt_idx = std::max(0, static_cast<int>(ev.param));
+        if (rs.cal.drilldown == CalDrilldown::PICK_TITLE && opt_idx < 10) {
+          rs.cal.draft_title = kCalTitlePresets[opt_idx];
+        } else if (rs.cal.drilldown == CalDrilldown::PICK_LOCATION) {
+          if (opt_idx == 0) {
+            rs.cal.draft_location.clear();
+          } else {
+            char loc_buf[128]{};
+            if (touch_detail::read_nth_calendar_location_catalog(
+                    calendar_state().locations_catalog, opt_idx - 1, loc_buf, sizeof(loc_buf), 15)) {
+              rs.cal.draft_location = loc_buf;
+            }
+          }
+        } else if (rs.cal.drilldown == CalDrilldown::PICK_CALENDAR) {
+          rs.cal.draft_cal_idx = static_cast<uint8_t>(opt_idx);
+        } else if (rs.cal.drilldown == CalDrilldown::PICK_REPEAT && opt_idx < 7) {
+          rs.cal.draft_rrule_idx = static_cast<uint8_t>(opt_idx);
+        }
+        rs.cal.drilldown = CalDrilldown::ADD_STEP1;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (wid >= WidgetId::MODE_BAR_SLOT_BASE &&
+               wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+               ev.hit != nullptr &&
+               static_cast<int>(ev.param) == std::clamp(rs.cal.subpage, 0, 3) &&
+               rs.cal.subpage != CalendarSubpage::OVERVIEW &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      rs.cal.selected_ymd = today_ymd;
+      rs.cal.day_page = 0;
+      rs.cal.week_page = 0;
+      touch_detail::ensure_calendar_window_for_ymd(today_ymd, prefs);
+      mark_dirty_full();
+      rt.schedule_disp();
+      return true;
+    } else if (touch_detail::handle_mode_bar_tap(
+                   wid, ev.hit, now_rel, PageId::CALENDAR, 4,
+                   std::clamp(rs.cal.subpage, 0, 3), nullptr, rt,
+                   [&](int target_sub) {
+                     rs.cal.subpage = target_sub;
+                     mark_dirty_full();
+                     rt.schedule_disp();
+                   })) {
+      return true;
+    } else if (wid == WidgetId::CAL_ADD_BTN &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (collect_writable_calendar_sources(calendar_state().calendars_meta, nullptr, nullptr) > 0) {
+        open_calendar_composer(rs, rt, today_ymd, now_rel);
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (wid == WidgetId::CAL_TODAY_BTN &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      rs.cal.selected_ymd = today_ymd;
+      rs.cal.day_page = 0;
+      rs.cal.week_page = 0;
+      touch_detail::ensure_calendar_window_for_ymd(today_ymd, prefs);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if ((wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+      const auto &ly = layout();
+      const int step_d = (wid == WidgetId::CHEVRON_UP) ? -1 : 1;
+      const int per_pg = ly.cal_events_per_page(
+          !ly.cal_wide_layout() && rs.cal.subpage == CalendarSubpage::WEEK);
+      const int now_min = (rt.time_valid && rt.time_hour >= 0) ? (rt.time_hour * 60 + rt.time_minute) : -1;
+      int idxs[kMaxCalendarWindowEvents]{};
+      if (rs.cal.subpage == CalendarSubpage::OVERVIEW) {
+        const uint8_t eff_days = (rs.nav.session_calendar_lookahead_days > 0U)
+                                     ? rs.nav.session_calendar_lookahead_days
+                                     : prefs.calendar_lookahead_days_val();
+        const int cnt = collect_calendar_overview_events(
+            today_ymd, now_min, eff_days, idxs, kMaxCalendarWindowEvents, store);
+        const int max_ev_pg = std::max(0, (std::max(1, cnt) - 1) / per_pg);
+        rs.cal.overview_page = std::clamp(rs.cal.overview_page + step_d, 0, max_ev_pg);
+        rt.schedule_disp();
+      } else if (rs.cal.subpage == CalendarSubpage::DAY) {
+        const int cnt = collect_calendar_day_events(
+            rs.cal.selected_ymd, idxs, kMaxCalendarWindowEvents, store);
+        const int max_ev_pg = std::max(0, (std::max(1, cnt) - 1) / per_pg);
+        rs.cal.day_page = std::clamp(rs.cal.day_page + step_d, 0, max_ev_pg);
+        rt.schedule_disp();
+      } else if (!ly.cal_wide_layout() && rs.cal.subpage == CalendarSubpage::WEEK) {
+        const int32_t ws = start_of_week_ymd(rs.cal.selected_ymd, prefs.calendar_week_start == 1U);
+        const int32_t we = add_days_ymd(ws, 6);
+        int wcnt = 0;
+        for (int i = 0; i < store.count && wcnt < kMaxCalendarWindowEvents; ++i) {
+          if (store.events[i].end_ymd >= ws && store.events[i].start_ymd <= we) wcnt++;
+        }
+        const int max_ev_pg = std::max(0, (std::max(1, wcnt) - 1) / per_pg);
+        rs.cal.week_page = std::clamp(rs.cal.week_page + step_d, 0, max_ev_pg);
+        rt.schedule_disp();
+      }
+    } else if (wid >= WidgetId::CAL_EVENT_BASE && wid < WidgetId::CAL_EVENT_BASE + 5 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int ev_idx = static_cast<int>(ev.param);
+      if (ev_idx >= 0 && ev_idx < store.count) {
+        rs.cal.selected_event_idx = ev_idx;
+        rs.cal.drilldown = CalDrilldown::DETAIL;
+        rs.cal.delete_confirm_open = false;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+    } else if (wid >= WidgetId::CAL_WEEK_DAY_BASE && wid < WidgetId::CAL_WEEK_DAY_BASE + 7 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const int32_t week_start = start_of_week_ymd(rs.cal.selected_ymd, prefs.calendar_week_start == 1U);
+      rs.cal.selected_ymd = add_days_ymd(week_start, std::clamp(static_cast<int>(ev.param), 0, 6));
+      rs.cal.subpage = CalendarSubpage::DAY;
+      rs.cal.day_page = 0;
+      touch_detail::ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (wid >= WidgetId::CAL_MONTH_CELL_BASE && wid < WidgetId::CAL_MONTH_CELL_BASE + 42 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      int sy = 2026, sm = 1, sd = 1;
+      (void)split_ymd(rs.cal.selected_ymd, sy, sm, sd);
+      const int32_t grid_start = start_of_week_ymd(make_ymd(sy, sm, 1), prefs.calendar_week_start == 1U);
+      rs.cal.selected_ymd = add_days_ymd(grid_start, std::clamp(static_cast<int>(ev.param), 0, 41));
+      rs.cal.subpage = CalendarSubpage::DAY;
+      rs.cal.day_page = 0;
+      touch_detail::ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+      mark_dirty_full();
+      rt.schedule_disp();
+    } else if (wid >= WidgetId::CAL_MONTH_WEEK_BASE && wid < WidgetId::CAL_MONTH_WEEK_BASE + 6 &&
+               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      int sy = 2026, sm = 1, sd = 1;
+      (void)split_ymd(rs.cal.selected_ymd, sy, sm, sd);
+      const int32_t grid_start = start_of_week_ymd(make_ymd(sy, sm, 1), prefs.calendar_week_start == 1U);
+      const int row = std::clamp(static_cast<int>(ev.param), 0, 5);
+      int32_t target_ymd = add_days_ymd(grid_start, row * 7);
+      for (int d = 0; d < 7; ++d) {
+        const int32_t cand = add_days_ymd(target_ymd, d);
+        int cy = 0, cm = 0, cd = 0;
+        if (split_ymd(cand, cy, cm, cd) && cy == sy && cm == sm) {
+          target_ymd = cand;
+          break;
+        }
+      }
+      rs.cal.selected_ymd = target_ymd;
+      rs.cal.subpage = CalendarSubpage::WEEK;
+      rs.cal.week_page = 0;
+      touch_detail::ensure_calendar_window_for_ymd(rs.cal.selected_ymd, prefs);
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+    return true;
   }
 
  private:

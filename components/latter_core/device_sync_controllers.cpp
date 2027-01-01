@@ -397,6 +397,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
     ui.record_ambient_frame_ms(0U);
   }
   if (want_ensure_anim) rt.ensure_ui_anim_poller();
+  va_asset_loader().sync(now_ms);
   if (did_mark_full) ui.mark_dirty_full();
   if (want_schedule_disp) {
     if (brightness_only_redraw && rs.nav.quick_actions_open) {

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace latter_core {
 
@@ -71,11 +72,29 @@ class JsonCursor {
   // Strict scalar readers.
   bool read_null() noexcept;
   bool read_bool(bool &out) noexcept;
-  bool read_i64(int64_t &out) noexcept;
   bool read_int(int &out) noexcept;
   bool read_u32(uint32_t &out) noexcept;
   bool read_float(float &out) noexcept;
   bool read_string(std::string &out);
+  template <typename StrT>
+    requires(!std::is_same_v<std::remove_cvref_t<StrT>, std::string> &&
+             requires(StrT &s, const char *p, size_t n) {
+               s.clear();
+               s.reserve(n);
+               s.assign(p, n);
+               s.append(p, n);
+             })
+  bool read_string(StrT &out) {
+    return read_string_sink_(
+        &out,
+        +[](void *ctx, const char *p, size_t n) { static_cast<StrT *>(ctx)->assign(p, n); },
+        +[](void *ctx, size_t cap) {
+          auto *s = static_cast<StrT *>(ctx);
+          s->clear();
+          s->reserve(cap);
+        },
+        +[](void *ctx, const char *p, size_t n) { static_cast<StrT *>(ctx)->append(p, n); });
+  }
   // Zero-copy fast path when string contains no backslash escapes; otherwise decodes into scratch.
   bool read_string_view(std::string_view &out, std::string &scratch);
   // Zero-allocation bounded UTF-8 safe decode directly into char[cap] (always NUL-terminated).
@@ -89,6 +108,25 @@ class JsonCursor {
   // Tolerant domain-parser helpers: accept null (returning fallback), string-encoded scalars,
   // or native JSON numbers/booleans, while rejecting malformed JSON or non-scalar containers.
   bool read_string_or_null(std::string &out);
+  template <typename StrT>
+    requires(!std::is_same_v<std::remove_cvref_t<StrT>, std::string> &&
+             requires(StrT &s, const char *p, size_t n) {
+               s.clear();
+               s.reserve(n);
+               s.assign(p, n);
+               s.append(p, n);
+             })
+  bool read_string_or_null(StrT &out) {
+    const JsonType t = peek_type();
+    if (t == JsonType::Null) {
+      out.clear();
+      return read_null();
+    }
+    if (t == JsonType::String) {
+      return read_string(out);
+    }
+    return fail();
+  }
   bool read_string_view_or_null(std::string_view &out, std::string &scratch);
   bool read_bounded_cstr_or_null(char *dst, size_t cap) noexcept;
   template <size_t N>
@@ -103,6 +141,35 @@ class JsonCursor {
   // Reads any JSON scalar (string, bool -> "1"/"0", number -> raw token, null -> "") into out_sv.
   bool read_scalar_as_sv(std::string_view &out, std::string &scratch);
   bool read_scalar_as_string(std::string &out);
+  template <typename StrT>
+    requires(!std::is_same_v<std::remove_cvref_t<StrT>, std::string> &&
+             requires(StrT &s, const char *p, size_t n) {
+               s.clear();
+               s.reserve(n);
+               s.assign(p, n);
+               s.append(p, n);
+             })
+  bool read_scalar_as_string(StrT &out) {
+    const JsonType t = peek_type();
+    if (t == JsonType::String) return read_string(out);
+    if (t == JsonType::Null) {
+      out.clear();
+      return read_null();
+    }
+    if (t == JsonType::Bool) {
+      bool b = false;
+      if (!read_bool(b)) return false;
+      out.assign(b ? "1" : "0", 1U);
+      return true;
+    }
+    if (t == JsonType::Number) {
+      std::string_view raw;
+      if (!scan_number_raw(raw)) return false;
+      out.assign(raw.data(), raw.size());
+      return true;
+    }
+    return fail();
+  }
 
   // Iterative (non-recursive) RFC 8259 value skipper (up to kMaxNestingDepth).
   bool skip_value() noexcept;
@@ -116,6 +183,10 @@ class JsonCursor {
   }
   bool scan_string_raw(size_t &content_start, size_t &content_end, bool &has_escape) noexcept;
   bool scan_number_raw(std::string_view &raw) noexcept;
+  bool read_string_sink_(void *ctx,
+                         void (*assign_fn)(void *, const char *, size_t),
+                         void (*prepare_fn)(void *, size_t),
+                         void (*append_fn)(void *, const char *, size_t));
   bool decode_escaped_string_to(size_t content_start, size_t content_end, std::string &out) noexcept;
   bool decode_escaped_string_bounded(size_t content_start, size_t content_end, char *dst, size_t cap) noexcept;
   static bool parse_hex4(std::string_view src, size_t at, uint32_t &out) noexcept;
@@ -160,10 +231,6 @@ class JsonWriter {
   void kv_bool(std::string_view k, bool b) {
     key(k);
     val_bool(b);
-  }
-  void kv_null(std::string_view k) {
-    key(k);
-    val_null();
   }
   void kv_raw(std::string_view k, std::string_view raw_json) {
     key(k);
