@@ -53,6 +53,8 @@ const SysPowerRowSpec &sys_power_row_spec(SysPowerRowId id) noexcept {
   return kSysPowerRows[0];
 }
 
+constexpr UiLayout kSysLayout = layout();
+
 }  // namespace
 
 int collect_system_dashboard_tiles(SysDashboardTileSpec out[kMaxSystemDashboardItems]) noexcept {
@@ -118,529 +120,635 @@ int collect_system_power_rows(SysPowerRowId out[6]) noexcept {
   return n;
 }
 
+namespace {
+
+inline void draw_sys_back(Rgb565Surface &it, const UiFrameContext &ctx) {
+  render_back_button(it, ctx.cx, ctx.font_small, kSysLayout.back_y, "< Back");
+}
+
+inline void draw_sys_cycle_card_y(Rgb565Surface &it, const UiFrameContext &ctx,
+                                  bool menu_scroll_active, int y_mid, const char *label,
+                                  int row_slot, int16_t param, bool enabled = true) {
+  const uint16_t wid = (!menu_scroll_active && enabled && row_slot >= 0)
+                           ? WidgetId::LIST_ROW
+                           : WidgetId::NONE;
+  ui::setting_cycle_row(it, ctx.cx, y_mid, kSysLayout.list_card_w, kSysLayout.list_h,
+                        label, enabled, ctx.font_small, ctx.col_white, ctx.col_slate,
+                        ctx.col_silver, wid, kHitTap, param, static_cast<int8_t>(row_slot));
+}
+
+inline void draw_sys_slider_card_y(Rgb565Surface &it, const UiFrameContext &ctx,
+                                   bool menu_scroll_active, int y_mid, const char *label,
+                                   int pct, int min_pct, int max_pct,
+                                   uint16_t wid, int16_t param, int row_slot) {
+  ui::slider_card_row(it, ctx.cx, y_mid, kSysLayout.list_card_w, kSysLayout.list_h,
+                      label, pct, min_pct, max_pct, true,
+                      ctx.theme_primary, kChromeCardBrdOn, ctx.font_small, ctx.col_white,
+                      (!menu_scroll_active && row_slot >= 0) ? wid : WidgetId::NONE,
+                      param, static_cast<int8_t>(row_slot));
+}
+
+inline void draw_sys_toggle_card_y(Rgb565Surface &it, const UiFrameContext &ctx,
+                                   bool menu_scroll_active, int y_mid, const char *label,
+                                   bool is_on, int row_slot, int16_t param) {
+  const uint16_t wid = (!menu_scroll_active && row_slot >= 0 && row_slot < kMaxListSlots)
+                           ? WidgetId::LIST_ROW
+                           : WidgetId::NONE;
+  ui::toggle_card_row(it, ctx.cx, y_mid, kSysLayout.list_card_w, kSysLayout.list_h,
+                      label, is_on, ctx.font_small, ctx.theme_primary,
+                      ctx.col_white, ctx.col_slate, wid, param, static_cast<int8_t>(row_slot));
+}
+
+inline void draw_sys_action_card_y(Rgb565Surface &it, const UiFrameContext &ctx,
+                                   bool menu_scroll_active, int y_mid, const char *label,
+                                   UiColor brd_c, uint16_t wid, int16_t param, int8_t slot_idx) {
+  ui::list_row(it, ctx.cx, y_mid, kSysLayout.list_card_w, kSysLayout.list_h,
+               label != nullptr ? label : "", nullptr,
+               kChromeGlassTint, brd_c, ctx.col_white, ctx.col_slate, ctx.font_small,
+               menu_scroll_active ? WidgetId::NONE : wid, kHitTap, param,
+               nullptr, nullptr, kPalSlate, slot_idx);
+}
+
+inline int compute_sys_scroll_offset(const DeviceRuntimeState &rs, uint32_t now_ms,
+                                     int cur_page, int step_rows) {
+  const int step_shift = step_rows * kSysLayout.list_stride;
+  const int from_off = std::max(0, cur_page - 1) * step_shift;
+  if (rs.nav.menu_scroll_active) {
+    const int to_off = std::max(0, rs.nav.menu_scroll_target_page - 1) * step_shift;
+    const int delta = to_off - from_off;
+    const int shift = menu_scroll_shift(std::abs(delta), now_ms);
+    return (delta >= 0) ? (from_off + shift) : (from_off - shift);
+  }
+  const int bounce_y = edge_bounce().offset_px(
+      PageId::SYSTEM, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
+  return from_off - bounce_y;
+}
+
+template <typename DrawRowFn>
+void render_sys_paged_list(Rgb565Surface &it, const UiFrameContext &ctx,
+                           const DeviceRuntimeState &rs, const char *title,
+                           int &page_ref, int row_cnt, DrawRowFn &&draw_row_fn) {
+  constexpr int per_pg = std::clamp(kSysLayout.list_rows, 4, kMaxListSlots);
+  constexpr int row_h = kSysLayout.list_h;
+  constexpr int row0_y = kSysLayout.list_row_y(0);
+  constexpr int row_s = kSysLayout.list_stride;
+  constexpr int row_last_y = kSysLayout.list_row_y(per_pg - 1);
+  constexpr int mask_top_h = std::max(kSysLayout.hdr_y + dp_px(18), row0_y - row_h / 2 - dp_px(4));
+  constexpr int mask_btm_y = std::min(kSysLayout.back_y - dp_px(16), row_last_y + row_h / 2 + dp_px(4));
+  constexpr int min_vis_y = mask_top_h - row_h / 2;
+  constexpr int max_vis_y = mask_btm_y + row_h / 2;
+
+  const bool menu_scroll_active = rs.nav.menu_scroll_active;
+  const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
+  const int clamped_pg = std::clamp(page_ref, 1, total_pages);
+  page_ref = clamped_pg;
+  const int current_offset = compute_sys_scroll_offset(rs, ctx.now_ms, clamped_pg, per_pg);
+  const int page_base = (clamped_pg - 1) * per_pg;
+  const int prev_clip_y0 = clip_y0();
+  const int prev_clip_y1 = clip_y1();
+  const int row_clip_y0 = menu_scroll_active ? std::max(prev_clip_y0, mask_top_h) : prev_clip_y0;
+  const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
+  if (row_clip_y0 <= row_clip_y1) {
+    if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
+    for (int i = 0; i < row_cnt; ++i) {
+      const int y = row0_y + i * row_s - current_offset;
+      if (y < min_vis_y || y > max_vis_y) continue;
+      const int row_slot =
+          (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
+      draw_row_fn(i, y, row_slot);
+    }
+    if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
+  }
+  render_page_header(it, ctx.cx, title, ctx.font_small);
+  draw_sys_back(it, ctx);
+  if (total_pages > 1) {
+    const int active_page =
+        menu_scroll_active ? std::clamp(rs.nav.menu_scroll_target_page, 1, total_pages) : clamped_pg;
+    render_vertical_page_pips(it, active_page > 1, active_page < total_pages,
+                              ctx.col_bg, ctx.col_silver);
+  }
+}
+
+LATTER_NOINLINE void render_system_dashboard_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                     DeviceRuntimeState &rs) {
+  const int cols = effective_tile_grid_cols();
+  const int rows = effective_tile_grid_rows();
+  const int per_page = std::max(1, cols * rows);
+  SysDashboardTileSpec tiles[kMaxSystemDashboardItems]{};
+  const int tile_cnt = collect_system_dashboard_tiles(tiles);
+  const int total_pages = std::max(1, (tile_cnt + per_page - 1) / per_page);
+  const int cur_pg = std::clamp(rs.nav.system_dashboard_page, 0, total_pages - 1);
+  rs.nav.system_dashboard_page = cur_pg;
+
+  ui::TileGridEntry entries[kMaxSystemDashboardItems]{};
+  for (int i = 0; i < tile_cnt; ++i) {
+    const int pg = i / per_page;
+    const int local = i % per_page;
+    ui::TileGridEntry &e = entries[i];
+    e.label = tiles[i].label;
+    e.accent_c = ctx.theme_primary;
+    e.text_c = ctx.col_white;
+    e.draw_icon_fn = draw_system_tile_icon;
+    e.icon_ctx = reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<uint8_t>(tiles[i].route)));
+    e.widget_param = static_cast<int16_t>(static_cast<uint8_t>(tiles[i].route));
+    e.col = static_cast<int8_t>(local % cols);
+    e.row = static_cast<int8_t>(local / cols);
+    e.visual_page = static_cast<int8_t>(pg);
+  }
+
+  ui::TileGridPageSpec spec{};
+  spec.page_id = PageId::SYSTEM;
+  spec.cur_page = cur_pg;
+  spec.total_pages = total_pages;
+  spec.page_title_upper = "SETTINGS";
+  spec.entries = entries;
+  spec.entry_count = tile_cnt;
+  ui::render_tile_grid_page(it, ctx, spec);
+}
+
+LATTER_NOINLINE void render_system_display_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                   DeviceRuntimeState &rs,
+                                                   const PersistedDevicePrefs &prefs) {
+  SysDisplayRowId d_rows[6]{};
+  const int row_cnt = collect_system_display_rows(prefs, d_rows);
+  const auto bri = resolve_active_brightness_target(
+      prefs, weather_state().sun_state, ctx.now.is_valid(),
+      ctx.now.is_valid() ? ctx.now.hour : 12,
+      area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  char buf[64];
+  render_sys_paged_list(it, ctx, rs, "DISPLAY", rs.nav.display_menu_page, row_cnt,
+                        [&](int i, int y, int row_slot) {
+    const SysDisplayRowId rid = d_rows[i];
+    const int16_t rparam = static_cast<int16_t>(rid);
+    switch (rid) {
+      case SysDisplayRowId::AUTO_BRIGHT: {
+        const std::string_view ab_opt(pref_auto_brightness_mode_cstr(prefs));
+        const char *ab_s = (ab_opt == "sun_synchronized") ? "Sun"
+                           : ((ab_opt == "time_schedule") ? "Sched"
+                           : ((ab_opt == "ambient_light") ? "Ambient" : "Off"));
+        std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      }
+      case SysDisplayRowId::BRIGHTNESS:
+        std::snprintf(buf, sizeof(buf),
+                      (bri.kind == ActiveBrightnessTargetKind::BEDTIME) ? "Bedtime Bri: %d%%" : "Brightness: %d%%",
+                      static_cast<int>(bri.pct));
+        draw_sys_slider_card_y(it, ctx, scroll_active, y, buf, static_cast<int>(bri.pct), 1, 100,
+                               WidgetId::SYS_BRI_SLIDER, static_cast<int16_t>(bri.kind), row_slot);
+        break;
+      case SysDisplayRowId::COLOR: {
+        std::snprintf(buf, sizeof(buf), "Color: %s",
+                      pref_option_label_cstr(PrefKey::ACCENT_COLOR, pref_accent_color_cstr(prefs)));
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        constexpr int swatch_x = kSysLayout.sys_color_swatch_x();
+        constexpr int sw_r = dp_px(9);
+        fast_filled_circle(it, swatch_x, y, sw_r, ctx.theme_primary);
+        fast_circle(it, swatch_x, y, sw_r, ctx.col_white);
+        if (!scroll_active && row_slot >= 0) {
+          frame_hits().add_circle(swatch_x, y, sw_r + dp_px(8),
+                                  WidgetId::SWATCH_BTN, kHitTap, 0, 0, 0);
+        }
+        break;
+      }
+      case SysDisplayRowId::GLASS_STYLE:
+        std::snprintf(buf, sizeof(buf), "Glass Style: %s",
+                      pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs)));
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      case SysDisplayRowId::SAVER_MODE: {
+        const std::string_view sm_opt(pref_screensaver_mode_cstr(prefs));
+        const char *short_m = (sm_opt == "docked_only")
+                                  ? "Docked"
+                                  : pref_option_label_cstr(PrefKey::SCREENSAVER_MODE,
+                                                           pref_screensaver_mode_cstr(prefs));
+        std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      }
+      case SysDisplayRowId::SAVER_STYLE: {
+        const char *ss_cstr = effective_screensaver_style_cstr(prefs, rs, ctx.now_ms);
+        const std::string_view ss_opt(ss_cstr);
+        const char *short_s = pref_option_label_cstr(PrefKey::SCREENSAVER_STYLE, ss_cstr);
+        static constexpr std::pair<std::string_view, const char *> kSaverShort[] = {
+            {"clock_face", "Clock"}, {"photo_frame", "Photo"}, {"camera_view", "Camera"},
+            {"digital_rain", "Matrix"}, {"bioluminescent_reef", "Reef"}, {"orbital_orrery", "Orrery"},
+            {"prism_silk", "Silk"}, {"rain_on_glass", "Glass"},
+        };
+        for (const auto &kv : kSaverShort) {
+          if (ss_opt == kv.first) {
+            short_s = kv.second;
+            break;
+          }
+        }
+        std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      }
+    }
+  });
+}
+
+LATTER_NOINLINE void render_system_interface_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                     DeviceRuntimeState &rs,
+                                                     const PersistedDevicePrefs &prefs) {
+  SysInterfaceRowId i_rows[5]{};
+  const int row_cnt = collect_system_interface_rows(i_rows);
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  char buf[64];
+  render_sys_paged_list(it, ctx, rs, "INTERFACE", rs.nav.interface_menu_page, row_cnt,
+                        [&](int i, int y, int row_slot) {
+    const SysInterfaceRowId rid = i_rows[i];
+    const int16_t rparam = static_cast<int16_t>(rid);
+    switch (rid) {
+      case SysInterfaceRowId::FORMAT:
+        std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h() ? "24-Hour" : "12-Hour");
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      case SysInterfaceRowId::CLOCK_FACE: {
+        const char *face_lbl = "Minimal";
+        static constexpr std::pair<std::string_view, const char *> kFaceShort[] = {
+            {"split_flap", "Flap"}, {"hybrid_ring", "Hybrid"}, {"chronograph", "Chrono"},
+            {"poster_stack", "Poster"}, {"nixie_tube", "Nixie"}, {"word_clock", "Words"},
+            {"live_weather", "Weather"},
+        };
+        for (const auto &kv : kFaceShort) {
+          if (ctx.clock_face_style_opt == kv.first) {
+            face_lbl = kv.second;
+            break;
+          }
+        }
+        std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      }
+      case SysInterfaceRowId::WEATHER_SKY:
+        draw_sys_toggle_card_y(it, ctx, scroll_active, y, "Weather Sky",
+                               ctx.home_weather_bg, row_slot, rparam);
+        break;
+      case SysInterfaceRowId::MUSIC_AUTO_OPEN:
+        std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s",
+                      pref_option_label_cstr(PrefKey::MUSIC_AUTO_OPEN, pref_music_auto_open_cstr(prefs)));
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
+        const bool is_more = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+        std::snprintf(buf, sizeof(buf), "Menu Bar: %s", is_more ? "More" : "Scroll");
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
+      }
+    }
+  });
+}
+
+LATTER_NOINLINE void render_system_audio_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                 const DeviceRuntimeState &rs,
+                                                 const PersistedDevicePrefs &prefs) {
+  render_page_header(it, ctx.cx, "AUDIO", ctx.font_small);
+  SysAudioRowId a_rows[4]{};
+  const int row_cnt = collect_system_audio_rows(a_rows);
+  const char *ww_mode_cstr = pref_wake_word_mode_cstr(prefs);
+  const bool ww_en = (std::string_view(ww_mode_cstr) != "disabled");
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  char buf[64];
+  for (int i = 0; i < row_cnt; ++i) {
+    const int y = kSysLayout.list_row_y(i);
+    const SysAudioRowId rid = a_rows[i];
+    const int16_t rparam = static_cast<int16_t>(rid);
+    switch (rid) {
+      case SysAudioRowId::WAKE_MODE:
+        std::snprintf(buf, sizeof(buf), "Wake Mode: %s",
+                      pref_option_label_cstr(PrefKey::WAKE_WORD_MODE, ww_mode_cstr));
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, i, rparam);
+        break;
+      case SysAudioRowId::WAKE_WORD:
+        std::snprintf(buf, sizeof(buf), "Wake Word: %s", ctx.primary_wake_word.c_str());
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, i, rparam, ww_en);
+        break;
+      case SysAudioRowId::ALERT_VOL: {
+        const int av = std::clamp<int>(prefs.alert_volume, 20, 100);
+        std::snprintf(buf, sizeof(buf), "Alert Vol: %d%%", av);
+        draw_sys_slider_card_y(it, ctx, scroll_active, y, buf, av, 20, 100,
+                               WidgetId::SYS_ALERT_VOL_SLIDER, 0, i);
+        break;
+      }
+      case SysAudioRowId::WAKE_SCREEN:
+        draw_sys_toggle_card_y(it, ctx, scroll_active, y, "Wake Screen",
+                               prefs.wake_screen_on_assist, i, rparam);
+        break;
+    }
+  }
+  draw_sys_back(it, ctx);
+}
+
+LATTER_NOINLINE void render_system_power_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                 DeviceRuntimeState &rs,
+                                                 const PersistedDevicePrefs &prefs) {
+  SysPowerRowId p_rows[6]{};
+  const int row_cnt = collect_system_power_rows(p_rows);
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  char buf[64];
+  render_sys_paged_list(it, ctx, rs, "POWER", rs.nav.power_menu_page, row_cnt,
+                        [&](int i, int y, int row_slot) {
+    const SysPowerRowSpec &row = sys_power_row_spec(p_rows[i]);
+    const char *val = row.value_fn(prefs);
+    if (row.id == SysPowerRowId::BEDTIME_SCREEN) {
+      val = (std::string_view(val) == "ambient_clock") ? "Clock" : "Off";
+    } else {
+      val = pref_option_label_cstr(row.pk, val);
+    }
+    std::snprintf(buf, sizeof(buf), "%s: %s", row.label, val);
+    draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, static_cast<int16_t>(row.id));
+  });
+}
+
+LATTER_NOINLINE void render_system_presence_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                    const DeviceRuntimeState &rs,
+                                                    const PersistedDevicePrefs &prefs) {
+  render_page_header(it, ctx.cx, "PRESENCE", ctx.font_small);
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  draw_sys_toggle_card_y(it, ctx, scroll_active, kSysLayout.list_row_y(0),
+                         "BLE Tracking", ctx.ble_active, 0, 0);
+#if LATTER_HAS_BATTERY
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "Beacon Mode: %s",
+                pref_option_label_cstr(PrefKey::BLE_BEACON_MODE, pref_ble_beacon_mode_cstr(prefs)));
+  draw_sys_cycle_card_y(it, ctx, scroll_active, kSysLayout.list_row_y(1),
+                        buf, 1, 1, ctx.ble_active);
+#else
+  (void)prefs;
+#endif
+  draw_sys_back(it, ctx);
+}
+
+LATTER_NOINLINE void render_system_actions_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                   const DeviceRuntimeState &rs) {
+  render_page_header(it, ctx.cx, "SYSTEM", ctx.font_small);
+  const bool scroll_active = rs.nav.menu_scroll_active;
+  draw_sys_action_card_y(it, ctx, scroll_active, kSysLayout.list_row_y(0),
+                         "Device Info >", kChromeCardBrdOn, WidgetId::LIST_ROW, 0, 0);
+  draw_sys_action_card_y(it, ctx, scroll_active, kSysLayout.list_row_y(1),
+                         "Software Update >", kChromeCardBrdOn, WidgetId::LIST_ROW, 1, 1);
+  draw_sys_action_card_y(it, ctx, scroll_active, kSysLayout.list_row_y(2),
+                         "Restart Device", ctx.col_red, WidgetId::SYS_SECONDARY_BTN, 2, 2);
+  draw_sys_back(it, ctx);
+}
+
+LATTER_NOINLINE void render_system_confirm_restart_subpage(Rgb565Surface &it,
+                                                           const UiFrameContext &ctx) {
+  ui::confirm_modal(it, ctx.cx, "RESTART DEVICE?", "Reboot firmware now", "",
+                    "Cancel", "Restart", ctx.col_red, ui::chrome_danger_bg(),
+                    ctx.font_small, ctx.font_small, ctx.col_white, ctx.col_slate);
+}
+
+LATTER_NOINLINE void render_system_update_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                  const DeviceRuntimeState &rs,
+                                                  const char *version_str) {
+  const int cx = ctx.cx;
+  const UiFontView font_small = ctx.font_small;
+  render_page_header(it, cx, "UPDATE", font_small);
+  constexpr ContentBand band = kSysLayout.content_band(false, false, true);
+  constexpr int cta_h = action_pill_std_h(kUiScaleMilli);
+  constexpr int line_h = std::max(dp_px(20), kAutoFonts.small);
+  constexpr VStackItem items[4] = {
+      {line_h, 0, -1},
+      {line_h, dp_px(kGapTightDp), dp_px(4)},
+      {line_h, dp_px(kGapRelatedDp), dp_px(4)},
+      {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
+  };
+  constexpr VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+  constexpr int y_inst = vs.cy[0];
+  constexpr int y_avail = vs.cy[1];
+  constexpr int y_summ = vs.cy[2];
+  constexpr int y_cta = vs.cy[3];
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "Installed: v%s", version_str);
+  ui::shadow_print(it, cx, y_inst, font_small, ctx.col_slate, TextAlign::CENTER, buf);
+
+  const bool has_update = is_newer_semver(ctx.fw_latest_ver.sv(), version_str);
+
+  constexpr int max_cta_w = std::min(
+      {kSysLayout.max_content_w(), kSysLayout.list_card_w, kSysLayout.band_safe_span(y_cta, cta_h, dp_px(18))});
+  std::string summ = "Firmware is up to date";
+  const char *cta_lbl = "Update Now";
+  UiColor summ_col = ctx.col_white;
+  UiColor cta_brd = ctx.theme_primary;
+  if (has_update) {
+    if (ctx.fw_latest_ver.empty()) {
+      std::snprintf(buf, sizeof(buf), "Update available");
+    } else {
+      std::snprintf(buf, sizeof(buf), "Available: v%s", ctx.fw_latest_ver.c_str());
+    }
+    summ = ctx.fw_release_summary.str();
+    if (summ.empty() || summ == "unavailable" || summ == "unknown") {
+      summ = "Firmware update ready.";
+    }
+  } else {
+    std::snprintf(buf, sizeof(buf), "Latest: v%s", version_str);
+    cta_lbl = "Check for Updates";
+    summ_col = ctx.col_slate;
+    if (rs.nav.update_check_state == 1) {
+      summ = "Checking Home Assistant...";
+      cta_lbl = "Checking...";
+      summ_col = ctx.col_silver;
+    } else if (rs.nav.update_check_state == 2) {
+      summ = "No updates available";
+      cta_lbl = "Up to date";
+      cta_brd = kChromeCardBrdOn;
+    }
+  }
+  ui::shadow_print(it, cx, y_avail, font_small, ctx.col_silver, TextAlign::CENTER, buf);
+  constexpr int summ_max_w = std::min(kSysLayout.max_content_w(), kSysLayout.safe_span(y_summ, dp_px(20)));
+  summ = fit_text_to_width_font(summ, summ_max_w, font_small);
+  ui::shadow_print(it, cx, y_summ, font_small, summ_col, TextAlign::CENTER, summ.c_str());
+  const int cta_w = ui::action_pill_fit_w(cta_lbl, font_small, max_cta_w);
+  ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
+                           cta_brd, ui::chrome_card_bg_off(), cta_lbl, ctx.col_white,
+                           font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
+  draw_sys_back(it, ctx);
+}
+
+LATTER_NOINLINE void render_system_confirm_update_subpage(Rgb565Surface &it,
+                                                          const UiFrameContext &ctx) {
+  ui::confirm_modal(it, ctx.cx, "INSTALL UPDATE?", "Download & flash firmware", "Keep device powered on",
+                    "Cancel", "Install", ctx.theme_primary, ui::chrome_card_bg_off(),
+                    ctx.font_small, ctx.font_small, ctx.col_white, ctx.col_silver);
+}
+
+LATTER_NOINLINE void draw_sys_info_row(Rgb565Surface &it, const UiFrameContext &ctx,
+                                       int info_x, int info_right, int start_y, int row_step,
+                                       int row_idx, const char *lbl, const char *val,
+                                       UiColor val_col) {
+  const int ey = start_y + row_idx * row_step;
+  const int row_safe_right =
+      std::min(info_right, ctx.cx + kSysLayout.safe_span(ey + row_step / 2, dp_px(14)) / 2);
+  int w_lbl = 0, x_off = 0, base = 0, th = 0;
+  ctx.font_small->measure(lbl, &w_lbl, &x_off, &base, &th);
+  const int val_x = info_x + w_lbl + dp_px(8);
+  const int max_val_w = std::max(dp_px(60), row_safe_right - val_x);
+  const std::string fit_val =
+      fit_text_to_width_font(val != nullptr ? val : "", max_val_w, ctx.font_small);
+  ui::shadow_print(it, info_x, ey, ctx.font_small, ctx.col_white, TextAlign::TOP_LEFT, lbl);
+  ui::shadow_print(it, val_x, ey, ctx.font_small, val_col, TextAlign::TOP_LEFT, fit_val.c_str());
+}
+
+LATTER_NOINLINE void render_system_info_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                const DeviceRuntimeState &rs,
+                                                const PersistedDevicePrefs &prefs,
+                                                const char *version_str) {
+  // D-048 / D-070: Passive read-only telemetry renders cleanly on canvas with shadow (ZERO passive glass card!).
+  render_page_header(it, ctx.cx, "DEVICE INFO", ctx.font_small);
+  const bool studio_only = (prefs.settings_access_policy_enum() == SettingsAccessPolicy::StudioOnly);
+  constexpr int info_x = kSysLayout.sys_info_x();
+  constexpr int info_right = SCREEN_W - info_x;
+  constexpr int info_top = kSysLayout.hdr_y + dp_px(32);
+  const int info_bot = kSysLayout.back_y - dp_px(studio_only ? 46 : 30);
+  const int row_step = safe_clamp((info_bot - info_top) / 8, dp_px(20), dp_px(34));
+  const int start_y = info_top + std::max(0, (info_bot - info_top - row_step * 8) / 2);
+
+  char buf[64];
+  const bool has_update = is_newer_semver(ctx.fw_latest_ver.sv(), version_str);
+  if (has_update) {
+    std::snprintf(buf, sizeof(buf), "v%s (Update: v%s)", version_str, ctx.fw_latest_ver.c_str());
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 0, "Version:", buf, ctx.col_gold);
+  } else {
+    std::snprintf(buf, sizeof(buf), "v%s (Up to date)", version_str);
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 0, "Version:", buf, ctx.col_slate);
+  }
+
+  const uint32_t up_sec = ctx.now_ms / 1000U;
+  const uint32_t up_d = up_sec / 86400U;
+  const uint32_t up_h = (up_sec % 86400U) / 3600U;
+  const uint32_t up_m = (up_sec % 3600U) / 60U;
+  std::snprintf(buf, sizeof(buf), "%lud %02luh %02lum",
+                static_cast<unsigned long>(up_d),
+                static_cast<unsigned long>(up_h),
+                static_cast<unsigned long>(up_m));
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 1, "Uptime:", buf, ctx.col_slate);
+
+  if (!latter_site_id().empty() && latter_site_id() != "primary") {
+    std::snprintf(buf, sizeof(buf), "Site: %s", latter_site_id().c_str());
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 2, "Latter:", buf, ctx.col_silver);
+  } else {
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 2,
+                      "Home Assistant:", ctx.now.is_valid() ? "Connected" : "Syncing...", ctx.col_slate);
+  }
+
+  if (std::isnan(ctx.wifi_rssi)) {
+    std::snprintf(buf, sizeof(buf), "%s dBm  •  BLE: %s", kUnknownGlyph, ctx.ble_active ? "Active" : "Off");
+  } else {
+    std::snprintf(buf, sizeof(buf), "%.0f dBm  •  BLE: %s", ctx.wifi_rssi, ctx.ble_active ? "Active" : "Off");
+  }
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 3, "Wi-Fi:", buf, ctx.col_slate);
+
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 4,
+                    "IP:", ctx.ip_addr.empty() ? "Connecting..." : ctx.ip_addr.c_str(), ctx.col_slate);
+
+  std::string area_str = latter_area_label().empty() ? std::string(kUnknownGlyph) : latter_area_label();
+  if (!latter_ble_proxy().empty()) {
+    area_str.append(" (");
+    area_str.append(latter_ble_proxy());
+    area_str.push_back(')');
+  }
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 5, "Area:", area_str.c_str(), ctx.col_slate);
+
+#if LATTER_HAS_BATTERY
+  if (std::isnan(rs.hw_batt_level) || std::isnan(rs.hw_batt_voltage)) {
+    std::snprintf(buf, sizeof(buf), "%s", kUnknownGlyph);
+  } else {
+    std::snprintf(buf, sizeof(buf), "%.0f%% (%.2fV)%s",
+                  rs.hw_batt_level, rs.hw_batt_voltage, rs.hw_batt_charging ? " • Chg" : "");
+  }
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 6, "Battery:", buf, ctx.col_slate);
+#else
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 6, "Power:", "Plugged in", ctx.col_slate);
+#endif
+
+  if (std::isnan(rs.hw_imu_temp)) {
+    std::snprintf(buf, sizeof(buf), "%s • %dKB", kUnknownGlyph, ctx.free_heap_kb);
+  } else {
+    const float temp_c = rs.hw_imu_temp;
+    const float temp_f = temp_c * 1.8f + 32.0f;
+    std::snprintf(buf, sizeof(buf), "%.1fC (%.1fF) • %dKB", temp_c, temp_f, ctx.free_heap_kb);
+  }
+  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 7, "HW / RAM:", buf, ctx.col_slate);
+
+  if (studio_only) {
+    const UiFontView foot_font = (ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small;
+    ui::shadow_print(it, ctx.cx, kSysLayout.back_y - dp_px(24), foot_font, ctx.col_slate,
+                     TextAlign::CENTER, "Settings managed in Studio");
+  }
+
+  draw_sys_back(it, ctx);
+}
+
+LATTER_NOINLINE void render_system_color_wheel_subpage(Rgb565Surface &it,
+                                                       const UiFrameContext &ctx) {
+  constexpr ui::ColorWheelGeom wheel_geom = ui::system_color_wheel_geom();
+  ui::hsv_color_wheel(it, wheel_geom, color_wheel_hue_deg(), color_wheel_sat(),
+                      ctx.col_bg, ctx.col_white, WidgetId::COLOR_WHEEL_RING);
+  constexpr int save_h = action_pill_std_h(kUiScaleMilli);
+  constexpr int save_y = kSysLayout.back_y - dp_px(26) - save_h / 2;
+  constexpr int save_max_w =
+      std::min(kSysLayout.max_content_w(), kSysLayout.band_safe_span(save_y, save_h, dp_px(18)));
+  const int save_w = ui::action_pill_fit_w("Save Custom Color", ctx.font_small, save_max_w);
+  ui::action_pill_centered(it, ctx.cx, save_w, save_y, save_h,
+                           ctx.theme_primary, ui::chrome_card_bg_off(), "Save Custom Color",
+                           ctx.col_white, ctx.font_small, WidgetId::COLOR_WHEEL_SAVE, kHitTap);
+  draw_sys_back(it, ctx);
+}
+
+}  // namespace
+
 void render_system_page(Rgb565Surface &it, const UiFrameContext &ctx) {
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
-  const auto &ac = area_ctx_state();
 
   if (!frame_base_state().painted) {
     ui::render_non_art_backdrop(it, ctx);
   }
 
-  const int cx = ctx.cx;
-  const uint32_t now_ms = ctx.now_ms;
   const char *version_str = (ctx.fw_version != nullptr) ? ctx.fw_version : "0.0.0";
-  const int system_menu_mode = rs.nav.system_menu_mode;
-  const int system_dashboard_page = rs.nav.system_dashboard_page;
-  const bool menu_scroll_active = rs.nav.menu_scroll_active;
-  const int menu_scroll_target_page = rs.nav.menu_scroll_target_page;
-
-  const UiFontView font_small = ctx.font_small;
-  const UiColor theme_primary = ctx.theme_primary;
-  const UiColor col_silver = ctx.col_silver;
-  const UiColor col_bg = ctx.col_bg;
-  const UiColor col_white = ctx.col_white;
-  const UiColor col_slate = ctx.col_slate;
-  const UiColor col_gold = ctx.col_gold;
-  const UiColor col_red = ctx.col_red;
-
-  const UiColor card_bg_on = kChromeGlassTint;
-  const UiColor card_brd_on = kChromeCardBrdOn;
-
-  const auto &ly = layout();
-  const int row_w = ly.list_card_w;
-  const int row_h = ly.list_h;
-  const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
-
-  auto draw_back = [&]() {
-    render_back_button(it, cx, font_small, ly.back_y, "< Back");
-  };
-
-  auto draw_cycle_card_y = [&](int y_mid, const char *label, int row_slot,
-                               int16_t param, bool enabled = true) {
-    const uint16_t wid = (!menu_scroll_active && enabled && row_slot >= 0)
-                             ? WidgetId::LIST_ROW
-                             : WidgetId::NONE;
-    ui::setting_cycle_row(it, cx, y_mid, row_w, row_h, label, enabled,
-                          font_small, col_white, col_slate, col_silver,
-                          wid, kHitTap, param, static_cast<int8_t>(row_slot));
-  };
-
-  auto draw_slider_card_y = [&](int y_mid, const char *label, int pct, int min_pct, int max_pct,
-                                uint16_t wid, int16_t param, int row_slot) {
-    ui::slider_card_row(it, cx, y_mid, row_w, row_h, label, pct, min_pct, max_pct, true,
-                        theme_primary, card_brd_on, font_small, col_white,
-                        (!menu_scroll_active && row_slot >= 0) ? wid : WidgetId::NONE,
-                        param, static_cast<int8_t>(row_slot));
-  };
-
-  auto draw_toggle_card_y = [&](int y_mid, const char *label, bool is_on, int row_slot, int16_t param) {
-    const uint16_t wid = (!menu_scroll_active && row_slot >= 0 && row_slot < kMaxListSlots)
-                             ? WidgetId::LIST_ROW
-                             : WidgetId::NONE;
-    ui::toggle_card_row(it, cx, y_mid, row_w, row_h, label, is_on, font_small,
-                        theme_primary, col_white, col_slate,
-                        wid, param, static_cast<int8_t>(row_slot));
-  };
-
-  auto draw_action_card_y = [&](int y_mid, const char *label, UiColor brd_c,
-                                uint16_t wid, int16_t param, int8_t slot_idx) {
-    ui::list_row(it, cx, y_mid, row_w, row_h, label != nullptr ? label : "", nullptr,
-                 card_bg_on, brd_c, col_white, col_slate, font_small,
-                 menu_scroll_active ? WidgetId::NONE : wid, kHitTap, param,
-                 nullptr, nullptr, kPalSlate, slot_idx);
-  };
-
-  const int row0_y = ly.list_row_y(0);
-  const int row_s = ly.list_stride;
-  const int row_last_y = ly.list_row_y(per_pg - 1);
-  const int mask_top_h = std::max(ly.hdr_y + dp_px(18), row0_y - row_h / 2 - dp_px(4));
-  const int mask_btm_y = std::min(ly.back_y - dp_px(16), row_last_y + row_h / 2 + dp_px(4));
-  const int min_vis_y = mask_top_h - row_h / 2;
-  const int max_vis_y = mask_btm_y + row_h / 2;
-
-  auto compute_scroll_offset = [&](int cur_page, int step_rows) -> int {
-    const int step_shift = step_rows * row_s;
-    const int from_off = std::max(0, cur_page - 1) * step_shift;
-    if (menu_scroll_active) {
-      const int to_off = std::max(0, menu_scroll_target_page - 1) * step_shift;
-      const int delta = to_off - from_off;
-      const int shift = menu_scroll_shift(std::abs(delta), now_ms);
-      return (delta >= 0) ? (from_off + shift) : (from_off - shift);
-    }
-    const int bounce_y = edge_bounce().offset_px(
-        PageId::SYSTEM, GestureAxisLock::Vertical, now_ms, LATTER_PANEL_PPI);
-    return from_off - bounce_y;
-  };
-
-  auto render_paged_list = [&](const char *title, int &page_ref, int row_cnt, auto &&draw_row_fn) {
-    const int total_pages = std::max(1, (row_cnt + per_pg - 1) / per_pg);
-    const int clamped_pg = std::clamp(page_ref, 1, total_pages);
-    page_ref = clamped_pg;
-    const int current_offset = compute_scroll_offset(clamped_pg, per_pg);
-    const int page_base = (clamped_pg - 1) * per_pg;
-    const int prev_clip_y0 = clip_y0();
-    const int prev_clip_y1 = clip_y1();
-    const int row_clip_y0 = menu_scroll_active ? std::max(prev_clip_y0, mask_top_h) : prev_clip_y0;
-    const int row_clip_y1 = menu_scroll_active ? std::min(prev_clip_y1, mask_btm_y - 1) : prev_clip_y1;
-    if (row_clip_y0 <= row_clip_y1) {
-      if (menu_scroll_active) set_clip_y_band(row_clip_y0, row_clip_y1);
-      for (int i = 0; i < row_cnt; ++i) {
-        const int y = row0_y + i * row_s - current_offset;
-        if (y < min_vis_y || y > max_vis_y) continue;
-        const int row_slot =
-            (!menu_scroll_active && i >= page_base && i < page_base + per_pg) ? (i - page_base) : -1;
-        draw_row_fn(i, y, row_slot);
-      }
-      if (menu_scroll_active) set_clip_y_band(prev_clip_y0, prev_clip_y1);
-    }
-    render_page_header(it, cx, title, font_small);
-    draw_back();
-    if (total_pages > 1) {
-      const int active_page =
-          menu_scroll_active ? std::clamp(menu_scroll_target_page, 1, total_pages) : clamped_pg;
-      render_vertical_page_pips(it, active_page > 1, active_page < total_pages, col_bg, col_silver);
-    }
-  };
-
-  char buf[64];
-
-  if (system_menu_mode == SystemMenuMode::DASHBOARD) {
-    const int cols = effective_tile_grid_cols();
-    const int rows = effective_tile_grid_rows();
-    const int per_page = std::max(1, cols * rows);
-    SysDashboardTileSpec tiles[kMaxSystemDashboardItems]{};
-    const int tile_cnt = collect_system_dashboard_tiles(tiles);
-    const int total_pages = std::max(1, (tile_cnt + per_page - 1) / per_page);
-    const int cur_pg = std::clamp(system_dashboard_page, 0, total_pages - 1);
-    rs.nav.system_dashboard_page = cur_pg;
-
-    ui::TileGridEntry entries[kMaxSystemDashboardItems]{};
-    for (int i = 0; i < tile_cnt; ++i) {
-      const int pg = i / per_page;
-      const int local = i % per_page;
-      ui::TileGridEntry e{};
-      e.label = tiles[i].label;
-      e.accent_c = theme_primary;
-      e.text_c = col_white;
-      e.draw_icon_fn = draw_system_tile_icon;
-      e.icon_ctx = reinterpret_cast<void *>(static_cast<uintptr_t>(static_cast<uint8_t>(tiles[i].route)));
-      e.widget_param = static_cast<int16_t>(static_cast<uint8_t>(tiles[i].route));
-      e.col = static_cast<int8_t>(local % cols);
-      e.row = static_cast<int8_t>(local / cols);
-      e.visual_page = static_cast<int8_t>(pg);
-      entries[i] = e;
-    }
-
-    ui::TileGridPageSpec spec{};
-    spec.page_id = PageId::SYSTEM;
-    spec.cur_page = cur_pg;
-    spec.total_pages = total_pages;
-    spec.page_title_upper = "SETTINGS";
-    spec.entries = entries;
-    spec.entry_count = tile_cnt;
-    ui::render_tile_grid_page(it, ctx, spec);
-
-  } else if (system_menu_mode == SystemMenuMode::DISPLAY) {
-    SysDisplayRowId d_rows[6]{};
-    const int row_cnt = collect_system_display_rows(prefs, d_rows);
-    const auto bri = resolve_active_brightness_target(
-        prefs, weather_state().sun_state, ctx.now.is_valid(),
-        ctx.now.is_valid() ? ctx.now.hour : 12,
-        ac.area_ambient_pct, rs.nav.ambient_bri_override_pct);
-    render_paged_list("DISPLAY", rs.nav.display_menu_page, row_cnt, [&](int i, int y, int row_slot) {
-      const SysDisplayRowId rid = d_rows[i];
-      const int16_t rparam = static_cast<int16_t>(rid);
-      switch (rid) {
-        case SysDisplayRowId::AUTO_BRIGHT: {
-          const std::string_view ab_opt(pref_auto_brightness_mode_cstr(prefs));
-          const char *ab_s = (ab_opt == "sun_synchronized") ? "Sun"
-                             : ((ab_opt == "time_schedule") ? "Sched"
-                             : ((ab_opt == "ambient_light") ? "Ambient" : "Off"));
-          std::snprintf(buf, sizeof(buf), "Auto Bright: %s", ab_s);
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        }
-        case SysDisplayRowId::BRIGHTNESS:
-          std::snprintf(buf, sizeof(buf),
-                        (bri.kind == ActiveBrightnessTargetKind::BEDTIME) ? "Bedtime Bri: %d%%" : "Brightness: %d%%",
-                        static_cast<int>(bri.pct));
-          draw_slider_card_y(y, buf, static_cast<int>(bri.pct), 1, 100,
-                             WidgetId::SYS_BRI_SLIDER, static_cast<int16_t>(bri.kind), row_slot);
-          break;
-        case SysDisplayRowId::COLOR: {
-          std::snprintf(buf, sizeof(buf), "Color: %s",
-                        pref_option_label_cstr(PrefKey::ACCENT_COLOR, pref_accent_color_cstr(prefs)));
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          const int swatch_x = ly.sys_color_swatch_x();
-          const int sw_r = dp_px(9);
-          fast_filled_circle(it, swatch_x, y, sw_r, theme_primary);
-          fast_circle(it, swatch_x, y, sw_r, col_white);
-          if (!menu_scroll_active && row_slot >= 0) {
-            frame_hits().add_circle(swatch_x, y, sw_r + dp_px(8),
-                                    WidgetId::SWATCH_BTN, kHitTap, 0, 0, 0);
-          }
-          break;
-        }
-        case SysDisplayRowId::GLASS_STYLE:
-          std::snprintf(buf, sizeof(buf), "Glass Style: %s",
-                        pref_option_label_cstr(PrefKey::GLASS_STYLE, pref_glass_style_cstr(prefs)));
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        case SysDisplayRowId::SAVER_MODE: {
-          const std::string_view sm_opt(pref_screensaver_mode_cstr(prefs));
-          const char *short_m = (sm_opt == "docked_only")
-                                    ? "Docked"
-                                    : pref_option_label_cstr(PrefKey::SCREENSAVER_MODE,
-                                                             pref_screensaver_mode_cstr(prefs));
-          std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        }
-        case SysDisplayRowId::SAVER_STYLE: {
-          const char *ss_cstr = effective_screensaver_style_cstr(prefs, rs, now_ms);
-          const std::string_view ss_opt(ss_cstr);
-          const char *short_s = pref_option_label_cstr(PrefKey::SCREENSAVER_STYLE, ss_cstr);
-          static constexpr std::pair<std::string_view, const char *> kSaverShort[] = {
-              {"clock_face", "Clock"}, {"photo_frame", "Photo"}, {"camera_view", "Camera"},
-              {"digital_rain", "Matrix"}, {"bioluminescent_reef", "Reef"}, {"orbital_orrery", "Orrery"},
-              {"prism_silk", "Silk"}, {"rain_on_glass", "Glass"},
-          };
-          for (const auto &kv : kSaverShort) {
-            if (ss_opt == kv.first) {
-              short_s = kv.second;
-              break;
-            }
-          }
-          std::snprintf(buf, sizeof(buf), "Saver Style: %s", short_s);
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        }
-      }
-    });
-
-  } else if (system_menu_mode == SystemMenuMode::INTERFACE) {
-    SysInterfaceRowId i_rows[5]{};
-    const int row_cnt = collect_system_interface_rows(i_rows);
-    render_paged_list("INTERFACE", rs.nav.interface_menu_page, row_cnt, [&](int i, int y, int row_slot) {
-      const SysInterfaceRowId rid = i_rows[i];
-      const int16_t rparam = static_cast<int16_t>(rid);
-      switch (rid) {
-        case SysInterfaceRowId::FORMAT:
-          std::snprintf(buf, sizeof(buf), "Format: %s", prefs.is_24h() ? "24-Hour" : "12-Hour");
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        case SysInterfaceRowId::CLOCK_FACE: {
-          const char *face_lbl = "Minimal";
-          static constexpr std::pair<std::string_view, const char *> kFaceShort[] = {
-              {"split_flap", "Flap"}, {"hybrid_ring", "Hybrid"}, {"chronograph", "Chrono"},
-              {"poster_stack", "Poster"}, {"nixie_tube", "Nixie"}, {"word_clock", "Words"},
-              {"live_weather", "Weather"},
-          };
-          for (const auto &kv : kFaceShort) {
-            if (ctx.clock_face_style_opt == kv.first) {
-              face_lbl = kv.second;
-              break;
-            }
-          }
-          std::snprintf(buf, sizeof(buf), "Clock Face: %s", face_lbl);
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        }
-        case SysInterfaceRowId::WEATHER_SKY:
-          draw_toggle_card_y(y, "Weather Sky", ctx.home_weather_bg, row_slot, rparam);
-          break;
-        case SysInterfaceRowId::MUSIC_AUTO_OPEN:
-          std::snprintf(buf, sizeof(buf), "Music Auto-Open: %s",
-                        pref_option_label_cstr(PrefKey::MUSIC_AUTO_OPEN, pref_music_auto_open_cstr(prefs)));
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        case SysInterfaceRowId::NAV_BAR_OVERFLOW: {
-          const bool is_more = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-          std::snprintf(buf, sizeof(buf), "Menu Bar: %s", is_more ? "More" : "Scroll");
-          draw_cycle_card_y(y, buf, row_slot, rparam);
-          break;
-        }
-      }
-    });
-
-  } else if (system_menu_mode == SystemMenuMode::AUDIO) {
-    render_page_header(it, cx, "AUDIO", font_small);
-    SysAudioRowId a_rows[4]{};
-    const int row_cnt = collect_system_audio_rows(a_rows);
-    const char *ww_mode_cstr = pref_wake_word_mode_cstr(prefs);
-    const bool ww_en = (std::string_view(ww_mode_cstr) != "disabled");
-    for (int i = 0; i < row_cnt; ++i) {
-      const int y = ly.list_row_y(i);
-      const SysAudioRowId rid = a_rows[i];
-      const int16_t rparam = static_cast<int16_t>(rid);
-      switch (rid) {
-        case SysAudioRowId::WAKE_MODE:
-          std::snprintf(buf, sizeof(buf), "Wake Mode: %s",
-                        pref_option_label_cstr(PrefKey::WAKE_WORD_MODE, ww_mode_cstr));
-          draw_cycle_card_y(y, buf, i, rparam);
-          break;
-        case SysAudioRowId::WAKE_WORD:
-          std::snprintf(buf, sizeof(buf), "Wake Word: %s", ctx.primary_wake_word.c_str());
-          draw_cycle_card_y(y, buf, i, rparam, ww_en);
-          break;
-        case SysAudioRowId::ALERT_VOL: {
-          const int av = std::clamp<int>(prefs.alert_volume, 20, 100);
-          std::snprintf(buf, sizeof(buf), "Alert Vol: %d%%", av);
-          draw_slider_card_y(y, buf, av, 20, 100, WidgetId::SYS_ALERT_VOL_SLIDER, 0, i);
-          break;
-        }
-        case SysAudioRowId::WAKE_SCREEN:
-          draw_toggle_card_y(y, "Wake Screen", prefs.wake_screen_on_assist, i, rparam);
-          break;
-      }
-    }
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::POWER) {
-    SysPowerRowId p_rows[6]{};
-    const int row_cnt = collect_system_power_rows(p_rows);
-    render_paged_list("POWER", rs.nav.power_menu_page, row_cnt, [&](int i, int y, int row_slot) {
-      const SysPowerRowSpec &row = sys_power_row_spec(p_rows[i]);
-      const char *val = row.value_fn(prefs);
-      if (row.id == SysPowerRowId::BEDTIME_SCREEN) {
-        val = (std::string_view(val) == "ambient_clock") ? "Clock" : "Off";
-      } else {
-        val = pref_option_label_cstr(row.pk, val);
-      }
-      std::snprintf(buf, sizeof(buf), "%s: %s", row.label, val);
-      draw_cycle_card_y(y, buf, row_slot, static_cast<int16_t>(row.id));
-    });
-
-  } else if (system_menu_mode == SystemMenuMode::PRESENCE) {
-    render_page_header(it, cx, "PRESENCE", font_small);
-    draw_toggle_card_y(ly.list_row_y(0), "BLE Tracking", ctx.ble_active, 0, 0);
-#if LATTER_HAS_BATTERY
-    std::snprintf(buf, sizeof(buf), "Beacon Mode: %s",
-                  pref_option_label_cstr(PrefKey::BLE_BEACON_MODE, pref_ble_beacon_mode_cstr(prefs)));
-    draw_cycle_card_y(ly.list_row_y(1), buf, 1, 1, ctx.ble_active);
-#endif
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::SYSTEM) {
-    render_page_header(it, cx, "SYSTEM", font_small);
-    draw_action_card_y(ly.list_row_y(0), "Device Info >", card_brd_on, WidgetId::LIST_ROW, 0, 0);
-    draw_action_card_y(ly.list_row_y(1), "Software Update >", card_brd_on, WidgetId::LIST_ROW, 1, 1);
-    draw_action_card_y(ly.list_row_y(2), "Restart Device", col_red, WidgetId::SYS_SECONDARY_BTN, 2, 2);
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::CONFIRM_RESTART) {
-    ui::confirm_modal(it, cx, "RESTART DEVICE?", "Reboot firmware now", "",
-                      "Cancel", "Restart", col_red, ui::chrome_danger_bg(),
-                      font_small, font_small, col_white, col_slate);
-
-  } else if (system_menu_mode == SystemMenuMode::UPDATE) {
-    render_page_header(it, cx, "UPDATE", font_small);
-    const ContentBand band = ly.content_band(false, false, true);
-    const int cta_h = action_pill_std_h(kUiScaleMilli);
-    const int line_h = std::max(dp_px(20), kAutoFonts.small);
-    const VStackItem items[4] = {
-        {line_h, 0, -1},
-        {line_h, dp_px(kGapTightDp), dp_px(4)},
-        {line_h, dp_px(kGapRelatedDp), dp_px(4)},
-        {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
-    };
-    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
-    const int y_inst = vs.cy[0];
-    const int y_avail = vs.cy[1];
-    const int y_summ = vs.cy[2];
-    const int y_cta = vs.cy[3];
-    std::snprintf(buf, sizeof(buf), "Installed: v%s", version_str);
-    ui::shadow_print(it, cx, y_inst, font_small, col_slate, TextAlign::CENTER, buf);
-
-    const bool has_update = is_newer_semver(ctx.fw_latest_ver.sv(), version_str);
-
-    const int max_cta_w = std::min({ly.max_content_w(), row_w, ly.band_safe_span(y_cta, cta_h, dp_px(18))});
-    std::string summ = "Firmware is up to date";
-    const char *cta_lbl = "Update Now";
-    UiColor summ_col = col_white;
-    UiColor cta_brd = theme_primary;
-    if (has_update) {
-      if (ctx.fw_latest_ver.empty()) {
-        std::snprintf(buf, sizeof(buf), "Update available");
-      } else {
-        std::snprintf(buf, sizeof(buf), "Available: v%s", ctx.fw_latest_ver.c_str());
-      }
-      summ = ctx.fw_release_summary.str();
-      if (summ.empty() || summ == "unavailable" || summ == "unknown") {
-        summ = "Firmware update ready.";
-      }
-    } else {
-      std::snprintf(buf, sizeof(buf), "Latest: v%s", version_str);
-      cta_lbl = "Check for Updates";
-      summ_col = col_slate;
-      if (rs.nav.update_check_state == 1) {
-        summ = "Checking Home Assistant...";
-        cta_lbl = "Checking...";
-        summ_col = col_silver;
-      } else if (rs.nav.update_check_state == 2) {
-        summ = "No updates available";
-        cta_lbl = "Up to date";
-        cta_brd = card_brd_on;
-      }
-    }
-    ui::shadow_print(it, cx, y_avail, font_small, col_silver, TextAlign::CENTER, buf);
-    summ = fit_text_to_width_font(summ, std::min(ly.max_content_w(), ly.safe_span(y_summ, dp_px(20))), font_small);
-    ui::shadow_print(it, cx, y_summ, font_small, summ_col, TextAlign::CENTER, summ.c_str());
-    const int cta_w = ui::action_pill_fit_w(cta_lbl, font_small, max_cta_w);
-    ui::action_pill_centered(it, cx, cta_w, y_cta, cta_h,
-                             cta_brd, ui::chrome_card_bg_off(), cta_lbl, col_white,
-                             font_small, WidgetId::SYS_PRIMARY_BTN, kHitTap);
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::CONFIRM_UPDATE) {
-    ui::confirm_modal(it, cx, "INSTALL UPDATE?", "Download & flash firmware", "Keep device powered on",
-                      "Cancel", "Install", theme_primary, ui::chrome_card_bg_off(),
-                      font_small, font_small, col_white, col_silver);
-
-  } else if (system_menu_mode == SystemMenuMode::SYSTEM_INFO) {
-    // D-048 / D-070: Passive read-only telemetry renders cleanly on canvas with shadow (ZERO passive glass card!).
-    render_page_header(it, cx, "DEVICE INFO", font_small);
-    const bool studio_only = (prefs.settings_access_policy_enum() == SettingsAccessPolicy::StudioOnly);
-    const int info_x = ly.sys_info_x();
-    const int info_right = SCREEN_W - info_x;
-    const int info_top = ly.hdr_y + dp_px(32);
-    const int info_bot = ly.back_y - dp_px(studio_only ? 46 : 30);
-    const int row_step = safe_clamp((info_bot - info_top) / 8, dp_px(20), dp_px(34));
-    const int start_y = info_top + std::max(0, (info_bot - info_top - row_step * 8) / 2);
-    auto print_info_row = [&](int row_idx, const char *lbl, const char *val, UiColor val_col) {
-      const int ey = start_y + row_idx * row_step;
-      const int row_safe_right = std::min(info_right, cx + ly.safe_span(ey + row_step / 2, dp_px(14)) / 2);
-      int w_lbl = 0, x_off = 0, base = 0, th = 0;
-      font_small->measure(lbl, &w_lbl, &x_off, &base, &th);
-      const int val_x = info_x + w_lbl + dp_px(8);
-      const int max_val_w = std::max(dp_px(60), row_safe_right - val_x);
-      const std::string fit_val = fit_text_to_width_font(val != nullptr ? val : "", max_val_w, font_small);
-      ui::shadow_print(it, info_x, ey, font_small, col_white, TextAlign::TOP_LEFT, lbl);
-      ui::shadow_print(it, val_x, ey, font_small, val_col, TextAlign::TOP_LEFT, fit_val.c_str());
-    };
-
-    const bool has_update = is_newer_semver(ctx.fw_latest_ver.sv(), version_str);
-    if (has_update) {
-      std::snprintf(buf, sizeof(buf), "v%s (Update: v%s)", version_str, ctx.fw_latest_ver.c_str());
-      print_info_row(0, "Version:", buf, col_gold);
-    } else {
-      std::snprintf(buf, sizeof(buf), "v%s (Up to date)", version_str);
-      print_info_row(0, "Version:", buf, col_slate);
-    }
-
-    const uint32_t up_sec = now_ms / 1000U;
-    const uint32_t up_d = up_sec / 86400U;
-    const uint32_t up_h = (up_sec % 86400U) / 3600U;
-    const uint32_t up_m = (up_sec % 3600U) / 60U;
-    std::snprintf(buf, sizeof(buf), "%lud %02luh %02lum",
-                  static_cast<unsigned long>(up_d),
-                  static_cast<unsigned long>(up_h),
-                  static_cast<unsigned long>(up_m));
-    print_info_row(1, "Uptime:", buf, col_slate);
-
-    if (!latter_site_id().empty() && latter_site_id() != "primary") {
-      std::snprintf(buf, sizeof(buf), "Site: %s", latter_site_id().c_str());
-      print_info_row(2, "Latter:", buf, col_silver);
-    } else {
-      print_info_row(2, "Home Assistant:", ctx.now.is_valid() ? "Connected" : "Syncing...", col_slate);
-    }
-
-    if (std::isnan(ctx.wifi_rssi)) {
-      std::snprintf(buf, sizeof(buf), "%s dBm  •  BLE: %s", kUnknownGlyph, ctx.ble_active ? "Active" : "Off");
-    } else {
-      std::snprintf(buf, sizeof(buf), "%.0f dBm  •  BLE: %s", ctx.wifi_rssi, ctx.ble_active ? "Active" : "Off");
-    }
-    print_info_row(3, "Wi-Fi:", buf, col_slate);
-
-    print_info_row(4, "IP:", ctx.ip_addr.empty() ? "Connecting..." : ctx.ip_addr.c_str(), col_slate);
-
-    std::string area_str = latter_area_label().empty() ? std::string(kUnknownGlyph) : latter_area_label();
-    if (!latter_ble_proxy().empty()) {
-      area_str += " (" + latter_ble_proxy() + ")";
-    }
-    print_info_row(5, "Area:", area_str.c_str(), col_slate);
-
-#if LATTER_HAS_BATTERY
-    if (std::isnan(rs.hw_batt_level) || std::isnan(rs.hw_batt_voltage)) {
-      std::snprintf(buf, sizeof(buf), "%s", kUnknownGlyph);
-    } else {
-      std::snprintf(buf, sizeof(buf), "%.0f%% (%.2fV)%s",
-                    rs.hw_batt_level, rs.hw_batt_voltage, rs.hw_batt_charging ? " • Chg" : "");
-    }
-    print_info_row(6, "Battery:", buf, col_slate);
-#else
-    print_info_row(6, "Power:", "Plugged in", col_slate);
-#endif
-
-    if (std::isnan(rs.hw_imu_temp)) {
-      std::snprintf(buf, sizeof(buf), "%s • %dKB", kUnknownGlyph, ctx.free_heap_kb);
-    } else {
-      const float temp_c = rs.hw_imu_temp;
-      const float temp_f = temp_c * 1.8f + 32.0f;
-      std::snprintf(buf, sizeof(buf), "%.1fC (%.1fF) • %dKB", temp_c, temp_f, ctx.free_heap_kb);
-    }
-    print_info_row(7, "HW / RAM:", buf, col_slate);
-
-    if (studio_only) {
-      const UiFontView foot_font = (ctx.font_micro != nullptr) ? ctx.font_micro : font_small;
-      ui::shadow_print(it, cx, ly.back_y - dp_px(24), foot_font, col_slate, TextAlign::CENTER,
-                       "Settings managed in Studio");
-    }
-
-    draw_back();
-
-  } else if (system_menu_mode == SystemMenuMode::COLOR_WHEEL) {
-    ui::hsv_color_wheel(it, ui::system_color_wheel_geom(), color_wheel_hue_deg(), color_wheel_sat(),
-                        col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
-    const int save_h = action_pill_std_h(kUiScaleMilli);
-    const int save_y = ly.back_y - dp_px(26) - save_h / 2;
-    const int save_max_w = std::min(ly.max_content_w(), ly.band_safe_span(save_y, save_h, dp_px(18)));
-    const int save_w = ui::action_pill_fit_w("Save Custom Color", font_small, save_max_w);
-    ui::action_pill_centered(it, cx, save_w, save_y, save_h,
-                             theme_primary, ui::chrome_card_bg_off(), "Save Custom Color", col_white, font_small,
-                             WidgetId::COLOR_WHEEL_SAVE, kHitTap);
-    draw_back();
+  switch (rs.nav.system_menu_mode) {
+    case SystemMenuMode::DASHBOARD:
+      render_system_dashboard_subpage(it, ctx, rs);
+      break;
+    case SystemMenuMode::DISPLAY:
+      render_system_display_subpage(it, ctx, rs, prefs);
+      break;
+    case SystemMenuMode::INTERFACE:
+      render_system_interface_subpage(it, ctx, rs, prefs);
+      break;
+    case SystemMenuMode::AUDIO:
+      render_system_audio_subpage(it, ctx, rs, prefs);
+      break;
+    case SystemMenuMode::POWER:
+      render_system_power_subpage(it, ctx, rs, prefs);
+      break;
+    case SystemMenuMode::PRESENCE:
+      render_system_presence_subpage(it, ctx, rs, prefs);
+      break;
+    case SystemMenuMode::SYSTEM:
+      render_system_actions_subpage(it, ctx, rs);
+      break;
+    case SystemMenuMode::CONFIRM_RESTART:
+      render_system_confirm_restart_subpage(it, ctx);
+      break;
+    case SystemMenuMode::UPDATE:
+      render_system_update_subpage(it, ctx, rs, version_str);
+      break;
+    case SystemMenuMode::CONFIRM_UPDATE:
+      render_system_confirm_update_subpage(it, ctx);
+      break;
+    case SystemMenuMode::SYSTEM_INFO:
+      render_system_info_subpage(it, ctx, rs, prefs, version_str);
+      break;
+    case SystemMenuMode::COLOR_WHEEL:
+      render_system_color_wheel_subpage(it, ctx);
+      break;
+    default:
+      break;
   }
 }
 
@@ -746,7 +854,6 @@ class SystemAppModule final : public IApp {
   bool on_swipe(const SwipeEvent &ev) override {
     auto &rs = runtime_state();
     const auto &prefs = persisted_prefs();
-    const auto &ly = layout();
     if (ev.rt == nullptr || rs.nav.menu_scroll_active) return false;
     if (rs.nav.system_menu_mode == SystemMenuMode::DASHBOARD && ev.h_dir != 0) {
       const int total_pages = std::max(1, system_dashboard_page_count());
@@ -758,8 +865,8 @@ class SystemAppModule final : public IApp {
     if ((rs.nav.system_menu_mode == SystemMenuMode::DISPLAY ||
          rs.nav.system_menu_mode == SystemMenuMode::INTERFACE ||
          rs.nav.system_menu_mode == SystemMenuMode::POWER) &&
-        ev.v_dir != 0 && ev.start_y < ly.chin_guard_y()) {
-      const int per_pg = std::clamp(ly.list_rows, 4, kMaxListSlots);
+        ev.v_dir != 0 && ev.start_y < kSysLayout.chin_guard_y()) {
+      constexpr int per_pg = std::clamp(kSysLayout.list_rows, 4, kMaxListSlots);
       int cur_pg = 1;
       const int total_rows = resolve_paged_system_rows(rs.nav.system_menu_mode, prefs, rs, cur_pg);
       const int max_pg = std::max(1, (total_rows + per_pg - 1) / per_pg);
@@ -909,7 +1016,7 @@ class SystemAppModule final : public IApp {
 
     if (mode == SystemMenuMode::DISPLAY || mode == SystemMenuMode::INTERFACE ||
         mode == SystemMenuMode::POWER) {
-      const int per_pg = std::clamp(layout().list_rows, 4, kMaxListSlots);
+      constexpr int per_pg = std::clamp(kSysLayout.list_rows, 4, kMaxListSlots);
       if (wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) {
         int cur_pg = 1;
         const int total_rows = resolve_paged_system_rows(mode, prefs, rs, cur_pg);
