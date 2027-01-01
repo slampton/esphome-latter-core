@@ -855,15 +855,15 @@ std::string LatterRuntime::primary_wake_word() const {
 }
 
 bool LatterRuntime::read_local_album_art(const uint16_t *&data, int &w, int &h) const noexcept {
-  if (this->local_art_ == nullptr) {
+  if (this->local_art_.img == nullptr || this->local_art_.data_fn == nullptr) {
     data = nullptr;
     w = 0;
     h = 0;
     return false;
   }
-  data = reinterpret_cast<const uint16_t *>(this->local_art_->get_data_start());
-  w = this->local_art_->get_width();
-  h = this->local_art_->get_height();
+  data = reinterpret_cast<const uint16_t *>(this->local_art_.data_fn(this->local_art_.img));
+  w = this->local_art_.img->get_width();
+  h = this->local_art_.img->get_height();
   return data != nullptr && w > 0 && h > 0;
 }
 

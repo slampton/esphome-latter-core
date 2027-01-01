@@ -45,6 +45,20 @@ jobs:
       - name: Install ESPHome 2026.12.3 and ruff
         run: uv pip install --system esphome==2026.12.3 ruff
 
+      # Run static/contract gates BEFORE pin_to_checkout.sh so committed @main / external_components
+      # refs are verified verbatim rather than overwritten in-place first.
+      - name: Lint Python components and tools with ruff
+        run: ruff check components tools
+
+      - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
+        run: python tools/verify_core.py --fast
+
+      - name: Verify protocol codegen, usage, board facts, bring-up probes, sounds, and MDI pack
+        run: python tools/verify_core.py --py-tools-only
+
+      - name: Check board facts release ledger (zero L-confidence nets)
+        run: python tools/check_boards.py --release --check-docs
+
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh
 
@@ -59,29 +73,21 @@ jobs:
           restore-keys: |
             external-files-esphome-2026.12.3-
 
-      - name: Lint Python components and tools with ruff
-        run: ruff check components tools
-
-      - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
-        run: python tools/verify_core.py --fast
-
-      - name: Verify protocol codegen, usage, board facts, bring-up probes, sounds, and MDI pack
-        run: python tools/verify_core.py --py-tools-only
-
-      - name: Check board facts release ledger (zero L-confidence nets)
-        run: python tools/check_boards.py --release --check-docs
-
-      - name: Validate bring-up probes
+      - name: Validate Bring-Up Probes & 6 Flagship Device Configs (4-way parallel)
         run: |
+          pids=()
+          fail=0
+          wait_slot() {
+            while (( $(jobs -rp | wc -l) >= 4 )); do
+              sleep 0.2
+            done
+          }
           for probe in examples/bringup/*.yaml; do
-            echo "Validating $probe..."
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config $probe" config "$probe"
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config $probe" config "$probe" &
+            pids+=("$!")
           done
-
-      - name: Validate 6 Flagship Device Configs
-        run: |
           for dev in devices/*.yaml; do
-            echo "Validating $dev..."
             base_name=$(basename "$dev")
             cat <<EOF > "devices/.ci_${base_name}"
           wifi:
@@ -96,10 +102,20 @@ jobs:
           packages:
             device_under_test: !include ${base_name}
           EOF
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config ${base_name}" config "devices/.ci_${base_name}"
-            rm -f "devices/.ci_${base_name}"
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}"
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config ${base_name}" config "devices/.ci_${base_name}" &
+            pids+=("$!")
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}" &
+            pids+=("$!")
           done
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              fail=1
+            fi
+          done
+          rm -f devices/.ci_*.yaml
+          exit "$fail"
 
   host_tests:
     name: Host C++20 ASan/UBSan Tests (Shard ${{ matrix.shard }})
@@ -109,7 +125,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/5", "2/5", "3/5", "4/5", "5/5"]
+        # 12 host targets (1 CORE_HOST + 9 UI geoms + P4_PPA_MOCK + P4_NO_GAMES_LINK) divide evenly across 4 shards (3 each).
+        shard: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -127,21 +144,22 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-host-ccache
-          key: host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
+          key: host-ccache-v2-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
           restore-keys: |
-            host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-
-            host-ccache-${{ runner.os }}-shard-
+            host-ccache-v2-${{ runner.os }}-shard-${{ matrix.shard }}-
+            host-ccache-v2-${{ runner.os }}-shard-
 
       - name: Compile and run 9-geometry C++20 ASan/UBSan host tests (shard ${{ matrix.shard }})
         env:
           CCACHE_DIR: ${{ runner.temp }}/latter-host-ccache
-          CCACHE_MAXSIZE: 600M
+          CCACHE_MAXSIZE: 250M
           CCACHE_COMPRESS: "1"
           CCACHE_NOHASHDIR: "true"
         run: |
           mkdir -p "${CCACHE_DIR}"
           ccache -z
           python tools/verify_core.py --host-tests-only --geom-shard "${{ matrix.shard }}"
+          ccache --evict-older-than 14d
           ccache -s
 
       - name: Save host ccache on dev pushes
@@ -149,7 +167,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ runner.temp }}/latter-host-ccache
-          key: host-ccache-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
+          key: host-ccache-v2-${{ runner.os }}-shard-${{ matrix.shard }}-${{ hashFiles('include/**', 'components/**', 'tests/host/**') }}
 
   cpp_syntax:
     name: Core/UI C++20 Trait Matrices, Beacon & YAML Lambdas
@@ -165,8 +183,37 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install ccache
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ccache
+
+      - name: Restore syntax & stack-usage ccache
+        id: syntax_ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-syntax-ccache
+          key: syntax-ccache-${{ runner.os }}-${{ hashFiles('include/**', 'components/**', 'modules/**', 'boards/**', 'tests/host/stubs/**') }}
+          restore-keys: |
+            syntax-ccache-${{ runner.os }}-
+
       - name: Verify Core/UI trait matrices, Beacon VHCI/Hosted, and YAML C++ lambdas
-        run: python tools/verify_core.py --syntax-only
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/latter-syntax-ccache
+          CCACHE_MAXSIZE: 200M
+          CCACHE_COMPRESS: "1"
+          CCACHE_NOHASHDIR: "true"
+        run: |
+          mkdir -p "${CCACHE_DIR}"
+          ccache -z
+          python tools/verify_core.py --syntax-only
+          ccache --evict-older-than 14d
+          ccache -s
+
+      - name: Save syntax & stack-usage ccache on dev pushes
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.syntax_ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.temp }}/latter-syntax-ccache
+          key: syntax-ccache-${{ runner.os }}-${{ hashFiles('include/**', 'components/**', 'modules/**', 'boards/**', 'tests/host/stubs/**') }}
 
   compile:
     name: Compile ${{ matrix.target.slug }}
@@ -268,6 +315,7 @@ jobs:
           mkdir -p "${CCACHE_DIR}"
           ccache -z
           bash .github/scripts/esphome_run.sh "esphome compile ${{ matrix.target.slug }}" ${{ matrix.target.subs }} compile devices/${{ matrix.target.file }}.yaml
+          ccache --evict-older-than 21d
           ccache -s
 
       - name: Save firmware ccache on dev pushes

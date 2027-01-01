@@ -228,6 +228,11 @@ struct OnlineImgBinding {
   }
 };
 
+struct LocalArtBinding {
+  ::esphome::display::BaseImage *img{nullptr};
+  const uint8_t *(*data_fn)(const ::esphome::display::BaseImage *){nullptr};
+};
+
 struct MediaPlayerBinding {
   void *ctx{nullptr};
   float (*op_fn)(void *, uint8_t, float, const std::string *){nullptr};
@@ -506,7 +511,14 @@ class LatterRuntime final : public ILatterRuntime,
     };
   }
 
-  void bind_local_album_art(::esphome::display::BaseImage *img) noexcept { local_art_ = img; }
+  template <typename ImgT>
+  void bind_local_album_art(ImgT *img) noexcept {
+    if (img == nullptr) return;
+    local_art_.img = img;
+    local_art_.data_fn = +[](const ::esphome::display::BaseImage *b) -> const uint8_t * {
+      return static_cast<const ImgT *>(b)->get_data_start();
+    };
+  }
 
   template <typename MpT>
   void bind_media_player(MediaPlayerSlot slot, MpT *mp) noexcept {
@@ -1215,7 +1227,7 @@ class LatterRuntime final : public ILatterRuntime,
   bool (*disp_panel_op_)(::esphome::display::Display *, DispPanelOp, float){nullptr};
   ::esphome::latter_beacon::LatterBeacon *ble_{nullptr};
   ::esphome::Component *ota_esphome_{nullptr};
-  ::esphome::display::BaseImage *local_art_{nullptr};
+  LocalArtBinding local_art_{};
   ::esphome::micro_wake_word::MicroWakeWord *mww_{nullptr};
   ::esphome::voice_assistant::VoiceAssistant *va_{nullptr};
   LightBinding light_{};

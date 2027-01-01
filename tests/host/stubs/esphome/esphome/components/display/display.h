@@ -39,7 +39,6 @@ class BaseImage {
   virtual ~BaseImage() = default;
   virtual int get_width() const { return 0; }
   virtual int get_height() const { return 0; }
-  virtual const uint8_t *get_data_start() const { return nullptr; }
 };
 class Display : public PollingComponent {
  public:

@@ -1191,64 +1191,79 @@ def _submit_gpp_stack_usage_tasks(
     td_path: Path,
     futs: list[Future[str | None]],
 ) -> None:
-    core_inc = ROOT / "components" / "latter_core"
-    ui_inc = ROOT / "components" / "latter_ui"
-    beacon_inc = ROOT / "components" / "latter_beacon"
-    core_cpps = sorted(core_inc.glob("*.cpp"))
-    ui_cpps = [p for p in sorted(ui_inc.glob("*.cpp")) if p.name != "ui_mdi.cpp"]
+    ccache = shutil.which("ccache")
+    compile_env = _gpp_compile_env(ccache)
+    prefix = [ccache, gpp] if ccache else [gpp]
+    obj_dir = td_path / "stack_usage_objs"
+    obj_dir.mkdir(parents=True, exist_ok=True)
+
+    core_cpps = sorted((ROOT / "components" / "latter_core").glob("*.cpp"))
+    ui_cpps = [p for p in sorted((ROOT / "components" / "latter_ui").glob("*.cpp")) if p.name != "ui_mdi.cpp"]
     full_lam_esp = td_path / "yaml_full_lambdas_esp32.cpp"
     stack_flag = f"-Wstack-usage={STACK_USAGE_LIMIT_BYTES}"
+    stub_inc = ("-Itests/host/stubs/esphome", "-Itests/host/stubs/idf")
 
     for cfg_lbl, defs in CORE_TRAIT_MATRICES:
         base = [
-            gpp,
+            *prefix,
             "-std=c++20",
             "-O2",
-            "-S",
+            "-c",
             stack_flag,
             "-Wall",
             "-Wextra",
             "-Werror",
-            f"-I{ROOT / 'include'}",
-            f"-I{core_inc}",
-            *_gpp_stub_inc_flags(),
+            "-Iinclude",
+            "-Icomponents/latter_core",
+            *stub_inc,
             *[f"-D{d}" for d in defs],
         ]
         for cpp in core_cpps:
+            src_rel = cpp.relative_to(ROOT).as_posix()
+            out_obj = obj_dir / f"{cfg_lbl}_{cpp.stem}.o"
             futs.append(
                 pool.submit(
                     _run_cmd_gate,
                     f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
-                    [*base, str(cpp), "-o", os.devnull],
+                    [*base, src_rel, "-o", str(out_obj)],
+                    cwd=ROOT,
+                    env=compile_env,
                 )
             )
 
     ui_stack_cfgs = [c for c in UI_TRAIT_MATRICES if c[0] in ("S3_ESP32", "P4_ESP32")]
-    ui_and_yaml_cpps = [*ui_cpps, *([full_lam_esp] if full_lam_esp.is_file() else [])]
+    ui_and_yaml_cpps: list[tuple[str, str]] = [
+        (p.name, p.relative_to(ROOT).as_posix()) for p in ui_cpps
+    ]
+    if full_lam_esp.is_file():
+        ui_and_yaml_cpps.append((full_lam_esp.name, str(full_lam_esp)))
     for cfg_lbl, defs in ui_stack_cfgs:
         base = [
-            gpp,
+            *prefix,
             "-std=c++20",
             "-O2",
-            "-S",
+            "-c",
             stack_flag,
             "-Wall",
             "-Wextra",
             "-Wno-unused-parameter",
             "-Werror",
-            f"-I{ROOT / 'include'}",
-            f"-I{core_inc}",
-            f"-I{ui_inc}",
-            f"-I{beacon_inc}",
-            *_gpp_stub_inc_flags(),
+            "-Iinclude",
+            "-Icomponents/latter_core",
+            "-Icomponents/latter_ui",
+            "-Icomponents/latter_beacon",
+            *stub_inc,
             *[f"-D{d}" for d in defs],
         ]
-        for cpp in ui_and_yaml_cpps:
+        for disp_name, src_arg in ui_and_yaml_cpps:
+            out_obj = obj_dir / f"{cfg_lbl}_{Path(disp_name).stem}.o"
             futs.append(
                 pool.submit(
                     _run_cmd_gate,
-                    f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {cpp.name})",
-                    [*base, str(cpp), "-o", os.devnull],
+                    f"STACK USAGE >{STACK_USAGE_LIMIT_BYTES}B ({cfg_lbl} {disp_name})",
+                    [*base, src_arg, "-o", str(out_obj)],
+                    cwd=ROOT,
+                    env=compile_env,
                 )
             )
 

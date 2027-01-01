@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   canary_preflight:
-    name: Upstream Preflight & 5-Device Config Sweep
+    name: Upstream Preflight & 6-Variant Config Sweep
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -93,6 +93,9 @@ jobs:
             echo "| **Default ESP-IDF** | \`${IDF_VER}\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Verify static architecture, Tarjan DAG, HAL, UI, and YAML/C++ contracts
+        run: python3 tools/verify_core.py --fast
+
       - name: Point remote references at this checkout
         run: bash .github/scripts/pin_to_checkout.sh
 
@@ -105,17 +108,21 @@ jobs:
             external-files-canary-idf-${{ steps.meta.outputs.idf_ver }}-
             external-files-canary-
 
-      - name: Validate bring-up probes against upstream ESPHome
+      - name: Validate Bring-Up Probes & 6 Flagship Device Configs against upstream ESPHome (4-way parallel)
         run: |
+          pids=()
+          fail=0
+          wait_slot() {
+            while (( $(jobs -rp | wc -l) >= 4 )); do
+              sleep 0.2
+            done
+          }
           for probe in examples/bringup/*.yaml; do
-            echo "Validating $probe..."
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config $probe" config "$probe"
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config $probe" config "$probe" &
+            pids+=("$!")
           done
-
-      - name: Validate all 5 flagship device configs against upstream ESPHome
-        run: |
           for dev in devices/*.yaml; do
-            echo "Validating $dev..."
             base_name=$(basename "$dev")
             cat <<EOF > "devices/.ci_${base_name}"
           wifi:
@@ -130,10 +137,20 @@ jobs:
           packages:
             device_under_test: !include ${base_name}
           EOF
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name}" config "devices/.ci_${base_name}"
-            rm -f "devices/.ci_${base_name}"
-            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}"
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name}" config "devices/.ci_${base_name}" &
+            pids+=("$!")
+            wait_slot
+            ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary config ${base_name} (mac suffix)" -s name_add_mac_suffix true config "${dev}" &
+            pids+=("$!")
           done
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              fail=1
+            fi
+          done
+          rm -f devices/.ci_*.yaml
+          exit "$fail"
 
   canary:
     name: Canary Compile (${{ matrix.target.slug }}) on ${{ needs.canary_preflight.outputs.esphome_ref }}
@@ -227,6 +244,7 @@ jobs:
           mkdir -p ~/.cache/esphome "${CCACHE_DIR}"
           ccache -z
           ATTEMPTS=2 bash .github/scripts/esphome_run.sh "esphome canary ${{ matrix.target.slug }}" ${{ matrix.target.subs }} compile devices/${{ matrix.target.file }}.yaml
+          ccache --evict-older-than 21d
           ccache -s
 
       - name: Save ESP-IDF toolchain cache (even on compile failure)

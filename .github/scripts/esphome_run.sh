@@ -8,21 +8,23 @@ set -o pipefail
 title="$1"
 shift
 attempts="${ATTEMPTS:-1}"
+log_file=$(mktemp /tmp/esphome.XXXXXX.log)
+trap 'rm -f "$log_file"' EXIT
 for ((attempt = 1; attempt <= attempts; attempt++)); do
-  if esphome "$@" 2>&1 | tee /tmp/esphome.log; then
+  if esphome "$@" 2>&1 | tee "$log_file"; then
     exit 0
   fi
   level=error
   if ((attempt < attempts)); then
     level=warning
   fi
-  python3 - "$level" "$title" "$attempt" "$attempts" <<'PY'
+  python3 - "$level" "$title" "$attempt" "$attempts" "$log_file" <<'PY'
 import re
 import sys
 from pathlib import Path
 
-level, title, attempt, attempts = sys.argv[1:5]
-raw = Path("/tmp/esphome.log").read_text(encoding="utf-8", errors="replace")
+level, title, attempt, attempts, log_path = sys.argv[1:6]
+raw = Path(log_path).read_text(encoding="utf-8", errors="replace")
 clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
 lines = clean.splitlines()
 

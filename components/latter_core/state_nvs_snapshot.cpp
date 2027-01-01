@@ -73,6 +73,7 @@ SnapshotTimezoneInfo snapshot_tz_from_esphome(const esphome::time::ParsedTimezon
   return dst;
 }
 
+#if defined(USE_ESP32) && LATTER_HAS_ESP_TIMEZONE
 esphome::time::ParsedTimezone esphome_tz_from_snapshot(const SnapshotTimezoneInfo &src) noexcept {
   esphome::time::ParsedTimezone dst{};
   dst.std_offset_seconds = src.std_offset_seconds;
@@ -85,6 +86,7 @@ esphome::time::ParsedTimezone esphome_tz_from_snapshot(const SnapshotTimezoneInf
                  src.dst_end.month, src.dst_end.week, src.dst_end.day_of_week};
   return dst;
 }
+#endif
 #endif
 
 std::string truncate_utf8_bytes(std::string_view sv, size_t max_bytes) {
