@@ -383,6 +383,37 @@ LATTER_HOT_PIXEL void rasterize_glyph_pixels(uint16_t *fb, const UiFontView &fon
   }
 }
 
+// Decodes one multi-byte UTF-8 sequence starting at text[i] (lead byte >= 0x80). Returns its
+// length, or 0 for truncated, malformed, overlong, surrogate, or out-of-range sequences.
+size_t decode_utf8_multibyte(std::string_view text, size_t i, uint32_t &cp) noexcept {
+  const unsigned char b0 = static_cast<unsigned char>(text[i]);
+  size_t len = 0U;
+  uint32_t min_cp = 0U;
+  if ((b0 & 0xE0U) == 0xC0U) {
+    len = 2U;
+    cp = b0 & 0x1FU;
+    min_cp = 0x80U;
+  } else if ((b0 & 0xF0U) == 0xE0U) {
+    len = 3U;
+    cp = b0 & 0x0FU;
+    min_cp = 0x800U;
+  } else if ((b0 & 0xF8U) == 0xF0U) {
+    len = 4U;
+    cp = b0 & 0x07U;
+    min_cp = 0x10000U;
+  } else {
+    return 0U;
+  }
+  if (i + len > text.size()) return 0U;
+  for (size_t k = 1U; k < len; ++k) {
+    const unsigned char bk = static_cast<unsigned char>(text[i + k]);
+    if ((bk & 0xC0U) != 0x80U) return 0U;
+    cp = (cp << 6) | static_cast<uint32_t>(bk & 0x3FU);
+  }
+  if (cp < min_cp || cp > 0x10FFFFU || (cp >= 0xD800U && cp <= 0xDFFFU)) return 0U;
+  return len;
+}
+
 }  // namespace
 
 bool font_supports_all_glyphs(UiFontView font, std::string_view text) noexcept {
@@ -399,34 +430,7 @@ bool font_supports_all_glyphs(UiFontView font, std::string_view text) noexcept {
       continue;
     }
     uint32_t cp = 0U;
-    size_t len = 0U;
-    if ((b0 & 0xE0U) == 0xC0U && i + 1U < n) {
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
-      if ((b1 & 0xC0U) == 0x80U) {
-        cp = (static_cast<uint32_t>(b0 & 0x1FU) << 6) | static_cast<uint32_t>(b1 & 0x3FU);
-        if (cp >= 0x80U) len = 2U;
-      }
-    } else if ((b0 & 0xF0U) == 0xE0U && i + 2U < n) {
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2U]);
-      if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U) {
-        cp = (static_cast<uint32_t>(b0 & 0x0FU) << 12) |
-             (static_cast<uint32_t>(b1 & 0x3FU) << 6) |
-             static_cast<uint32_t>(b2 & 0x3FU);
-        if (cp >= 0x800U && !(cp >= 0xD800U && cp <= 0xDFFFU)) len = 3U;
-      }
-    } else if ((b0 & 0xF8U) == 0xF0U && i + 3U < n) {
-      const unsigned char b1 = static_cast<unsigned char>(text[i + 1U]);
-      const unsigned char b2 = static_cast<unsigned char>(text[i + 2U]);
-      const unsigned char b3 = static_cast<unsigned char>(text[i + 3U]);
-      if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U && (b3 & 0xC0U) == 0x80U) {
-        cp = (static_cast<uint32_t>(b0 & 0x07U) << 18) |
-             (static_cast<uint32_t>(b1 & 0x3FU) << 12) |
-             (static_cast<uint32_t>(b2 & 0x3FU) << 6) |
-             static_cast<uint32_t>(b3 & 0x3FU);
-        if (cp >= 0x10000U && cp <= 0x10FFFFU) len = 4U;
-      }
-    }
+    const size_t len = decode_utf8_multibyte(text, i, cp);
     if (len == 0U) {
       ++i;
       continue;
@@ -474,34 +478,7 @@ std::string sanitize_utf8_for_font(const std::string &str, UiFontView font) {
       continue;
     }
     uint32_t cp = 0;
-    size_t len = 0;
-    if ((b0 & 0xE0) == 0xC0 && i + 1 < n) {
-      const unsigned char b1 = static_cast<unsigned char>(str[i + 1]);
-      if ((b1 & 0xC0) == 0x80) {
-        cp = (static_cast<uint32_t>(b0 & 0x1F) << 6) | static_cast<uint32_t>(b1 & 0x3F);
-        if (cp >= 0x80) len = 2;
-      }
-    } else if ((b0 & 0xF0) == 0xE0 && i + 2 < n) {
-      const unsigned char b1 = static_cast<unsigned char>(str[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(str[i + 2]);
-      if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
-        cp = (static_cast<uint32_t>(b0 & 0x0F) << 12) |
-             (static_cast<uint32_t>(b1 & 0x3F) << 6) |
-             static_cast<uint32_t>(b2 & 0x3F);
-        if (cp >= 0x800 && !(cp >= 0xD800U && cp <= 0xDFFFU)) len = 3;
-      }
-    } else if ((b0 & 0xF8) == 0xF0 && i + 3 < n) {
-      const unsigned char b1 = static_cast<unsigned char>(str[i + 1]);
-      const unsigned char b2 = static_cast<unsigned char>(str[i + 2]);
-      const unsigned char b3 = static_cast<unsigned char>(str[i + 3]);
-      if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
-        cp = (static_cast<uint32_t>(b0 & 0x07) << 18) |
-             (static_cast<uint32_t>(b1 & 0x3F) << 12) |
-             (static_cast<uint32_t>(b2 & 0x3F) << 6) |
-             static_cast<uint32_t>(b3 & 0x3F);
-        if (cp >= 0x10000U && cp <= 0x10FFFFU) len = 4;
-      }
-    }
+    const size_t len = decode_utf8_multibyte(str, i, cp);
     if (len == 0) {
       i++;
       continue;
@@ -762,112 +739,83 @@ void fast_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                          });
 }
 
-void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
-                       UiColor color, UiTextAlign align, const char *text,
-                       bool double_shadow) {
+namespace {
+
+// Layered text print shared by shadow/glow prints: drop shadows at +1/+2 px (`shadow_mask` bits 0/1),
+// an optional 4-way glow ring, then the foreground — blitted from the span cache when warm.
+void layered_print_impl(Rgb565Surface &it, int x, int y, UiFontView font, UiColor color,
+                        UiTextAlign align, const char *text, unsigned shadow_mask,
+                        UiColor glow_color, int glow_alpha_q8) {
   if (font == nullptr || text == nullptr || text[0] == '\0') return;
   const int cy0 = clip_y0();
   const int cy1 = clip_y1();
   if (cy1 < cy0) return;
 
+  static constexpr int kGlowOffsets[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+  const int g_alpha = std::clamp(glow_alpha_q8, 0, 256);
   uint16_t *fb = resolve_surface_fb(it);
   const int bpp = font.get_bpp();
-  if (fb != nullptr && bpp > 0 && bpp <= 4 && font.find_glyph_fn != nullptr) {
-    if (const TextCacheEntry *entry = text_cache_get_entry(font, text)) {
-      int x_start = 0, y_start = 0;
-      compute_pen_from_ink(x, y, align, entry->ink_x0, entry->ink_x1,
-                           entry->text_h, entry->baseline, x_start, y_start);
-      const int sh_max = double_shadow ? 2 : 1;
-      if (entry->text_h > 0 && (y_start + entry->text_h + sh_max <= cy0 || y_start > cy1)) return;
-      const int eff_cy0 = std::max(0, cy0);
-      const int eff_cy1 = std::min(SCREEN_H - 1, cy1);
-      if (eff_cy1 < eff_cy0) return;
-      const int mode = active_frame_endian_mode();
-      const UiColor fg = map_panel_color(color);
-      const uint16_t sh_hw = encode_hw_rgb565_unmapped(kChromeShadow);
-      const uint16_t fg_hw = encode_hw_rgb565_unmapped(fg);
-      static constexpr uint16_t kEmptyLut[16]{};
-      if (double_shadow) {
-        dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                                 x_start + 2, y_start + 2, eff_cy0, eff_cy1,
-                                 kChromeShadow, sh_hw, 256, false, 1, kEmptyLut);
+  const TextCacheEntry *entry = (fb != nullptr && bpp > 0 && bpp <= 4 && font.find_glyph_fn != nullptr)
+                                    ? text_cache_get_entry(font, text)
+                                    : nullptr;
+  if (entry == nullptr) {
+    for (int d = 2; d >= 1; --d) {
+      if ((shadow_mask & (1U << (d - 1))) != 0U) {
+        fast_print_impl(it, x + d, y + d, font, kChromeShadow, align, text, kColorOff);
       }
-      dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                               x_start + 1, y_start + 1, eff_cy0, eff_cy1,
-                               kChromeShadow, sh_hw, 256, false, 1, kEmptyLut);
-      dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                               x_start, y_start, eff_cy0, eff_cy1,
-                               fg, fg_hw, 256, false, 1, kEmptyLut);
-      return;
     }
+    if (g_alpha > 0) {
+      for (const auto &ofs : kGlowOffsets) {
+        fast_print_alpha_impl(it, x + ofs[0], y + ofs[1], font, glow_color, align, text, g_alpha);
+      }
+    }
+    fast_print_impl(it, x, y, font, color, align, text, kColorOff);
+    return;
   }
 
-  if (double_shadow) {
-    fast_print_impl(it, x + 2, y + 2, font, kChromeShadow, align, text, kColorOff);
+  int x_start = 0, y_start = 0;
+  compute_pen_from_ink(x, y, align, entry->ink_x0, entry->ink_x1,
+                       entry->text_h, entry->baseline, x_start, y_start);
+  const int sh_max = ((shadow_mask & 2U) != 0U) ? 2 : 1;
+  const int glow_up = (g_alpha > 0) ? 1 : 0;
+  if (entry->text_h > 0 && (y_start + entry->text_h + sh_max <= cy0 || y_start - glow_up > cy1)) return;
+  const int eff_cy0 = std::max(0, cy0);
+  const int eff_cy1 = std::min(SCREEN_H - 1, cy1);
+  if (eff_cy1 < eff_cy0) return;
+  const int mode = active_frame_endian_mode();
+  static constexpr uint16_t kEmptyLut[16]{};
+  auto blit_layer = [&](int dx, int dy, UiColor c, int alpha_q8) {
+    dispatch_blit_text_spans(mode, fb, entry->spans, entry->count, x_start + dx, y_start + dy,
+                             eff_cy0, eff_cy1, c, encode_hw_rgb565_unmapped(c), alpha_q8, false, 1, kEmptyLut);
+  };
+  for (int d = 2; d >= 1; --d) {
+    if ((shadow_mask & (1U << (d - 1))) != 0U) {
+      blit_layer(d, d, kChromeShadow, 256);
+    }
   }
-  fast_print_impl(it, x + 1, y + 1, font, kChromeShadow, align, text, kColorOff);
-  fast_print_impl(it, x, y, font, color, align, text, kColorOff);
+  if (g_alpha > 0) {
+    const UiColor gw = map_panel_color(glow_color);
+    for (const auto &ofs : kGlowOffsets) {
+      blit_layer(ofs[0], ofs[1], gw, g_alpha);
+    }
+  }
+  blit_layer(0, 0, map_panel_color(color), 256);
+}
+
+}  // namespace
+
+void shadow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
+                       UiColor color, UiTextAlign align, const char *text,
+                       bool double_shadow) {
+  layered_print_impl(it, x, y, font, color, align, text, double_shadow ? 3U : 1U, kColorOff, 0);
 }
 
 void glow_print_impl(Rgb565Surface &it, int x, int y, UiFontView font,
                      UiColor color, UiColor glow_color, int glow_alpha_q8,
                      UiTextAlign align, const char *text,
                      bool backdrop_shadow) {
-  if (font == nullptr || text == nullptr || text[0] == '\0') return;
-  const int cy0 = clip_y0();
-  const int cy1 = clip_y1();
-  if (cy1 < cy0) return;
-
-  const int g_alpha = std::clamp(glow_alpha_q8, 0, 256);
-  uint16_t *fb = resolve_surface_fb(it);
-  const int bpp = font.get_bpp();
-  if (fb != nullptr && bpp > 0 && bpp <= 4 && font.find_glyph_fn != nullptr) {
-    if (const TextCacheEntry *entry = text_cache_get_entry(font, text)) {
-      int x_start = 0, y_start = 0;
-      compute_pen_from_ink(x, y, align, entry->ink_x0, entry->ink_x1,
-                           entry->text_h, entry->baseline, x_start, y_start);
-      const int sh_max = backdrop_shadow ? 2 : 1;
-      if (entry->text_h > 0 && (y_start + entry->text_h + sh_max <= cy0 || y_start - 1 > cy1)) return;
-      const int eff_cy0 = std::max(0, cy0);
-      const int eff_cy1 = std::min(SCREEN_H - 1, cy1);
-      if (eff_cy1 < eff_cy0) return;
-      const int mode = active_frame_endian_mode();
-      const UiColor fg = map_panel_color(color);
-      const UiColor gw = map_panel_color(glow_color);
-      const uint16_t sh_hw = encode_hw_rgb565_unmapped(kChromeShadow);
-      const uint16_t gw_hw = encode_hw_rgb565_unmapped(gw);
-      const uint16_t fg_hw = encode_hw_rgb565_unmapped(fg);
-      static constexpr uint16_t kEmptyLut[16]{};
-      if (backdrop_shadow) {
-        dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                                 x_start + 2, y_start + 2, eff_cy0, eff_cy1,
-                                 kChromeShadow, sh_hw, 256, false, 1, kEmptyLut);
-      }
-      if (g_alpha > 0) {
-        static constexpr int kGlowOffsets[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
-        for (const auto &ofs : kGlowOffsets) {
-          dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                                   x_start + ofs[0], y_start + ofs[1], eff_cy0, eff_cy1,
-                                   gw, gw_hw, g_alpha, false, 1, kEmptyLut);
-        }
-      }
-      dispatch_blit_text_spans(mode, fb, entry->spans, entry->count,
-                               x_start, y_start, eff_cy0, eff_cy1,
-                               fg, fg_hw, 256, false, 1, kEmptyLut);
-      return;
-    }
-  }
-
-  if (backdrop_shadow) {
-    fast_print_impl(it, x + 2, y + 2, font, kChromeShadow, align, text, kColorOff);
-  }
-  if (g_alpha > 0) {
-    static constexpr int kGlowOffsets[4][2] = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
-    for (const auto &ofs : kGlowOffsets) {
-      fast_print_alpha_impl(it, x + ofs[0], y + ofs[1], font, glow_color, align, text, g_alpha);
-    }
-  }
-  fast_print_impl(it, x, y, font, color, align, text, kColorOff);
+  layered_print_impl(it, x, y, font, color, align, text, backdrop_shadow ? 2U : 0U,
+                     glow_color, glow_alpha_q8);
 }
 
 void fast_print_alpha_impl(Rgb565Surface &it, int x, int y, UiFontView font,
@@ -1207,6 +1155,12 @@ void art_row_span(int y, int cx, int &start_x, int &end_x) {
 #if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
      (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
     !LATTER_ROUND_DISPLAY
+#define LATTER_ART_PPA_FULL_FRAME 1
+#else
+#define LATTER_ART_PPA_FULL_FRAME 0
+#endif
+
+#if LATTER_ART_PPA_FULL_FRAME
 int uniform_art_dim_q8(bool show_controls, bool show_metadata, int dim_level) noexcept {
   if (dim_level == kArtDimWallLight) return 184;
   if (dim_level == kArtDimWallDark) return 84;
@@ -1430,6 +1384,33 @@ void draw_album_art_2x_upscale(uint16_t *fb_tgt, const uint16_t *src_data, int s
   }
 }
 
+#if LATTER_ART_PPA_FULL_FRAME
+// Full-frame PPA epilogue: report PSRAM coherency to the caller, or mirror the touched rows.
+void finish_ppa_art_frame(const uint16_t *fb_tgt, uint16_t *mirror_fb, int mirror_y_lo, int mirror_y_hi,
+                          bool *out_psram_coherent, bool coherent) noexcept {
+  if (out_psram_coherent != nullptr) {
+    *out_psram_coherent = coherent;
+    if (coherent) return;
+  }
+  if (mirror_fb == nullptr || mirror_fb == fb_tgt) return;
+  for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
+    const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+    std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
+  }
+}
+
+// Fills per-row PPA blend alpha from the art scrim profile and returns its cache key.
+uint32_t fill_art_row_alpha(ArtScaleScratch &scratch, bool apply_scrim, bool show_metadata,
+                            int dim_level) noexcept {
+  for (int y = 0; y < SCREEN_H; ++y) {
+    const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
+    scratch.row_alpha[y] = static_cast<uint8_t>(std::clamp(256 - mul_q8, 0, 255));
+  }
+  return (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
+         (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
+}
+#endif
+
 LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data, int src_w, int src_h, int cx,
                     bool is_standard, bool is_letterbox, bool apply_scrim, bool show_metadata, int dim_level,
                     uint16_t *mirror_fb = nullptr, int mirror_y_lo = 0, int mirror_y_hi = -1,
@@ -1489,9 +1470,7 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
   }
 
   if (src_w == SCREEN_W && src_h == SCREEN_H) {
-#if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
-     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
-    !LATTER_ROUND_DISPLAY
+#if LATTER_ART_PPA_FULL_FRAME
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
         is_clip_full_screen()) {
@@ -1502,46 +1481,19 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
         if (out_path_tag != nullptr) *out_path_tag = "1x_memcpy";
         ui_psram_cache_writeback(src_data, frame_bytes);
         blit_psram_band_fast(fb_tgt, src_data, 0, SCREEN_H - 1);
-        if (out_psram_coherent != nullptr) {
-          *out_psram_coherent = true;
-        } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
-          for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-            const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-            std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-          }
-        }
+        finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent, true);
         return;
       }
       if (uni_mul >= 0 && ppa_blend_uniform_dim_rgb565(fb_tgt, src_data, SCREEN_W, SCREEN_H, uni_mul)) {
         if (out_path_tag != nullptr) *out_path_tag = "1x_ppa";
-        if (out_psram_coherent != nullptr) {
-          *out_psram_coherent = true;
-        } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
-          for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-            const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-            std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-          }
-        }
+        finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent, true);
         return;
       }
       if (uni_mul < 0) {
-        for (int y = 0; y < SCREEN_H; ++y) {
-          const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
-          scratch.row_alpha[y] = static_cast<uint8_t>(std::clamp(256 - mul_q8, 0, 255));
-        }
-        const uint32_t scrim_key =
-            (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
-            (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
+        const uint32_t scrim_key = fill_art_row_alpha(scratch, apply_scrim, show_metadata, dim_level);
         if (ppa_blend_row_dim_rgb565(fb_tgt, src_data, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key)) {
           if (out_path_tag != nullptr) *out_path_tag = "1x_ppa_scrim";
-          if (out_psram_coherent != nullptr) {
-            *out_psram_coherent = true;
-          } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
-            for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-              const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-              std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-            }
-          }
+          finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent, true);
           return;
         }
       }
@@ -1572,9 +1524,7 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
     const int src_y0_fp = std::max(0, ((src_h << 12) - vis_src_h_fp) / 2);
 
     bool ppa_scaled = false;
-#if ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
-     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
-    !LATTER_ROUND_DISPLAY
+#if LATTER_ART_PPA_FULL_FRAME
     uint16_t *const fb_tgt = active_frame_buf16();
     if (fb_tgt != nullptr && !is_letterbox && start_y == 0 && end_y == SCREEN_H &&
         is_clip_full_screen()) {
@@ -1592,50 +1542,22 @@ LATTER_HOT_PIXEL void draw_album_art(Rgb565Surface &it, const uint16_t *src_data
         ppa_scaled = true;
         if (uni_mul == 256) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale";
-          if (out_psram_coherent != nullptr) {
-            *out_psram_coherent = !scale_sync_m2c;
-          }
-          if ((out_psram_coherent == nullptr || scale_sync_m2c) &&
-              mirror_fb != nullptr && mirror_fb != fb_tgt) {
-            for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-              const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-              std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-            }
-          }
+          finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent,
+                               !scale_sync_m2c);
           return;
         }
         if (uni_mul >= 0 &&
             ppa_blend_uniform_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, uni_mul, !scale_sync_m2c)) {
           if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_dim";
-          if (out_psram_coherent != nullptr) {
-            *out_psram_coherent = true;
-          } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
-            for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-              const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-              std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-            }
-          }
+          finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent, true);
           return;
         }
         if (uni_mul < 0) {
-          for (int y = 0; y < SCREEN_H; ++y) {
-            const int mul_q8 = compute_art_row_scale_q8(y, apply_scrim, show_metadata, dim_level);
-            scratch.row_alpha[y] = static_cast<uint8_t>(std::clamp(256 - mul_q8, 0, 255));
-          }
-          const uint32_t scrim_key =
-              (static_cast<uint32_t>(dim_level & 0xFF) << 4) |
-              (apply_scrim ? 2U : 0U) | (show_metadata ? 1U : 0U);
+          const uint32_t scrim_key = fill_art_row_alpha(scratch, apply_scrim, show_metadata, dim_level);
           if (ppa_blend_row_dim_rgb565(fb_tgt, fb_tgt, SCREEN_W, SCREEN_H, scratch.row_alpha, scrim_key,
                                        !scale_sync_m2c)) {
             if (out_path_tag != nullptr) *out_path_tag = "ppa_scale_scrim";
-            if (out_psram_coherent != nullptr) {
-              *out_psram_coherent = true;
-            } else if (mirror_fb != nullptr && mirror_fb != fb_tgt) {
-              for (int y = mirror_y_lo; y <= mirror_y_hi; ++y) {
-                const size_t off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
-                std::memcpy(mirror_fb + off, fb_tgt + off, static_cast<size_t>(SCREEN_W) * sizeof(uint16_t));
-              }
-            }
+            finish_ppa_art_frame(fb_tgt, mirror_fb, mirror_y_lo, mirror_y_hi, out_psram_coherent, true);
             return;
           }
         }
@@ -1795,6 +1717,17 @@ void art_canvas_spans(ArtCanvasCache &e, int cx, int src_w, int src_h, bool is_s
   }
 }
 
+void free_art_canvas_slot(ArtCanvasCache &e) noexcept {
+  if (e.px != nullptr || e.px_raw != nullptr) {
+    PsramPhaseBuf pb{e.px_raw, e.px};
+    ui_psram_phase_free(pb);
+    e.px_raw = nullptr;
+    e.px = nullptr;
+  }
+  e.data = nullptr;
+  e.last_use = 0;
+}
+
 }  // namespace
 
 ArtRect art_standard_rect(int cx, int src_w, int src_h, bool show_metadata, bool apply_scrim) {
@@ -1823,10 +1756,7 @@ ArtRect art_standard_rect(int cx, int src_w, int src_h, bool show_metadata, bool
   return {cx - w / 2, art_cy - h / 2, w, h};
 }
 
-#if LATTER_PANEL_IPS && \
-    ((defined(USE_ESP32) && defined(CONFIG_IDF_TARGET_ESP32P4)) || \
-     (defined(LATTER_HOST_TEST) && !defined(USE_ESP32) && defined(LATTER_FB_PPA) && (LATTER_FB_PPA != 0))) && \
-    !LATTER_ROUND_DISPLAY
+#if LATTER_PANEL_IPS && LATTER_ART_PPA_FULL_FRAME
 #define LATTER_ART_PPA_PREGRADE_IPS 1
 #else
 #define LATTER_ART_PPA_PREGRADE_IPS 0
@@ -1913,14 +1843,7 @@ void art_canvas_drop(const void *data) {
 #endif
   if (g_art_canvas_entries == nullptr || data == nullptr) return;
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
-    ArtCanvasCache &e = g_art_canvas_entries[i];
-    if (e.data != data) continue;
-    PsramPhaseBuf pb{e.px_raw, e.px};
-    ui_psram_phase_free(pb);
-    e.px_raw = nullptr;
-    e.px = nullptr;
-    e.data = nullptr;
-    e.last_use = 0;
+    if (g_art_canvas_entries[i].data == data) free_art_canvas_slot(g_art_canvas_entries[i]);
   }
 }
 
@@ -1939,16 +1862,7 @@ void art_canvas_trim_to_one() noexcept {
     }
   }
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
-    if (i == keep_idx) continue;
-    ArtCanvasCache &e = g_art_canvas_entries[i];
-    if (e.px != nullptr || e.px_raw != nullptr) {
-      PsramPhaseBuf pb{e.px_raw, e.px};
-      ui_psram_phase_free(pb);
-      e.px_raw = nullptr;
-      e.px = nullptr;
-    }
-    e.data = nullptr;
-    e.last_use = 0;
+    if (i != keep_idx) free_art_canvas_slot(g_art_canvas_entries[i]);
   }
 }
 
@@ -1958,15 +1872,7 @@ void art_canvas_drop_all() noexcept {
 #endif
   if (g_art_canvas_entries == nullptr) return;
   for (int i = 0; i < kArtCacheActiveSlots; i++) {
-    ArtCanvasCache &e = g_art_canvas_entries[i];
-    if (e.px != nullptr || e.px_raw != nullptr) {
-      PsramPhaseBuf pb{e.px_raw, e.px};
-      ui_psram_phase_free(pb);
-      e.px_raw = nullptr;
-      e.px = nullptr;
-    }
-    e.data = nullptr;
-    e.last_use = 0;
+    free_art_canvas_slot(g_art_canvas_entries[i]);
   }
 }
 
@@ -2135,37 +2041,18 @@ LATTER_HOT_PIXEL void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint1
     uint16_t *const row = buf + row_off;
     uint16_t *const mrow =
         (mirror_fb != nullptr && y >= mirror_lo && y <= mirror_hi) ? (mirror_fb + row_off) : nullptr;
-    if (mrow != nullptr) {
-      int x = x0;
-      if (x <= x1 && (reinterpret_cast<uintptr_t>(row + x) & 2U) != 0U) {
-        const uint16_t px = lut[row[x]];
-        row[x] = px;
-        mrow[x] = px;
-        ++x;
-      }
-      if ((reinterpret_cast<uintptr_t>(mrow + x) & 2U) == 0U) {
-        while (x + 1 <= x1) {
-          uint32_t in2 = 0U;
-          std::memcpy(&in2, row + x, sizeof(uint32_t));
-          const uint32_t out2 =
-              static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
-              (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
-          std::memcpy(row + x, &out2, sizeof(uint32_t));
-          std::memcpy(mrow + x, &out2, sizeof(uint32_t));
-          x += 2;
-        }
-      }
-      for (; x <= x1; ++x) {
-        const uint16_t px = lut[row[x]];
-        row[x] = px;
-        mrow[x] = px;
-      }
-    } else {
-      int x = x0;
-      if (x <= x1 && (reinterpret_cast<uintptr_t>(row + x) & 2U) != 0U) {
-        row[x] = lut[row[x]];
-        ++x;
-      }
+    auto map_px = [&](int xi) {
+      const uint16_t px = lut[row[xi]];
+      row[xi] = px;
+      if (mrow != nullptr) mrow[xi] = px;
+    };
+    int x = x0;
+    if (x <= x1 && (reinterpret_cast<uintptr_t>(row + x) & 2U) != 0U) {
+      map_px(x);
+      ++x;
+    }
+    // 2-pixel words only when the mirror row shares the framebuffer row's 32-bit alignment.
+    if (mrow == nullptr || (reinterpret_cast<uintptr_t>(mrow + x) & 2U) == 0U) {
       while (x + 1 <= x1) {
         uint32_t in2 = 0U;
         std::memcpy(&in2, row + x, sizeof(uint32_t));
@@ -2173,11 +2060,12 @@ LATTER_HOT_PIXEL void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint1
             static_cast<uint32_t>(lut[in2 & 0xFFFFU]) |
             (static_cast<uint32_t>(lut[in2 >> 16]) << 16);
         std::memcpy(row + x, &out2, sizeof(uint32_t));
+        if (mrow != nullptr) std::memcpy(mrow + x, &out2, sizeof(uint32_t));
         x += 2;
       }
-      for (; x <= x1; ++x) {
-        row[x] = lut[row[x]];
-      }
+    }
+    for (; x <= x1; ++x) {
+      map_px(x);
     }
   }
 }
@@ -2185,27 +2073,12 @@ LATTER_HOT_PIXEL void apply_ips_rgb565_lut_art_region(uint16_t *buf, const uint1
 }  // namespace
 #endif
 
-inline int compute_art_max_mul_q8(bool is_standard, bool apply_scrim, bool show_metadata,
-                                  int dim_level) noexcept {
-  if (is_standard) {
-    if (dim_level == kArtDimWallLight) return 184;
-    if (dim_level == kArtDimWallDark) return 84;
-    if (dim_level == kArtDimLyricsHud || dim_level >= kArtDimMenu) return 64;
-    if (dim_level == kArtDimLyrics) return 84;
-    if (dim_level == kArtDimMusicHud) return apply_scrim ? 96 : 256;
-    return apply_scrim ? 140 : 256;
-  }
+inline int compute_art_max_mul_q8(bool apply_scrim, int dim_level) noexcept {
   if (dim_level == kArtDimWallLight) return 184;
-  if (dim_level == kArtDimWallDark) return 84;
-  if (dim_level == kArtDimLyrics) return 84;
+  if (dim_level == kArtDimWallDark || dim_level == kArtDimLyrics) return 84;
   if (dim_level == kArtDimMenu || dim_level >= kArtDimLyricsHud) return 64;
-  if (dim_level == kArtDimMusicHud) {
-    if (apply_scrim) return 96;
-    return 256;
-  }
-  if (apply_scrim) return 140;
-  return 256;
-  (void)show_metadata;
+  if (dim_level == kArtDimMusicHud) return apply_scrim ? 96 : 256;
+  return apply_scrim ? 140 : 256;
 }
 
 inline uint32_t build_art_cache_mode_key(bool is_standard, bool is_letterbox, bool apply_scrim,
@@ -2242,7 +2115,7 @@ bool render_album_art_canvas_view(Rgb565Surface &it, ArtImageView target_art, in
   const int src_w = target_art.width;
   const int src_h = target_art.height;
   const bool full_bleed = !is_standard && !is_letterbox;
-  const int max_mul_q8 = compute_art_max_mul_q8(is_standard, apply_scrim, show_metadata, dim_level);
+  const int max_mul_q8 = compute_art_max_mul_q8(apply_scrim, dim_level);
 
   if (full_bleed) {
     frame_base_claim();

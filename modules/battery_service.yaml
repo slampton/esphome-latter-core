@@ -10,9 +10,9 @@ binary_sensor:
   # Forward physical PWR key edges directly into LatterRuntime (all PMU boards define pwr_key).
   - id: !extend pwr_key
     on_press:
-      - lambda: 'latter_core::latter_runtime().on_pwr_key_press(millis());'
+      - lambda: 'latter_core::latter_runtime_component().on_pwr_key_press(millis());'
     on_release:
-      - lambda: 'latter_core::latter_runtime().on_pwr_key_release(millis());'
+      - lambda: 'latter_core::latter_runtime_component().on_pwr_key_release(millis());'
 
   - platform: template
     name: "USB Power Connected"
@@ -79,4 +79,4 @@ button:
     on_press:
       - lambda: |-
           latter_core::battery_model().hib_reason = latter_core::HibernateReason::BUTTON;
-          latter_core::latter_runtime().enter_deep_sleep();
+          latter_core::latter_runtime_component().enter_deep_sleep();

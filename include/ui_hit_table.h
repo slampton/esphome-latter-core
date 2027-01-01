@@ -73,11 +73,6 @@ struct FrameHitTable {
     dropped_count = 0;
   }
 
-  void reset_stats() noexcept {
-    dropped_count = 0;
-    dropped_max = 0;
-  }
-
   void add_rect(int x0, int y0, int w, int h, uint16_t widget_id,
                 uint8_t flags = kHitTap, int16_t param = 0, int hit_pad = 0,
                 int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary);
@@ -95,7 +90,10 @@ struct FrameHitTable {
   const HitRegion *hit_test(int tx, int ty, uint8_t required_flags = kHitTap) const;
   const HitRegion *find_by_id(uint16_t widget_id) const;
   const HitRegion *find_by_id_param(uint16_t widget_id, int16_t param) const;
-  const HitRegion *find_by_slot_part(uint16_t widget_id, int8_t slot_idx, WidgetPart part) const;
+  const HitRegion *find_by_slot_part(uint16_t widget_id, int8_t slot_idx,
+                                     WidgetPart part = WidgetPart::Primary) const;
+  const HitRegion *find_region(uint16_t widget_id, int16_t param,
+                               int8_t slot_idx, WidgetPart part) const;
 };
 
 FrameHitTable &frame_hits();
@@ -121,10 +119,18 @@ inline uint32_t &touch_last_target_key() {
   return s_last_target_key;
 }
 
-inline bool touch_allow_tap(uint32_t now_ms, uint32_t cooldown_ms = TOUCH_DEBOUNCE_BUTTON,
-                            uint32_t target_key = 0) {
-  uint32_t &last = touch_last_tap_ms();
-  uint32_t &last_key = touch_last_target_key();
+inline constexpr uint32_t hit_cooldown_ms(const HitRegion *h) noexcept {
+  if (h == nullptr) return TOUCH_DEBOUNCE_BUTTON;
+  if ((h->flags & kHitNoDebounce) != 0U) return 0U;
+  if ((h->flags & kHitDismiss) != 0U) return TOUCH_DEBOUNCE_DISMISS;
+  if ((h->flags & kHitRapid) != 0U) return TOUCH_DEBOUNCE_RAPID;
+  return TOUCH_DEBOUNCE_BUTTON;
+}
+
+inline bool touch_can_tap(uint32_t now_ms, uint32_t cooldown_ms = TOUCH_DEBOUNCE_BUTTON,
+                          uint32_t target_key = 0) noexcept {
+  const uint32_t last = touch_last_tap_ms();
+  const uint32_t last_key = touch_last_target_key();
   if (last != 0U) {
     if (target_key != 0U && last_key != 0U && target_key != last_key) {
       if ((now_ms - last) < 15U) return false;
@@ -132,8 +138,18 @@ inline bool touch_allow_tap(uint32_t now_ms, uint32_t cooldown_ms = TOUCH_DEBOUN
       if ((now_ms - last) <= cooldown_ms) return false;
     }
   }
-  last = (now_ms == 0U) ? 1U : now_ms;
-  last_key = target_key;
+  return true;
+}
+
+inline void touch_commit_tap(uint32_t now_ms, uint32_t target_key = 0) noexcept {
+  touch_last_tap_ms() = (now_ms == 0U) ? 1U : now_ms;
+  touch_last_target_key() = target_key;
+}
+
+inline bool touch_allow_tap(uint32_t now_ms, uint32_t cooldown_ms = TOUCH_DEBOUNCE_BUTTON,
+                            uint32_t target_key = 0) noexcept {
+  if (!touch_can_tap(now_ms, cooldown_ms, target_key)) return false;
+  touch_commit_tap(now_ms, target_key);
   return true;
 }
 
@@ -156,6 +172,8 @@ struct TouchGestureState {
   int start_context = 0;
   uint16_t long_press_wid = 0;
   int16_t long_press_param = 0;
+  int8_t long_press_slot_idx = -1;
+  WidgetPart long_press_part = WidgetPart::Primary;
   uint16_t pressed_wid = 0;
   uint16_t repeat_wid = 0;
   uint16_t slider_capture_wid = 0;
@@ -203,6 +221,8 @@ struct TouchGestureState {
     start_context = ctx_id;
     long_press_wid = 0;
     long_press_param = 0;
+    long_press_slot_idx = -1;
+    long_press_part = WidgetPart::Primary;
     pressed_wid = 0;
     repeat_wid = 0;
     slider_capture_wid = 0;
@@ -363,9 +383,12 @@ struct TouchGestureState {
     }
   }
 
-  void arm_long_press(uint16_t wid, int16_t param = 0) noexcept {
+  void arm_long_press(uint16_t wid, int16_t param = 0,
+                      int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary) noexcept {
     long_press_wid = wid;
     long_press_param = param;
+    long_press_slot_idx = slot_idx;
+    long_press_part = part;
     long_press_armed = (wid != 0U);
     long_press_fired = false;
   }

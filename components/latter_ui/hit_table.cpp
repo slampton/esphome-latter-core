@@ -126,4 +126,18 @@ const HitRegion *FrameHitTable::find_by_slot_part(uint16_t widget_id, int8_t slo
   return nullptr;
 }
 
+const HitRegion *FrameHitTable::find_region(uint16_t widget_id, int16_t param,
+                                            int8_t slot_idx, WidgetPart part) const {
+  if (widget_id == 0) return nullptr;
+  for (int i = static_cast<int>(count) - 1; i >= 0; i--) {
+    if (regions[i].widget_id == widget_id &&
+        regions[i].param == param &&
+        regions[i].slot_idx == slot_idx &&
+        regions[i].part == part) {
+      return &regions[i];
+    }
+  }
+  return find_by_slot_part(widget_id, slot_idx, part);
+}
+
 }  // namespace latter_ui

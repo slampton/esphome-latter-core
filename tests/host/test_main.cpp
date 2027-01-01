@@ -194,14 +194,13 @@ std::string build_verify_wire_dump() {
     }
   }
 
-  CalendarRecord cal_recs[8]{};
-  const size_t cal_rec_n = parse_calendar_records(cal.summary, cal_recs, 8U);
+  const size_t cal_rec_n = cal.summary_count;
   const std::string_view first_cal_title =
       (cwin.count > 0) ? std::string_view(cwin.events[0].title)
-                       : (cal_rec_n > 0U ? cal_recs[0].title : std::string_view{});
+                       : (cal_rec_n > 0U ? std::string_view(cal.summary[0].title) : std::string_view{});
   const std::string_view first_cal_loc =
       (cwin.count > 0) ? std::string_view(cwin.events[0].location)
-                       : (cal_rec_n > 0U ? cal_recs[0].location : std::string_view{});
+                       : (cal_rec_n > 0U ? std::string_view(cal.summary[0].location) : std::string_view{});
 
   const int phrase_cnt = hh.broadcast_phrase_count();
 
@@ -309,9 +308,8 @@ std::string build_verify_wire_dump() {
   json_append_escaped(out, wx.sun_state);
   out += ",\"moon_phase\":";
   json_append_escaped(out, wx.moon_phase);
-  ForecastDayRecord fc_recs[5]{};
   out += ",\"forecast_count\":";
-  out += std::to_string(parse_weather_forecast_5d(wx.forecast_5d, fc_recs, 5U));
+  out += std::to_string(wx.forecast_5d_count);
   out += "}";
 
   out += ",\"area\":{\"area_id\":";
@@ -357,9 +355,8 @@ std::string build_verify_wire_dump() {
   out += std::to_string(cwin.count);
   out += ",\"source_count\":";
   out += std::to_string(cal_src_n);
-  std::string cal_locs[16];
   out += ",\"location_count\":";
-  out += std::to_string(parse_calendar_locations_catalog(cal.locations_catalog, cal_locs, 16U));
+  out += std::to_string(std::min<size_t>(cal.locations.size(), 16U));
   out += ",\"first_title\":";
   json_append_escaped(out, first_cal_title);
   out += ",\"first_location\":";
@@ -380,7 +377,7 @@ std::string build_verify_wire_dump() {
   out += ",\"configured_count\":";
   out += std::to_string(rem.configured_count);
   out += ",\"parsed_slot_count\":";
-  out += std::to_string(rs.remote.slots.size());
+  out += std::to_string(remote_slots().size());
   out += ",\"slot0_name\":";
   json_append_escaped(out, slot0 != nullptr ? std::string_view(slot0->name) : std::string_view{});
   out += ",\"slot0_entity\":";
@@ -705,7 +702,8 @@ int main(int argc, char **argv) {
   latter_ui::game_input().clear();
   latter_ui::teardown_active_game_session();
   const auto &gmod = latter_ui::games_app_module();
-  LATTER_CHECK(gmod.id() == latter_core::PageId::GAMES);
+  LATTER_CHECK(gmod.required_caps() == latter_core::kProtoCapGames);
+  LATTER_CHECK(std::string_view(latter_ui::app_module_route(latter_core::PageId::GAMES)) == "app:games");
   LATTER_CHECK(!latter_ui::active_game_needs_anim(1000U));
   std::printf("[HOST TEST PASS] NO_GAMES_LINK %dx%d — LATTER_HAS_GAMES=0 link & smoke verified.\n",
               latter_ui::SCREEN_W, latter_ui::SCREEN_H);
@@ -738,6 +736,7 @@ int main(int argc, char **argv) {
 #endif
 
   std::string filter_csv;
+  bool count_checks = false;
   for (int i = 1; i < argc; ++i) {
     const std::string_view arg(argv[i]);
 #ifndef LATTER_HOST_CORE_ONLY
@@ -750,6 +749,10 @@ int main(int argc, char **argv) {
         std::printf("%s\n", s.name);
       }
       return 0;
+    }
+    if (arg == "--count-checks") {
+      count_checks = true;
+      continue;
     }
     if (arg == "--filter" && i + 1 < argc) {
       if (!filter_csv.empty()) filter_csv.push_back(',');
@@ -764,8 +767,12 @@ int main(int argc, char **argv) {
   for (const auto &s : kSuites) {
     if (latter_test::suite_matches_filter(s.name, filter_csv)) {
       latter_test::reset_test_spies();
+      const unsigned long long checks_before = latter_test::g_executed_checks;
       s.fn();
       ++ran_count;
+      if (count_checks) {
+        std::printf("[HOST TEST CHECKS] %s=%llu\n", s.name, latter_test::g_executed_checks - checks_before);
+      }
     }
   }
   if (ran_count == 0) {

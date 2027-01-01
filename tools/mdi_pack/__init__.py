@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .catalog_sync import build_from_mdi_js, check_committed, sync_runtime
+from .catalog_sync import build_from_catalog, build_from_mdi_js, check_committed
 from .glyph_raster import (
     BUCKET_ICONS,
     OP_CLOSE,
@@ -17,7 +17,6 @@ from .glyph_raster import (
     verify_bytecode_stream,
 )
 from .pack_writer import (
-    CPP_RUNTIME,
     lzss_compress,
     lzss_decompress,
     render_mdi_pack_cpp,
@@ -25,13 +24,13 @@ from .pack_writer import (
 
 __all__ = [
     "BUCKET_ICONS",
-    "CPP_RUNTIME",
     "OP_CLOSE",
     "OP_CUBIC",
     "OP_HLINE",
     "OP_MOVE",
     "OP_VLINE",
     "arc_to_cubics",
+    "build_from_catalog",
     "build_from_mdi_js",
     "check_committed",
     "encode_svg_path",
@@ -40,6 +39,5 @@ __all__ = [
     "lzss_decompress",
     "q_coord",
     "render_mdi_pack_cpp",
-    "sync_runtime",
     "verify_bytecode_stream",
 ]

@@ -414,36 +414,11 @@ void test_intercom_protocol_and_session_fsm() {
   reset_runtime_state();
 
   // 1. Parse intercom_peers payload (devices + areas)
-  std::string peers_json;
-  {
-    JsonWriter jw(peers_json);
-    jw.begin_object();
-    jw.key("peers");
-    jw.begin_array();
-    jw.begin_object();
-    jw.kv_str("id", "kitchen-desk");
-    jw.kv_str("n", "Kitchen Desk");
-    jw.kv_str("a", "Kitchen");
-    jw.kv_str("k", "d");
-    jw.kv_str("s", "r");
-    jw.end_object();
-    jw.begin_object();
-    jw.kv_str("id", "office");
-    jw.kv_str("n", "Office");
-    jw.kv_str("a", "");
-    jw.kv_str("k", "a");
-    jw.kv_str("s", "r");
-    jw.end_object();
-    jw.begin_object();
-    jw.kv_str("id", "bedroom-wrist");
-    jw.kv_str("n", "Bedroom");
-    jw.kv_str("a", "Bedroom");
-    jw.kv_str("k", "d");
-    jw.kv_str("s", "d");
-    jw.end_object();
-    jw.end_array();
-    jw.end_object();
-  }
+  const std::string peers_json =
+      R"({"peers":[)"
+      R"({"id":"kitchen-desk","n":"Kitchen Desk","a":"Kitchen","k":"d","s":"r"},)"
+      R"({"id":"office","n":"Office","a":"","k":"a","s":"r"},)"
+      R"({"id":"bedroom-wrist","n":"Bedroom","a":"Bedroom","k":"d","s":"d"}]})";
   LATTER_CHECK(dispatch_proto_domain_push("intercom_peers", build_proto_json_packet(10, 1, peers_json), 1000U));
   const auto &peers = intercom_peers_state().peers;
   LATTER_CHECK(peers.size() == 3U);
@@ -452,96 +427,53 @@ void test_intercom_protocol_and_session_fsm() {
   LATTER_CHECK(!peers[2].is_callable() && peers[2].status == 'd');
 
   // 2. Parse intercom_call transitions: ringing_in -> active (full) -> idle
-  LATTER_CHECK(dispatch_proto_domain_push(
-      "intercom_call",
-      build_proto_kv_packet(10, 1, {{"call_id", "ic_100"},
-                                    {"state", "ringing_in"},
-                                    {"kind", "device"},
-                                    {"peer_id", "kitchen-desk"},
-                                    {"peer_name", "Kitchen Desk"},
-                                    {"peer_area", "Kitchen"},
-                                    {"duplex", "full"}}),
-      2000U));
+  auto push_call = [](uint32_t rev, uint32_t ts,
+                      std::initializer_list<std::pair<std::string_view, std::string_view>> kv) {
+    LATTER_CHECK(dispatch_proto_domain_push("intercom_call", build_proto_kv_packet(10, rev, kv), ts));
+    proto_domain_reducer().reduce("intercom_call", ts);
+  };
   const int prev_chimes = spy_runtime().play_alert_chime_calls;
-  proto_domain_reducer().reduce("intercom_call", 2000U);
-  LATTER_CHECK(intercom_call_state().is_ringing_in());
-  LATTER_CHECK(intercom_call_takeover_active());
-  LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 1);
-  LATTER_CHECK(spy_runtime().last_chime_id == AlertChimeId::Intercom);
+  push_call(1, 2000U, {{"call_id", "ic_100"}, {"state", "ringing_in"}, {"kind", "device"},
+                       {"peer_id", "kitchen-desk"}, {"peer_name", "Kitchen Desk"},
+                       {"peer_area", "Kitchen"}, {"duplex", "full"}});
+  LATTER_CHECK(intercom_call_state().is_ringing_in() && intercom_call_takeover_active());
+  LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 1 &&
+               spy_runtime().last_chime_id == AlertChimeId::Intercom);
 
   const int prev_stop_chimes = spy_runtime().stop_alert_chime_calls;
-  LATTER_CHECK(dispatch_proto_domain_push(
-      "intercom_call",
-      build_proto_kv_packet(10, 2, {{"call_id", "ic_100"},
-                                    {"state", "active"},
-                                    {"kind", "device"},
-                                    {"peer_id", "kitchen-desk"},
-                                    {"peer_name", "Kitchen Desk"},
-                                    {"duplex", "full"},
-                                    {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}}),
-      3000U));
-  proto_domain_reducer().reduce("intercom_call", 3000U);
+  push_call(2, 3000U, {{"call_id", "ic_100"}, {"state", "active"}, {"kind", "device"},
+                       {"peer_id", "kitchen-desk"}, {"peer_name", "Kitchen Desk"}, {"duplex", "full"},
+                       {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}});
   LATTER_CHECK(spy_runtime().stop_alert_chime_calls == prev_stop_chimes + 1);
   LATTER_CHECK(intercom_call_state().is_active() && intercom_call_state().local_active_since_ms == 3000U);
   LATTER_CHECK(intercom_session().phase() == IntercomPhase::TwoWayActive);
 
   // Incoming ring cancelled/timed out before pickup also stops the repeating chime immediately
-  LATTER_CHECK(dispatch_proto_domain_push(
-      "intercom_call",
-      build_proto_kv_packet(10, 3, {{"call_id", "ic_101"},
-                                    {"state", "ringing_in"},
-                                    {"kind", "device"},
-                                    {"peer_id", "kitchen-desk"},
-                                    {"peer_name", "Kitchen Desk"},
-                                    {"duplex", "full"}}),
-      3100U));
-  proto_domain_reducer().reduce("intercom_call", 3100U);
+  push_call(3, 3100U, {{"call_id", "ic_101"}, {"state", "ringing_in"}, {"kind", "device"},
+                       {"peer_id", "kitchen-desk"}, {"peer_name", "Kitchen Desk"}, {"duplex", "full"}});
   LATTER_CHECK(spy_runtime().play_alert_chime_calls == prev_chimes + 2);
-  LATTER_CHECK(dispatch_proto_domain_push(
-      "intercom_call",
-      build_proto_kv_packet(10, 4, {{"call_id", ""}, {"state", "idle"}}),
-      3200U));
-  proto_domain_reducer().reduce("intercom_call", 3200U);
+  push_call(4, 3200U, {{"call_id", ""}, {"state", "idle"}});
   LATTER_CHECK(spy_runtime().stop_alert_chime_calls == prev_stop_chimes + 2);
 
   // Restore active call state for session controller RPC checks below
-  LATTER_CHECK(dispatch_proto_domain_push(
-      "intercom_call",
-      build_proto_kv_packet(10, 5, {{"call_id", "ic_100"},
-                                    {"state", "active"},
-                                    {"kind", "device"},
-                                    {"peer_id", "kitchen-desk"},
-                                    {"peer_name", "Kitchen Desk"},
-                                    {"duplex", "full"},
-                                    {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}}),
-      3300U));
-  proto_domain_reducer().reduce("intercom_call", 3300U);
+  push_call(5, 3300U, {{"call_id", "ic_100"}, {"state", "active"}, {"kind", "device"},
+                       {"peer_id", "kitchen-desk"}, {"peer_name", "Kitchen Desk"}, {"duplex", "full"},
+                       {"ws_url", "ws://10.0.20.10:8123/api/latter/intercom/ws/desk?sig=xyz"}});
 
   // 3. Session controller RPC outputs
-  MockRpcOutbox outbox{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-
-  intercom_session().toggle_mute(3500U);
-  LATTER_CHECK(!outbox.published.empty() && outbox.published.back().find("\"mute\"") != std::string::npos);
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  intercom_session().toggle_mute(3600U);
-  LATTER_CHECK(outbox.published.back().find("\"unmute\"") != std::string::npos);
-
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  intercom_session().set_ptt(true, 3700U);
-  LATTER_CHECK(outbox.published.back().find("\"ptt_start\"") != std::string::npos);
-
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  intercom_session().call_area("office", 4000U, true);
-  LATTER_CHECK(outbox.published.back().find("\"call_area\"") != std::string::npos);
-  LATTER_CHECK(outbox.published.back().find("\"office\"") != std::string::npos);
-  LATTER_CHECK(outbox.published.back().find("doorbell_intercom") == std::string::npos);
-
-  reset_test_rpc_outbox();
+  {
+    ScopedRpcOutbox outbox{};
+    intercom_session().toggle_mute(3500U);
+    LATTER_CHECK(!outbox.empty() && outbox.box.published.back().find("\"mute\"") != std::string::npos);
+    intercom_session().toggle_mute(3600U);
+    LATTER_CHECK(outbox.box.published.back().find("\"unmute\"") != std::string::npos);
+    intercom_session().set_ptt(true, 3700U);
+    LATTER_CHECK(outbox.box.published.back().find("\"ptt_start\"") != std::string::npos);
+    intercom_session().call_area("office", 4000U, true);
+    LATTER_CHECK(outbox.box.published.back().find("\"call_area\"") != std::string::npos &&
+                 outbox.box.published.back().find("\"office\"") != std::string::npos &&
+                 outbox.box.published.back().find("doorbell_intercom") == std::string::npos);
+  }
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
   reset_runtime_state();
 }

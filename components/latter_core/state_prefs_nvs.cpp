@@ -46,66 +46,46 @@ void seed_hardware_sleep_defaults_for_traits(PersistedDevicePrefs &p,
   seed_hardware_sleep_defaults_from_codec(p, is_stationary, is_wearable, is_round_display, has_battery);
 }
 
-std::string normalize_tools_items_csv(std::string_view sv) {
-  std::string_view seen[6]{};
-  int count = 0;
-  size_t start = 0;
-  while (start <= sv.size() && count < 6) {
+namespace {
+
+template <size_t MaxN, typename ValidFn>
+std::string normalize_catalog_csv_(std::string_view sv, const char *default_csv, ValidFn &&valid_fn) {
+  std::string_view seen[MaxN]{};
+  size_t count = 0U, start = 0U;
+  while (start <= sv.size() && count < MaxN) {
     const size_t pos = sv.find(',', start);
     const std::string_view tok = trim_ascii_ws(
         (pos == std::string_view::npos) ? sv.substr(start) : sv.substr(start, pos - start));
-    if (tools_subpage_for_token(tok) > 0) {
+    if (valid_fn(tok)) {
       bool dup = false;
-      for (int i = 0; i < count; ++i) {
-        if (seen[i] == tok) {
-          dup = true;
-          break;
-        }
+      for (size_t i = 0U; i < count; ++i) {
+        if (seen[i] == tok) { dup = true; break; }
       }
       if (!dup) seen[count++] = tok;
     }
     if (pos == std::string_view::npos) break;
-    start = pos + 1;
+    start = pos + 1U;
   }
-  if (count <= 0) return std::string(kDefaultToolsItems);
+  if (count == 0U) return std::string(default_csv);
   std::string out;
-  out.reserve(56);
-  for (int i = 0; i < count; ++i) {
-    if (i > 0) out.push_back(',');
+  out.reserve(64U);
+  for (size_t i = 0U; i < count; ++i) {
+    if (i > 0U) out.push_back(',');
     out.append(seen[i]);
   }
   return out;
 }
 
+}  // namespace
+
+std::string normalize_tools_items_csv(std::string_view sv) {
+  return normalize_catalog_csv_<6U>(sv, kDefaultToolsItems,
+                                    [](std::string_view t) { return tools_subpage_for_token(t) > 0; });
+}
+
 std::string normalize_games_items_csv(std::string_view sv) {
-  std::string_view seen[5]{};
-  int count = 0;
-  size_t start = 0;
-  while (start <= sv.size() && count < 5) {
-    const size_t pos = sv.find(',', start);
-    const std::string_view tok = trim_ascii_ws(
-        (pos == std::string_view::npos) ? sv.substr(start) : sv.substr(start, pos - start));
-    if (game_id_for_token(tok) > 0) {
-      bool dup = false;
-      for (int i = 0; i < count; ++i) {
-        if (seen[i] == tok) {
-          dup = true;
-          break;
-        }
-      }
-      if (!dup) seen[count++] = tok;
-    }
-    if (pos == std::string_view::npos) break;
-    start = pos + 1;
-  }
-  if (count <= 0) return std::string(kDefaultGamesItems);
-  std::string out;
-  out.reserve(64);
-  for (int i = 0; i < count; ++i) {
-    if (i > 0) out.push_back(',');
-    out.append(seen[i]);
-  }
-  return out;
+  return normalize_catalog_csv_<5U>(sv, kDefaultGamesItems,
+                                    [](std::string_view t) { return game_id_for_token(t) > 0; });
 }
 
 namespace {
@@ -373,6 +353,38 @@ void reset_persisted_prefs_nvs_for_test() {
   prefs_nvs_sync_state() = PrefsNvsSyncState{};
 }
 
+#ifdef USE_ESP32
+namespace {
+
+bool esp_nvs_read_blob_(const char *key, size_t min_len, std::vector<uint8_t> &out) {
+  out.clear();
+  nvs_handle_t nvs = 0;
+  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) != ESP_OK) return false;
+  size_t blob_len = 0U;
+  bool ok = false;
+  if (nvs_get_blob(nvs, key, nullptr, &blob_len) == ESP_OK &&
+      blob_len >= min_len && blob_len <= kNvsPrefsMaxBlobBytes) {
+    out.resize(blob_len);
+    size_t read_len = blob_len;
+    ok = (nvs_get_blob(nvs, key, out.data(), &read_len) == ESP_OK && read_len == blob_len);
+    if (!ok) out.clear();
+  }
+  nvs_close(nvs);
+  return ok;
+}
+
+bool esp_nvs_write_blob_(const char *key, const uint8_t *data, size_t len) {
+  nvs_handle_t nvs = 0;
+  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
+  esp_err_t err = nvs_set_blob(nvs, key, data, len);
+  if (err == ESP_OK) err = nvs_commit(nvs);
+  nvs_close(nvs);
+  return err == ESP_OK;
+}
+
+}  // namespace
+#endif
+
 bool load_persisted_prefs() {
   auto &st = device_prefs_state();
   auto &nvs_sync = prefs_nvs_sync_state();
@@ -381,39 +393,24 @@ bool load_persisted_prefs() {
   nvs_sync.has_saved = false;
   nvs_sync.saved_crc = 0U;
   nvs_sync.saved_len = 0U;
+  bool decoded = false;
 #ifdef USE_ESP32
-  nvs_handle_t nvs = 0;
-  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) == ESP_OK) {
-    size_t required_size = 0U;
-    const esp_err_t sz_err = nvs_get_blob(nvs, kPersistedPrefsNvsKey, nullptr, &required_size);
-    bool ok = false;
-    std::vector<uint8_t> raw;
-    if (sz_err == ESP_OK && required_size >= kTlvHeaderBytes && required_size <= kNvsPrefsMaxBlobBytes) {
-      raw.resize(required_size);
-      size_t read_len = required_size;
-      if (nvs_get_blob(nvs, kPersistedPrefsNvsKey, raw.data(), &read_len) == ESP_OK) {
-        ok = decode_persisted_prefs_tlv(raw.data(), read_len, persisted_prefs());
-      }
-    }
-    nvs_close(nvs);
-    if (ok) {
-      const std::vector<uint8_t> canon = encode_persisted_prefs_tlv(persisted_prefs());
-      nvs_sync.has_saved = true;
-      nvs_sync.saved_crc = tlv_read_u32_le(canon.data() + 8);
-      nvs_sync.saved_len = canon.size();
-      return true;
-    }
+  std::vector<uint8_t> raw;
+  if (esp_nvs_read_blob_(kPersistedPrefsNvsKey, kTlvHeaderBytes, raw)) {
+    decoded = decode_persisted_prefs_tlv(raw.data(), raw.size(), persisted_prefs());
   }
 #else
-  if (!nvs_sync.host_blob.empty() &&
-      decode_persisted_prefs_tlv(nvs_sync.host_blob.data(), nvs_sync.host_blob.size(), persisted_prefs())) {
+  decoded = !nvs_sync.host_blob.empty() &&
+            decode_persisted_prefs_tlv(nvs_sync.host_blob.data(), nvs_sync.host_blob.size(),
+                                       persisted_prefs());
+#endif
+  if (decoded) {
     const std::vector<uint8_t> canon = encode_persisted_prefs_tlv(persisted_prefs());
     nvs_sync.has_saved = true;
     nvs_sync.saved_crc = tlv_read_u32_le(canon.data() + 8);
     nvs_sync.saved_len = canon.size();
     return true;
   }
-#endif
   persisted_prefs() = PersistedDevicePrefs{};
   seed_hardware_sleep_defaults(persisted_prefs());
   clamp_prefs_to_capabilities(persisted_prefs());
@@ -441,29 +438,15 @@ bool save_persisted_prefs() {
     return true;
   }
 #ifdef USE_ESP32
-  nvs_handle_t nvs = 0;
-  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
-  esp_err_t err = nvs_set_blob(nvs, kPersistedPrefsNvsKey, blob.data(), blob.size());
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-  if (err == ESP_OK) {
-    nvs_sync.has_saved = true;
-    nvs_sync.saved_crc = crc;
-    nvs_sync.saved_len = blob.size();
-    nvs_sync.write_count++;
-    return true;
-  }
-  return false;
+  if (!esp_nvs_write_blob_(kPersistedPrefsNvsKey, blob.data(), blob.size())) return false;
 #else
   nvs_sync.host_blob = blob;
+#endif
   nvs_sync.has_saved = true;
   nvs_sync.saved_crc = crc;
   nvs_sync.saved_len = blob.size();
   nvs_sync.write_count++;
   return true;
-#endif
 }
 
 bool flush_persisted_prefs_if_dirty() {
@@ -499,21 +482,7 @@ bool nvs_load_private_blob(const char *key, std::vector<uint8_t> &out) {
   out.clear();
   if (key == nullptr || key[0] == '\0') return false;
 #ifdef USE_ESP32
-  nvs_handle_t nvs = 0;
-  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READONLY, &nvs) != ESP_OK) return false;
-  size_t blob_len = 0U;
-  const esp_err_t sz_err = nvs_get_blob(nvs, key, nullptr, &blob_len);
-  bool ok = false;
-  if (sz_err == ESP_OK && blob_len > 0U && blob_len <= kNvsPrefsMaxBlobBytes) {
-    out.resize(blob_len);
-    if (nvs_get_blob(nvs, key, out.data(), &blob_len) == ESP_OK && blob_len == out.size()) {
-      ok = true;
-    } else {
-      out.clear();
-    }
-  }
-  nvs_close(nvs);
-  return ok;
+  return esp_nvs_read_blob_(key, 1U, out);
 #else
   for (const auto &entry : host_private_nvs_store()) {
     if (entry.key == key) {
@@ -531,14 +500,7 @@ bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len) {
     return false;
   }
 #ifdef USE_ESP32
-  nvs_handle_t nvs = 0;
-  if (nvs_open(kPersistedPrefsNvsNamespace, NVS_READWRITE, &nvs) != ESP_OK) return false;
-  esp_err_t err = nvs_set_blob(nvs, key, data, len);
-  if (err == ESP_OK) {
-    err = nvs_commit(nvs);
-  }
-  nvs_close(nvs);
-  return err == ESP_OK;
+  return esp_nvs_write_blob_(key, data, len);
 #else
   auto &store = host_private_nvs_store();
   for (auto &entry : store) {
@@ -807,6 +769,61 @@ void apply_single_pref_kv(std::string_view key_sv,
   }
 }
 
+bool apply_prefs_kv_object_(std::string_view obj_raw, bool skip_sync_meta, bool strict_errors,
+                            PersistedDevicePrefs &p, DevicePrefsState &st,
+                            PrefMask &changed_mask, uint32_t &out_effects) {
+  if (obj_raw.empty()) return true;
+  JsonCursor cur(obj_raw);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return !strict_errors;
+  std::string_view key, val_sv;
+  std::string key_scratch, val_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    if (skip_sync_meta && (key == "prefs_seq" || key == "acked_boot_id" || key == "acked_client_seq")) {
+      if (!cur.skip_value()) return !strict_errors;
+      continue;
+    }
+    const JsonType vt = cur.peek_type();
+    if (vt == JsonType::Object || vt == JsonType::Array) {
+      if (!cur.skip_value()) {
+        if (strict_errors) return false;
+        break;
+      }
+      continue;
+    }
+    if (!cur.read_scalar_as_sv(val_sv, val_scratch)) {
+      if (strict_errors) return false;
+      break;
+    }
+    apply_single_pref_kv(key, val_sv, p, st, changed_mask, out_effects);
+  }
+  return !strict_errors || cur.ok();
+}
+
+bool parse_prefs_sync_meta_(std::string_view data_obj, bool read_changes_field,
+                            std::string_view &changes_obj, uint32_t &in_seq,
+                            uint32_t &acked_boot_id, uint32_t &acked_client_seq) {
+  JsonCursor cur(data_obj);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return false;
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "prefs_seq") ok = cur.read_u32_or(in_seq, 0U);
+    else if (key == "acked_boot_id") ok = cur.read_u32_or(acked_boot_id, 0U);
+    else if (key == "acked_client_seq") ok = cur.read_u32_or(acked_client_seq, 0U);
+    else if (read_changes_field && key == "changes") {
+      ok = (cur.peek_type() == JsonType::Object) ? cur.read_raw_value(changes_obj)
+                                                 : (cur.peek_type() == JsonType::Null && cur.read_null());
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return false;
+  }
+  return cur.ok();
+}
+
 }  // namespace
 
 // Parse Protocol v1 JSON device_prefs payload: {"v":1,"e":...,"r":...,"d":{...}}
@@ -817,58 +834,22 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
                                       DevicePrefsState &st) {
   out_effects = 0;
   uint32_t epoch = 0U, rev = 0U;
-  std::string_view data_obj;
-  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
+  std::string_view data_obj, unused_changes;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj) ||
+      !is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) {
     return false;
   }
-  if (!is_newer_epoch_rev(st.epoch, st.rev, epoch, rev)) return false;
 
-  // Pass 1: extract sync metadata regardless of JSON key order so ACK bits clear before applying prefs.
   uint32_t in_seq = 0U, acked_boot_id = 0U, acked_client_seq = 0U;
-  {
-    JsonCursor mcur(data_obj);
-    JsonObjectIter mobj{};
-    if (!mcur.enter_object(mobj)) return false;
-    std::string_view key;
-    std::string key_scratch;
-    while (mcur.next_key(mobj, key, key_scratch)) {
-      if (key == "prefs_seq") {
-        if (!mcur.read_u32_or(in_seq, 0U)) return false;
-      } else if (key == "acked_boot_id") {
-        if (!mcur.read_u32_or(acked_boot_id, 0U)) return false;
-      } else if (key == "acked_client_seq") {
-        if (!mcur.read_u32_or(acked_client_seq, 0U)) return false;
-      } else {
-        if (!mcur.skip_value()) return false;
-      }
-    }
-    if (!mcur.ok()) return false;
+  if (!parse_prefs_sync_meta_(data_obj, false, unused_changes, in_seq, acked_boot_id,
+                              acked_client_seq)) {
+    return false;
   }
 
   const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
-
-  // Pass 2: apply every pref key present in "d" (unknown future keys are ignored gracefully).
   PrefMask changed_mask{};
-  {
-    JsonCursor cur(data_obj);
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) return false;
-    std::string_view key, val_sv;
-    std::string key_scratch, val_scratch;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "prefs_seq" || key == "acked_boot_id" || key == "acked_client_seq") {
-        if (!cur.skip_value()) return false;
-        continue;
-      }
-      const JsonType vt = cur.peek_type();
-      if (vt == JsonType::Object || vt == JsonType::Array) {
-        if (!cur.skip_value()) return false;
-        continue;
-      }
-      if (!cur.read_scalar_as_sv(val_sv, val_scratch)) return false;
-      apply_single_pref_kv(key, val_sv, p, st, changed_mask, out_effects);
-    }
-    if (!cur.ok()) return false;
+  if (!apply_prefs_kv_object_(data_obj, true, true, p, st, changed_mask, out_effects)) {
+    return false;
   }
 
   commit_epoch_rev(st.epoch, st.rev, epoch, rev);
@@ -876,9 +857,7 @@ bool parse_proto_device_prefs_payload(std::string_view payload,
   return true;
 }
 
-// Parse Protocol v1 JSON incremental device_prefs_patch payload:
-// {"v":1,"e":...,"r":...,"d":{"prefs_seq":...,"acked_boot_id":...,"acked_client_seq":...,"changes":{...}}}
-// Shares the device_prefs epoch & monotonic rev space; requires an already-established epoch.
+// Parse Protocol v1 JSON incremental device_prefs_patch payload
 bool parse_proto_device_prefs_patch_payload(std::string_view payload,
                                             uint32_t &out_effects,
                                             uint32_t now_ms,
@@ -886,64 +865,21 @@ bool parse_proto_device_prefs_patch_payload(std::string_view payload,
                                             DevicePrefsState &st) {
   out_effects = 0;
   uint32_t epoch = 0U, rev = 0U;
-  std::string_view data_obj;
-  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj)) {
-    return false;
-  }
-  if (st.epoch == 0U || st.epoch != epoch || rev <= st.rev) {
+  std::string_view data_obj, changes_obj;
+  if (!parse_proto_json_envelope(payload, kProtocolContractVersion, epoch, rev, data_obj) ||
+      st.epoch == 0U || st.epoch != epoch || rev <= st.rev) {
     return false;
   }
 
   uint32_t in_seq = 0U, acked_boot_id = 0U, acked_client_seq = 0U;
-  std::string_view changes_obj;
-  {
-    JsonCursor cur(data_obj);
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) return false;
-    std::string_view key;
-    std::string key_scratch;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "prefs_seq") {
-        if (!cur.read_u32_or(in_seq, 0U)) return false;
-      } else if (key == "acked_boot_id") {
-        if (!cur.read_u32_or(acked_boot_id, 0U)) return false;
-      } else if (key == "acked_client_seq") {
-        if (!cur.read_u32_or(acked_client_seq, 0U)) return false;
-      } else if (key == "changes") {
-        if (cur.peek_type() == JsonType::Object) {
-          if (!cur.read_raw_value(changes_obj)) return false;
-        } else if (cur.peek_type() == JsonType::Null) {
-          if (!cur.read_null()) return false;
-        } else {
-          return false;
-        }
-      } else {
-        if (!cur.skip_value()) return false;
-      }
-    }
-    if (!cur.ok()) return false;
+  if (!parse_prefs_sync_meta_(data_obj, true, changes_obj, in_seq, acked_boot_id,
+                              acked_client_seq)) {
+    return false;
   }
 
   const bool ack_cleared_any = apply_prefs_ack_bits(acked_boot_id, acked_client_seq, p, st);
-
   PrefMask changed_mask{};
-  if (!changes_obj.empty()) {
-    JsonCursor ccur(changes_obj);
-    JsonObjectIter cobj{};
-    if (ccur.enter_object(cobj)) {
-      std::string_view key, val_sv;
-      std::string key_scratch, val_scratch;
-      while (ccur.next_key(cobj, key, key_scratch)) {
-        const JsonType vt = ccur.peek_type();
-        if (vt == JsonType::Object || vt == JsonType::Array) {
-          if (!ccur.skip_value()) break;
-          continue;
-        }
-        if (!ccur.read_scalar_as_sv(val_sv, val_scratch)) break;
-        apply_single_pref_kv(key, val_sv, p, st, changed_mask, out_effects);
-      }
-    }
-  }
+  (void)apply_prefs_kv_object_(changes_obj, false, false, p, st, changed_mask, out_effects);
 
   commit_epoch_rev(st.epoch, st.rev, epoch, rev);
   finalize_prefs_sync(in_seq, ack_cleared_any, changed_mask, now_ms, p);

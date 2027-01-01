@@ -49,7 +49,7 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
     }
     const int pager_bot = ui::header_pager_bar(
         it, ctx.cx, ly.hdr_y, std::string(title), ctx.font_small, ctx.col_white,
-        true, WidgetId::CHEVRON_LEFT, WidgetId::CHEVRON_RIGHT, -1, 1,
+        true, WidgetId::PAGER_CHEVRON, WidgetId::PAGER_CHEVRON, -1, 1,
         active_pg > 0, (active_pg + 1) < total_pages);
     pager_two_row = (pager_bot > ly.sub_hdr_y + dp_px(4));
     if (pager_two_row) {
@@ -101,16 +101,16 @@ void render_tile_grid_page(Rgb565Surface &it, const UiFrameContext &ctx,
         continue;
       }
       const uint16_t wid =
-          (register_hits && spec.card_widget_base != WidgetId::NONE &&
+          (register_hits && spec.card_widget_id != WidgetId::NONE &&
            slot_on_page < kTileGridMaxSlotsPerPage)
-              ? static_cast<uint16_t>(spec.card_widget_base + slot_on_page)
+              ? spec.card_widget_id
               : WidgetId::NONE;
       ui::grid_tile(it, shifted_x + rect.w / 2, rect.cy(), rect.w, rect.h,
                     e.label, e.active, e.disabled, e.accent_c, e.text_c,
                     ctx.font_small, e.draw_icon_fn, e.icon_ctx,
                     wid, e.widget_param, e.inverted_badge, e.has_accent,
                     e.col_span, e.row_span, e.state, ctx.font_date, e.subtitle,
-                    e.enable_long_press);
+                    e.enable_long_press, static_cast<int8_t>(slot_on_page));
       ++slot_on_page;
     }
   };

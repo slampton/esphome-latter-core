@@ -37,6 +37,15 @@ struct SwipeEvent {
   const UiTouchRuntime *rt{nullptr};
 };
 
+enum class HitOutcome : uint8_t {
+  Ignored        = 0,  // Unhandled; leaves tap debounce timestamp & display dirty state untouched
+  NoRedraw       = 1,  // Handled + commit debounce (caller already scheduled band/scroll or no redraw)
+  Schedule       = 2,  // Handled + commit debounce + rt.schedule_disp()
+  DirtyFull      = 3,  // Handled + commit debounce + mark_dirty_full() + rt.schedule_disp()
+  WakeNoDebounce = 4,  // Handled without committing debounce + mark_dirty_full() + rt.schedule_disp()
+  KeepGesture    = 5,  // on_touch_down: handled while keeping gesture active for drag/repeat/hold
+};
+
 struct HitEvent {
   int tx{0};
   int ty{0};
@@ -48,6 +57,10 @@ struct HitEvent {
   int16_t param{0};
   int8_t slot_idx{-1};
   WidgetPart part{WidgetPart::Primary};
+  uint32_t target_key{0U};
+  uint32_t cooldown_ms{110U};
+
+  bool allow(uint32_t override_ms = 0U) const noexcept;
 };
 
 struct PinchEvent {
@@ -73,13 +86,8 @@ class IApp {
  public:
   virtual ~IApp() = default;
 
-  // Identity & capability metadata
-  virtual int id() const noexcept = 0;
-  virtual const char *route() const noexcept = 0;
+  // Capability & compositor chrome traits
   virtual uint32_t required_caps() const noexcept { return 0U; }
-  virtual uint8_t min_role_mask() const noexcept { return 0xFFU; }
-
-  // Archetype & compositor chrome traits
   virtual bool has_mode_bar() const noexcept { return false; }
   virtual bool compositor_paints_backdrop() const noexcept { return true; }
   virtual bool owns_live_backdrop() const noexcept { return false; }
@@ -114,10 +122,6 @@ class IApp {
     (void)now_ms;
     return false;
   }
-  virtual uint16_t cadence_ms(const latter_core::DeviceRuntimeState &rs) const noexcept {
-    (void)rs;
-    return 0U;
-  }
   virtual bool check_idle_timeout(latter_core::DeviceRuntimeState &rs,
                                   uint32_t touch_idle_ms,
                                   uint32_t now_ms) noexcept {
@@ -146,13 +150,13 @@ class IApp {
     out_sub = 0;
     out_drill = 0;
   }
-  virtual bool on_touch_down(const HitEvent &ev) {
+  virtual HitOutcome on_touch_down(const HitEvent &ev) {
     (void)ev;
-    return false;
+    return HitOutcome::Ignored;
   }
-  virtual bool on_hit(const HitEvent &ev) {
+  virtual HitOutcome on_hit(const HitEvent &ev) {
     (void)ev;
-    return false;
+    return HitOutcome::Ignored;
   }
   virtual bool on_long_press(const HitEvent &ev) {
     (void)ev;
@@ -199,8 +203,9 @@ IApp &pinned_app_module() noexcept;
 IApp &calendar_app_module() noexcept;
 IApp &cameras_app_module() noexcept;
 
-// Static table lookup, capability/role gating & lifecycle routing (implemented in page_router.cpp)
+// Static table lookup, route metadata, capability/role gating & lifecycle routing (page_router.cpp)
 IApp &app_module(int page_id) noexcept;
+const char *app_module_route(int page_id) noexcept;
 IApp &active_app_module(
     const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state()) noexcept;
 bool can_launch_app_module(int page_id,

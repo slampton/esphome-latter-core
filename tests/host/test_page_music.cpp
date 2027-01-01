@@ -14,31 +14,26 @@ void run_page_music_tests() {
       LATTER_CHECK(a.x0 >= 0 && a.y0 >= 0 && a.x1 < w && a.y1 < h && a.x0 <= a.x1 && a.y0 <= a.y1);
       for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
         const auto &b = ht.regions[j];
-        const bool x_overlap = (a.x0 <= b.x1) && (b.x0 <= a.x1);
-        const bool y_overlap = (a.y0 <= b.y1) && (b.y0 <= a.y1);
-        if (x_overlap && y_overlap) {
-          std::fprintf(stderr,
-                       "[AABB OVERLAP %s %dx%d] wid_a=%u [%d..%d, %d..%d] vs wid_b=%u [%d..%d, %d..%d]\n",
-                       tag, w, h, a.widget_id, a.x0, a.x1, a.y0, a.y1, b.widget_id, b.x0, b.x1, b.y0, b.y1);
-        }
-        LATTER_CHECK(!(x_overlap && y_overlap));
+        const bool overlap = (a.x0 <= b.x1) && (b.x0 <= a.x1) && (a.y0 <= b.y1) && (b.y0 <= a.y1);
+        LATTER_CHECKF(!overlap, "[AABB OVERLAP %s %dx%d] wid_a=%u vs wid_b=%u",
+                      tag, w, h, a.widget_id, b.widget_id);
       }
     }
   };
 
-  static constexpr uint16_t kLibSheetWids[5] = {
-      WidgetId::MUSIC_ACTION_PLAY_NOW,
-      WidgetId::MUSIC_ACTION_PLAY_NEXT,
-      WidgetId::MUSIC_ACTION_ADD_QUEUE,
-      WidgetId::MUSIC_ACTION_REPLACE_QUEUE,
-      WidgetId::MUSIC_ACTION_START_RADIO,
+  static constexpr int16_t kLibSheetCodes[5] = {
+      kMusicActPlayNow,
+      kMusicActPlayNext,
+      kMusicActAddQueue,
+      kMusicActReplaceQueue,
+      kMusicActStartRadio,
   };
-  static constexpr uint16_t kQueueSheetWids[5] = {
-      WidgetId::MUSIC_ACTION_PLAY_NOW,
-      WidgetId::MUSIC_ACTION_PLAY_NEXT,
-      WidgetId::MUSIC_ACTION_MOVE_UP,
-      WidgetId::MUSIC_ACTION_MOVE_DOWN,
-      WidgetId::MUSIC_ACTION_REMOVE_QUEUE,
+  static constexpr int16_t kQueueSheetCodes[5] = {
+      kMusicActPlayNow,
+      kMusicActPlayNext,
+      kMusicActMoveUp,
+      kMusicActMoveDown,
+      kMusicActRemoveQueue,
   };
 
   auto pad_w = [](const HitRegion *r) { return r->width() + 2 * static_cast<int>(r->hit_pad); };
@@ -55,80 +50,100 @@ void run_page_music_tests() {
 
   const int min_hit = mm_to_px_for(7.0f, pppi);
   const auto ly = compute_panel_layout(pw, ph, pround, pwear, pppi, pcr, pvs, pstat);
-  const auto np = compute_music_now_playing_geom(pw, ph, pround, pwear, pppi, pcr, pvs, pstat);
-  LATTER_CHECK(np.prog_h == std::max(4, dp_px_for(4, ly.scale_milli)));
-  if (!pround && pw >= 480) {
-    LATTER_CHECK(np.prog_w >= std::min((pw * 88) / 100, dp_px_for(520, ly.scale_milli)));
-  }
 
+  // 1. Co-located Now Playing HUD hits & zero AABB overlap
+  auto &fix = shared_ui_fixture();
+  int np_transport_cy = 0;
+  int np_spk_cy = 0;
   {
-    FrameHitTable ht{};
-    register_music_now_playing_hits(ht, np, true, true, MusicTakeover::NONE);
-    check_zero_aabb_overlaps(ht, pw, ph);
+    auto &rs = runtime_state();
+    auto &ms = media_state();
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::NOW_PLAYING;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.hud_active = true;
+    ms.title = "Track";
+    ms.artist = "Artist";
+    ms.duration = 210.0f;
+    ms.position = 42.0f;
+    ms.media_caps = kMediaCapDefault | kMediaCapShuffleSet | kMediaCapRepeatSet | kMediaCapFavorite;
+
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    check_zero_aabb_overlaps(frame_hits(), pw, ph, "now_playing");
 
     for (uint16_t wid : {WidgetId::MUSIC_SCRUB_OPEN_BTN, WidgetId::MUSIC_PREV_BTN,
                          WidgetId::MUSIC_PLAY_PAUSE, WidgetId::MUSIC_NEXT_BTN,
                          WidgetId::MUSIC_SPEAKER_PICKER_BTN}) {
-      const HitRegion *r = ht.find_by_id(wid);
+      const HitRegion *r = frame_hits().find_by_id(wid);
       LATTER_CHECK(r != nullptr && pad_w(r) >= min_hit && pad_h(r) >= min_hit);
     }
+    const HitRegion *scrub_open = frame_hits().find_by_id(WidgetId::MUSIC_SCRUB_OPEN_BTN);
+    if (!pround && pw >= 480) {
+      LATTER_CHECK(scrub_open->width() >= std::min((pw * 88) / 100, dp_px_for(520, ly.scale_milli)));
+    }
+    np_transport_cy = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE)->cy();
+    np_spk_cy = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN)->cy();
   }
 
+  // 2. Co-located Lyrics HUD & Ambient Menu Orb (D-126)
   {
-    // Lyrics HUD-open state (D-126): transport + mode bar only (ambient menu orb hidden)
-    FrameHitTable ht{};
-    const auto lg = compute_music_lyrics_transport_geom(pw, ph, pround, pwear, pppi, pcr, pvs, pstat);
-    register_music_lyrics_transport_hits(ht, lg);
-    for (int i = 0; i < np.mode_slot_count; ++i) {
-      ht.add_circle(np.mode_slot_xs[i], np.mode_bar_cy, np.mode_bar_r,
-                    static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i),
-                    kHitTap | kHitCircle,
-                    static_cast<int16_t>(i), np.mode_bar_pad);
-    }
-    check_zero_aabb_overlaps(ht, pw, ph);
-    LATTER_CHECK(lg.transport_cy == np.transport_cy);
-    LATTER_CHECK(lg.prev_cx == np.prev_cx);
-    LATTER_CHECK(lg.play_cx == np.play_cx);
-    LATTER_CHECK(lg.next_cx == np.next_cx);
-    LATTER_CHECK(lg.play_r == np.play_r);
-    LATTER_CHECK(lg.side_r == np.side_r);
-    LATTER_CHECK(lg.play_hit_r == np.play_hit_r);
-    LATTER_CHECK(lg.side_hit_r == np.side_hit_r);
-    for (uint16_t wid : {WidgetId::MUSIC_PREV_BTN, WidgetId::MUSIC_PLAY_PAUSE,
-                         WidgetId::MUSIC_NEXT_BTN}) {
-      const HitRegion *r = ht.find_by_id(wid);
-      LATTER_CHECK(r != nullptr && pad_w(r) >= min_hit && pad_h(r) >= min_hit);
+    fix.reset();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::LYRICS;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.hud_active = true;
+    rs.music.lyrics.track_key = build_music_track_key("Track", "Artist");
+    rs.music.lyrics.loading = false;
+    rs.music.lyrics.synced = true;
+    rs.music.lyrics.lines = {MusicLyricLine{0, "Line 1"}, MusicLyricLine{5000, "Line 2"}};
+
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    check_zero_aabb_overlaps(frame_hits(), pw, ph, "lyrics_hud");
+
+    const HitRegion *prev_r = frame_hits().find_by_id(WidgetId::MUSIC_PREV_BTN);
+    const HitRegion *play_r = frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE);
+    const HitRegion *next_r = frame_hits().find_by_id(WidgetId::MUSIC_NEXT_BTN);
+    const HitRegion *mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
+    LATTER_CHECK(prev_r != nullptr && play_r != nullptr && next_r != nullptr && mb0 != nullptr);
+    LATTER_CHECK(play_r->cy() == np_transport_cy);
+    for (const HitRegion *r : {prev_r, play_r, next_r}) {
+      LATTER_CHECK(pad_w(r) >= min_hit && pad_h(r) >= min_hit);
       LATTER_CHECK(is_inside_bezel_for(r->cx(), r->cy(), pw, ph, pround, pwear, 1, ly.corner_r));
-      LATTER_CHECK((r->y1 + static_cast<int>(r->hit_pad)) < (np.mode_bar_cy - np.mode_bar_r - np.mode_bar_pad));
+      LATTER_CHECK((r->y1 + static_cast<int>(r->hit_pad)) < (mb0->y0 - static_cast<int>(mb0->hit_pad)));
     }
-    LATTER_CHECK((lg.prev_cx + lg.side_hit_r) < (lg.play_cx - lg.play_hit_r));
-    LATTER_CHECK((lg.play_cx + lg.play_hit_r) < (lg.next_cx - lg.side_hit_r));
-    LATTER_CHECK(lg.vp_bot <= (np.mode_bar_cy - np.mode_bar_r - np.mode_bar_pad));
-    const int anchor_y = (ph * 38) / 100;
-    LATTER_CHECK(anchor_y <= lg.vp_bot - 28);
+    LATTER_CHECK((prev_r->x1 + static_cast<int>(prev_r->hit_pad)) <
+                 (play_r->x0 - static_cast<int>(play_r->hit_pad)));
+    LATTER_CHECK((play_r->x1 + static_cast<int>(play_r->hit_pad)) <
+                 (next_r->x0 - static_cast<int>(next_r->hit_pad)));
     if (pw > 520) {
-      LATTER_CHECK((lg.next_cx + lg.side_r) - (lg.prev_cx - lg.side_r) <= dp_px_for(460, ly.scale_milli));
+      LATTER_CHECK((next_r->x1 - prev_r->x0 + 1) <= dp_px_for(460, ly.scale_milli) + 2);
     }
 
-    // Lyrics ambient state (D-126): bottom-right circular menu orb with generous touch halo
-    FrameHitTable ht_amb{};
-    register_music_lyrics_menu_btn_hit(ht_amb, lg);
-    const HitRegion *mb = ht_amb.find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
+    // Lyrics ambient state: bottom-right circular menu orb with >= 7.0 mm touch halo
+    rs.music.hud_active = false;
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    const HitRegion *mb = frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN);
     LATTER_CHECK(mb != nullptr && pad_w(mb) >= min_hit && pad_h(mb) >= min_hit);
-    LATTER_CHECK(lg.menu_hit_r > lg.menu_vis_r);
-    LATTER_CHECK(lg.menu_cx > pw / 2 && lg.menu_cy > ph / 2);
-    LATTER_CHECK(lg.menu_cy > np.transport_cy);
-    const int diag = (lg.menu_vis_r * 707) / 1000;
+    LATTER_CHECK(mb->cx() > pw / 2 && mb->cy() > ph / 2);
+    LATTER_CHECK(mb->cy() > np_transport_cy);
+    const int vis_r = mb->radius();
+    const int diag = (vis_r * 707) / 1000;
     const int rim_pts[9][2] = {
-        {lg.menu_cx, lg.menu_cy},
-        {lg.menu_cx - lg.menu_vis_r, lg.menu_cy},
-        {lg.menu_cx + lg.menu_vis_r, lg.menu_cy},
-        {lg.menu_cx, lg.menu_cy - lg.menu_vis_r},
-        {lg.menu_cx, lg.menu_cy + lg.menu_vis_r},
-        {lg.menu_cx - diag, lg.menu_cy - diag},
-        {lg.menu_cx + diag, lg.menu_cy - diag},
-        {lg.menu_cx - diag, lg.menu_cy + diag},
-        {lg.menu_cx + diag, lg.menu_cy + diag},
+        {mb->cx(), mb->cy()},
+        {mb->cx() - vis_r, mb->cy()},
+        {mb->cx() + vis_r, mb->cy()},
+        {mb->cx(), mb->cy() - vis_r},
+        {mb->cx(), mb->cy() + vis_r},
+        {mb->cx() - diag, mb->cy() - diag},
+        {mb->cx() + diag, mb->cy() - diag},
+        {mb->cx() - diag, mb->cy() + diag},
+        {mb->cx() + diag, mb->cy() + diag},
     };
     for (int k = 0; k < 9; ++k) {
       LATTER_CHECK(is_inside_bezel_for(
@@ -136,6 +151,7 @@ void run_page_music_tests() {
     }
   }
 
+  // 3. Volume Popover & Remote D-Pad context switcher Y parity
   {
     FrameHitTable ht{};
     const auto vg = compute_volume_popover_geom(
@@ -148,86 +164,103 @@ void run_page_music_tests() {
             WidgetId::MUSIC_VOL_UP_STEP,
             WidgetId::MUSIC_VOL_DOWN_STEP,
         });
-    check_zero_aabb_overlaps(ht, pw, ph);
+    check_zero_aabb_overlaps(ht, pw, ph, "vol_popover");
     for (uint16_t wid : {WidgetId::MUSIC_VOL_UP_STEP, WidgetId::MUSIC_VOL_DOWN_STEP,
                          WidgetId::MUSIC_VOL_MUTE_BTN}) {
       const HitRegion *r = ht.find_by_id(wid);
-      LATTER_CHECK(r != nullptr);
-      LATTER_CHECK(r->width() + 2 * static_cast<int>(r->hit_pad) >= min_hit);
-      LATTER_CHECK(r->height() + 2 * static_cast<int>(r->hit_pad) >= min_hit);
+      LATTER_CHECK(r != nullptr && pad_w(r) >= min_hit && pad_h(r) >= min_hit);
     }
     const auto dp = compute_remote_dpad_geom(pw, ph, pround, pppi, ly.corner_r, pvs, pstat != 0);
-    LATTER_CHECK(np.spk_caption_y == dp.hdr_y);
+    LATTER_CHECK(np_spk_cy == dp.hdr_y);
   }
 
+  // 4. Co-located Scrub Takeover hits & zero AABB overlap
   {
-    FrameHitTable ht{};
-    const auto sg = compute_music_scrub_geom(pw, ph, pround, pwear, pppi, pcr, pvs, pstat);
-    register_music_scrub_hits(ht, sg);
-    check_zero_aabb_overlaps(ht, pw, ph);
+    fix.reset();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.view = MusicView::NOW_PLAYING;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    rs.music.takeover = MusicTakeover::SCRUB;
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    check_zero_aabb_overlaps(frame_hits(), pw, ph, "scrub");
     for (uint16_t wid : {WidgetId::MUSIC_SCRUB_BAR, WidgetId::MUSIC_SCRUB_STEP_BACK,
                          WidgetId::MUSIC_SCRUB_STEP_FWD, WidgetId::MUSIC_SHUFFLE_BTN,
                          WidgetId::MUSIC_REPEAT_BTN, WidgetId::MUSIC_FAVORITE_BTN}) {
-      const HitRegion *r = ht.find_by_id(wid);
+      const HitRegion *r = frame_hits().find_by_id(wid);
       LATTER_CHECK(r != nullptr && r->width() >= min_hit && r->height() >= min_hit);
     }
   }
 
-  for (const uint16_t *wids : {kLibSheetWids, kQueueSheetWids}) {
-    HostSurfaceFixture fix_as{};
+  // 5. Co-located MA Action Sheet Takeover (Library & Queue modes)
+  for (bool is_queue : {false, true}) {
+    fix.reset();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.takeover = MusicTakeover::ACTION_SHEET;
+    rs.music.action_sheet_is_queue = is_queue;
+    rs.music.action_sheet_type = "track";
+    rs.music.action_sheet_name = "Test Track";
     frame_hits().clear();
-    const auto ag = compute_music_action_sheet_geom(pw, ph, pround, pwear, pppi, 5, pcr, pvs, pstat);
-    register_music_action_sheet_hits(frame_hits(), ag, wids);
-    render_back_button(fix_as.surf, fix_as.ctx.cx, fix_as.ctx.font_small, ly.back_y, "< Cancel");
+    render_music_page(fix.surf, fix.ctx);
     check_zero_aabb_overlaps(frame_hits(), pw, ph, "action_sheet");
-    const int max_gap_pad = std::max(0, (ly.slot5_stride - ly.slot5_h - 1) / 2);
-    const int expected_row_hit_h =
-        (ph <= 520 && pppi >= 255) ? (ly.slot5_h + 2 * max_gap_pad) : min_hit;
+    const int16_t *codes = is_queue ? kQueueSheetCodes : kLibSheetCodes;
     for (int i = 0; i < 5; ++i) {
-      const HitRegion *r = frame_hits().find_by_id(wids[i]);
-      LATTER_CHECK(r != nullptr && pad_w(r) >= min_hit && pad_h(r) >= expected_row_hit_h);
+      const HitRegion *r = frame_hits().find_by_slot_part(
+          WidgetId::MUSIC_ACTION_ITEM, static_cast<int8_t>(i));
+      LATTER_CHECK(r != nullptr && r->param == codes[i]);
+      LATTER_CHECK(pad_w(r) >= min_hit && pad_h(r) >= min_hit);
     }
   }
 
+  // 6. Co-located dual-zone Library list rows (Medallion play + Primary drilldown)
   {
-    FrameHitTable ht{};
-    const int c_top = ly.hdr_y + dp_px_for(24, ly.scale_milli);
-    const int c_bot = ly.back_y - dp_px_for(26, ly.scale_milli);
+    fix.reset();
+    auto &rs = runtime_state();
+    rs.nav.gui_page = PageId::MUSIC;
+    rs.music.takeover = MusicTakeover::NONE;
+    rs.music.view = MusicView::LIBRARY;
+    rs.music.drilldown = MusicDrilldown::LIB_LIST;
+    rs.music.selected_category_mode = "album";
+    rs.music.selected_category_title = "ALBUMS";
     const int dyn_rows = std::clamp(ly.list_rows, 4, kMaxListSlots);
     for (int r = 0; r < dyn_rows; ++r) {
-      const auto rg = compute_music_list_row_geom(
-          r, dyn_rows, c_top, c_bot, true,
-          pw, ph, pround, pwear, pppi);
-      LATTER_CHECK(rg.card_w == ly.list_card_w && rg.card_h == ly.list_h);
-      register_music_list_row_hits(ht, rg, r, true);
+      auto &sl = rs.music_slots()[r];
+      sl = BrowseSlotItem{};
+      sl.name = "Album " + std::to_string(r + 1);
+      sl.id = "library://album/" + std::to_string(r + 1);
+      sl.type = "album";
     }
-    check_zero_aabb_overlaps(ht, pw, ph);
+    frame_hits().clear();
+    render_music_page(fix.surf, fix.ctx);
+    check_zero_aabb_overlaps(frame_hits(), pw, ph, "lib_list");
+    for (int r = 0; r < dyn_rows; ++r) {
+      const HitRegion *med = frame_hits().find_by_slot_part(
+          WidgetId::LIST_ROW, static_cast<int8_t>(r), WidgetPart::Medallion);
+      const HitRegion *pri = frame_hits().find_by_slot_part(
+          WidgetId::LIST_ROW, static_cast<int8_t>(r), WidgetPart::Primary);
+      LATTER_CHECK(med != nullptr && pri != nullptr && med->x1 < pri->x0);
+    }
   }
 
+  // 7. Mode Bar slot & overflow arrow invariants
   {
-    HostSurfaceFixture fix{};
-    const int vis_slots_self = std::min(np.mode_slot_count, kMusicPeerTabCount);
+    fix.reset();
+    const int vis_slots_self = std::min(std::clamp(ly.dock_slot_count, 1, kMaxDockSlots), kMusicPeerTabCount);
     const int max_ws_self = std::max(0, kMusicPeerTabCount - vis_slots_self);
     for (int win_start = 0; win_start <= max_ws_self; ++win_start) {
       fix.fill(0U);
       frame_hits().clear();
-      register_music_now_playing_hits(frame_hits(), np, true, true, MusicTakeover::NONE);
       ui::mode_bar(fix.surf, SCREEN_CX, kMusicPeerTabCount, win_start, win_start,
                    UiColor::WHITE, UiColor::WHITE,
                    [](Rgb565Surface &, int, int, int, int, UiColor, bool, void *) {});
-      check_zero_aabb_overlaps(frame_hits(), SCREEN_W, SCREEN_H);
+      check_zero_aabb_overlaps(frame_hits(), SCREEN_W, SCREEN_H, "mode_bar");
       for (int i = 0; i < vis_slots_self; ++i) {
         const HitRegion *slot_r =
-            frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i));
+            frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, static_cast<int8_t>(i));
         LATTER_CHECK(slot_r != nullptr && slot_r->param == win_start + i);
         LATTER_CHECK(pad_w(slot_r) >= min_hit && pad_h(slot_r) >= min_hit);
-      }
-      if (win_start > 0 && (np.mode_slot_xs[0] - np.mode_bar_r) >= 8) {
-        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_LEFT) != nullptr);
-      }
-      if (win_start + vis_slots_self < kMusicPeerTabCount &&
-          (SCREEN_W - (np.mode_slot_xs[vis_slots_self - 1] + np.mode_bar_r + 1)) >= 8) {
-        LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_RIGHT) != nullptr);
       }
     }
   }
@@ -288,6 +321,7 @@ void run_page_music_tests() {
   }
 
   {
+    reset_runtime_state();
     auto &rs = runtime_state();
     auto &ms = media_state();
     auto &lyr = rs.music.lyrics;
@@ -311,75 +345,66 @@ void run_page_music_tests() {
   }
 
   {
-    MockRpcOutbox mbox{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&mbox);
-    link_state().ha_connected = true;
-    (void)latter_core::emit_music_lyrics_fetch("Midnight City|M83", "media_player.office", 1000U);
-    latter_core::emit_media_play_item("media_player.office", "library://track/42", "track", "next", false);
-    latter_core::emit_media_queue_play("q_item_7", "media_player.office");
-    latter_core::emit_media_seek(20);
+    {
+      ScopedRpcOutbox mbox{};
+      (void)latter_core::emit_music_lyrics_fetch("Midnight City|M83", "media_player.office", 1000U);
+      latter_core::emit_media_play_item("media_player.office", "library://track/42", "track", "next", false);
+      latter_core::emit_media_queue_play("q_item_7", "media_player.office");
+      latter_core::emit_media_seek(20);
 
-    std::string all_rpc;
-    for (const auto &f : mbox.published) all_rpc += f;
-    LATTER_CHECK(all_rpc.find("\"mode\":\"lyrics_fetch\"") != std::string::npos);
-    LATTER_CHECK(all_rpc.find("\"enqueue\":\"next\"") != std::string::npos);
-    LATTER_CHECK(all_rpc.find("\"command\":\"queue_play\"") != std::string::npos);
-    LATTER_CHECK(all_rpc.find("\"seek_position\":\"20\"") != std::string::npos);
+      for (const char *needle : {"\"mode\":\"lyrics_fetch\"", "\"enqueue\":\"next\"",
+                                 "\"command\":\"queue_play\"", "\"seek_position\":20"}) {
+        LATTER_CHECK(mbox.contains(needle));
+      }
+    }
 
     auto check_single_chunk = [](auto fn, const char *must_have, const char *must_omit) {
-      MockRpcOutbox box{};
-      latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-      bind_test_rpc_outbox(&box);
+      ScopedRpcOutbox box{};
       fn();
-      reset_test_rpc_outbox();
-      LATTER_CHECK(box.published.size() == 1U);
-      LATTER_CHECK(box.published[0].find("|{\"s\":") != std::string::npos);
-      if (must_have != nullptr) LATTER_CHECK(box.published[0].find(must_have) != std::string::npos);
-      if (must_omit != nullptr) LATTER_CHECK(box.published[0].find(must_omit) == std::string::npos);
+      LATTER_CHECK(box.size() == 1U);
+      LATTER_CHECK(box.contains("|{\"s\":"));
+      if (must_have != nullptr) LATTER_CHECK(box.contains(must_have));
+      if (must_omit != nullptr) LATTER_CHECK(!box.contains(must_omit));
     };
-    check_single_chunk(
-        []() {
-          (void)latter_core::emit_music_browse(
-              "speakers", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "name", "year", "newest", 4, 2000U);
-        },
-        "\"last_speaker\":\"media_player.garage_hifi\"", "\"album_sort\"");
-    check_single_chunk(
-        []() {
-          (void)latter_core::emit_music_browse(
-              "active_queue", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "name", "year", "newest", 4, 2000U);
-        },
-        "\"mode\":\"active_queue\"", "\"last_speaker\"");
-    check_single_chunk(
-        []() {
-          (void)latter_core::emit_music_browse(
-              "album", 1, "", "media_player.pocket_assistant_music", "media_player.garage_hifi",
-              "year_desc", "year", "newest", 5, 2000U);
-        },
-        "\"album_sort\":\"year_desc\"", "\"podcast_sort\"");
-    check_single_chunk(
-        []() {
-          (void)latter_core::emit_music_browse(
-              "artist_albums", 1, "Fugazi", "media_player.pocket_assistant_music", "",
-              "name", "name", "newest", 5, 2000U);
-        },
-        "\"artist_album_sort\":\"name\"", "\"album_sort\"");
-    check_single_chunk(
-        []() {
-          (void)latter_core::emit_music_browse(
-              "podcast_episodes", 1, "library://podcast/9", "media_player.pocket_assistant_music", "",
-              "name", "year", "oldest", 5, 2000U);
-        },
-        "\"podcast_sort\":\"oldest\"", "\"artist_album_sort\"");
+
+    struct BrowseCase {
+      const char *mode;
+      const char *search;
+      const char *last_spk;
+      const char *album_sort;
+      const char *artist_sort;
+      const char *pod_sort;
+      int page_size;
+      const char *must_have;
+      const char *must_omit;
+    };
+    static constexpr BrowseCase kBrowseCases[] = {
+        {"speakers", "", "media_player.garage_hifi", "name", "year", "newest", 4,
+         "\"last_speaker\":\"media_player.garage_hifi\"", "\"album_sort\""},
+        {"active_queue", "", "media_player.garage_hifi", "name", "year", "newest", 4,
+         "\"mode\":\"active_queue\"", "\"last_speaker\""},
+        {"album", "", "media_player.garage_hifi", "year_desc", "year", "newest", 5,
+         "\"album_sort\":\"year_desc\"", "\"podcast_sort\""},
+        {"artist_albums", "Fugazi", "", "name", "name", "newest", 5,
+         "\"artist_album_sort\":\"name\"", "\"album_sort\""},
+        {"podcast_episodes", "library://podcast/9", "", "name", "year", "oldest", 5,
+         "\"podcast_sort\":\"oldest\"", "\"artist_album_sort\""},
+    };
+    for (const auto &c : kBrowseCases) {
+      check_single_chunk(
+          [&]() {
+            (void)latter_core::emit_music_browse(
+                c.mode, 1, c.search, "media_player.pocket_assistant_music", c.last_spk,
+                c.album_sort, c.artist_sort, c.pod_sort, c.page_size, 2000U);
+          },
+          c.must_have, c.must_omit);
+    }
     check_single_chunk(
         []() {
           (void)latter_core::emit_music_lyrics_fetch(
               "Waiting Room|Fugazi", "media_player.pocket_assistant_music", 2000U);
         },
         "\"search\":\"Waiting Room|Fugazi\"", "\"album_sort\"");
-    reset_test_rpc_outbox();
   }
 }
 

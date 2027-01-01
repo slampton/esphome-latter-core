@@ -864,84 +864,82 @@ async def _wire_latter_runtime(rt: Any, config: dict[str, Any]) -> None:
     """Bind all configured ESPHome components & HAL drivers into LatterRuntime after component creation."""
     full_cfg = CORE.config or {}
 
-    if (disp := await _maybe_get_var(full_cfg, "display", "disp1")) is not None:
-        cg.add(rt.bind_display(disp))
-    if (ble := await _maybe_get_var(full_cfg, "latter_beacon", "ble_ctrl")) is not None:
-        cg.add(rt.bind_ble_beacon(ble))
-    if (bl_light := await _maybe_get_var(full_cfg, "light", "display_brightness")) is not None:
-        cg.add(rt.bind_backlight_light(bl_light))
-    if (ha_t := await _maybe_get_var(full_cfg, "time", "ha_time")) is not None:
-        cg.add(rt.bind_time_source(True, ha_t))
-    if (sntp_t := await _maybe_get_var(full_cfg, "time", "sntp_time")) is not None:
-        cg.add(rt.bind_time_source(False, sntp_t))
-    if (fw_u := await _maybe_get_var(full_cfg, "update", "latter_firmware_update")) is not None:
-        cg.add(rt.bind_firmware_update(fw_u))
-    if (ota_e := await _maybe_get_var(full_cfg, "ota", "ota_esphome")) is not None:
-        cg.add(rt.bind_ota_esphome(ota_e))
-    if (sm := await _maybe_get_var(full_cfg, "safe_mode", None)) is not None:
-        cg.add(rt.bind_safe_mode(sm))
-    if (btn_r := await _maybe_get_var(full_cfg, "button", "internal_restart")) is not None:
-        cg.add(rt.bind_internal_button(False, btn_r))
-    if (btn_f := await _maybe_get_var(full_cfg, "button", "internal_factory_reset")) is not None:
-        cg.add(rt.bind_internal_button(True, btn_f))
-
-    online_img_slots = (
-        ("remote_album_art", "::latter_core::OnlineImgSlot::RemoteAlbum"),
-        ("home_wallpaper_art", "::latter_core::OnlineImgSlot::HomeWallpaper"),
-        ("screensaver_photo_art", "::latter_core::OnlineImgSlot::ScreensaverPhoto"),
-        ("camera_snapshot_art", "::latter_core::OnlineImgSlot::CameraSnapshot"),
+    scalar_bindings: tuple[tuple[str, str | None, str], ...] = (
+        ("display", "disp1", "bind_display"),
+        ("latter_beacon", "ble_ctrl", "bind_ble_beacon"),
+        ("light", "display_brightness", "bind_backlight_light"),
+        ("update", "latter_firmware_update", "bind_firmware_update"),
+        ("ota", "ota_esphome", "bind_ota_esphome"),
+        ("safe_mode", None, "bind_safe_mode"),
+        ("image", "album_art", "bind_local_album_art"),
+        ("speaker", "physical_speaker", "bind_physical_speaker"),
+        ("switch", "speaker_enable", "bind_speaker_enable"),
+        ("micro_wake_word", "mww", "bind_mww"),
+        ("voice_assistant", "va", "bind_va"),
+        ("sensor", "latter_wifi_signal", "bind_wifi_signal"),
+        ("text_sensor", "latter_ip_address", "bind_wifi_ip"),
+        ("text_sensor", "batt_charge_state", "bind_battery_charge_state"),
     )
-    for img_id, slot_expr in online_img_slots:
-        if (img_var := await _maybe_get_var(full_cfg, "image", img_id)) is not None:
-            cg.add(rt.bind_online_image(cg.RawExpression(slot_expr), img_var))
-    if (alb_art := await _maybe_get_var(full_cfg, "image", "album_art")) is not None:
-        cg.add(rt.bind_local_album_art(alb_art))
+    for sec, tid, meth in scalar_bindings:
+        if (var := await _maybe_get_var(full_cfg, sec, tid)) is not None:
+            cg.add(getattr(rt, meth)(var))
 
-    mp_slots = (
-        ("latter_media_player", "::latter_core::MediaPlayerSlot::Local"),
-        ("latter_sound_player", "::latter_core::MediaPlayerSlot::Sound"),
-        ("sendspin_group_media_player", "::latter_core::MediaPlayerSlot::SendspinGroup"),
+    flag_bindings: tuple[tuple[str, str, str, bool], ...] = (
+        ("time", "ha_time", "bind_time_source", True),
+        ("time", "sntp_time", "bind_time_source", False),
+        ("button", "internal_restart", "bind_internal_button", False),
+        ("button", "internal_factory_reset", "bind_internal_button", True),
+        ("microphone", "latter_mic_i2s", "bind_microphone", True),
+        ("microphone", "latter_mic", "bind_microphone", False),
     )
-    for mp_id, slot_expr in mp_slots:
-        if (mp_var := await _maybe_get_var(full_cfg, "media_player", mp_id)) is not None:
-            cg.add(rt.bind_media_player(cg.RawExpression(slot_expr), mp_var))
+    for sec, tid, meth, flag in flag_bindings:
+        if (var := await _maybe_get_var(full_cfg, sec, tid)) is not None:
+            cg.add(getattr(rt, meth)(flag, var))
 
-    if (phys_spk := await _maybe_get_var(full_cfg, "speaker", "physical_speaker")) is not None:
-        cg.add(rt.bind_physical_speaker(phys_spk))
-    mixer_slots = (
-        ("media_mixing_input", "::latter_core::MixerSlot::Media"),
-        ("announcement_mixing_input", "::latter_core::MixerSlot::Announcement"),
-        ("sound_mixing_input", "::latter_core::MixerSlot::Sound"),
-        ("intercom_mixing_input", "::latter_core::MixerSlot::Intercom"),
+    enum_slot_bindings: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
+        (
+            "image",
+            "bind_online_image",
+            (
+                ("remote_album_art", "::latter_core::OnlineImgSlot::RemoteAlbum"),
+                ("home_wallpaper_art", "::latter_core::OnlineImgSlot::HomeWallpaper"),
+                ("screensaver_photo_art", "::latter_core::OnlineImgSlot::ScreensaverPhoto"),
+                ("camera_snapshot_art", "::latter_core::OnlineImgSlot::CameraSnapshot"),
+            ),
+        ),
+        (
+            "media_player",
+            "bind_media_player",
+            (
+                ("latter_media_player", "::latter_core::MediaPlayerSlot::Local"),
+                ("latter_sound_player", "::latter_core::MediaPlayerSlot::Sound"),
+                ("sendspin_group_media_player", "::latter_core::MediaPlayerSlot::SendspinGroup"),
+            ),
+        ),
+        (
+            "speaker",
+            "bind_mixer_source",
+            (
+                ("media_mixing_input", "::latter_core::MixerSlot::Media"),
+                ("announcement_mixing_input", "::latter_core::MixerSlot::Announcement"),
+                ("sound_mixing_input", "::latter_core::MixerSlot::Sound"),
+                ("intercom_mixing_input", "::latter_core::MixerSlot::Intercom"),
+            ),
+        ),
+        (
+            "text_sensor",
+            "bind_track_meta",
+            (
+                ("track_title", "::latter_core::TrackMetaSlot::Title"),
+                ("track_artist", "::latter_core::TrackMetaSlot::Artist"),
+                ("track_album", "::latter_core::TrackMetaSlot::Album"),
+            ),
+        ),
     )
-    for mix_id, slot_expr in mixer_slots:
-        if (mix_var := await _maybe_get_var(full_cfg, "speaker", mix_id)) is not None:
-            cg.add(rt.bind_mixer_source(cg.RawExpression(slot_expr), mix_var))
-
-    if (mic_raw := await _maybe_get_var(full_cfg, "microphone", "latter_mic_i2s")) is not None:
-        cg.add(rt.bind_microphone(True, mic_raw))
-    if (mic_res := await _maybe_get_var(full_cfg, "microphone", "latter_mic")) is not None:
-        cg.add(rt.bind_microphone(False, mic_res))
-    if (spk_sw := await _maybe_get_var(full_cfg, "switch", "speaker_enable")) is not None:
-        cg.add(rt.bind_speaker_enable(spk_sw))
-    if (mww_var := await _maybe_get_var(full_cfg, "micro_wake_word", "mww")) is not None:
-        cg.add(rt.bind_mww(mww_var))
-    if (va_var := await _maybe_get_var(full_cfg, "voice_assistant", "va")) is not None:
-        cg.add(rt.bind_va(va_var))
-
-    meta_slots = (
-        ("track_title", "::latter_core::TrackMetaSlot::Title"),
-        ("track_artist", "::latter_core::TrackMetaSlot::Artist"),
-        ("track_album", "::latter_core::TrackMetaSlot::Album"),
-    )
-    for ts_id, slot_expr in meta_slots:
-        if (ts_var := await _maybe_get_var(full_cfg, "text_sensor", ts_id)) is not None:
-            cg.add(rt.bind_track_meta(cg.RawExpression(slot_expr), ts_var))
-
-    if (rssi := await _maybe_get_var(full_cfg, "sensor", "latter_wifi_signal")) is not None:
-        cg.add(rt.bind_wifi_signal(rssi))
-    if (ip_s := await _maybe_get_var(full_cfg, "text_sensor", "latter_ip_address")) is not None:
-        cg.add(rt.bind_wifi_ip(ip_s))
+    for sec, meth, pairs in enum_slot_bindings:
+        for cid, slot_expr in pairs:
+            if (var := await _maybe_get_var(full_cfg, sec, cid)) is not None:
+                cg.add(getattr(rt, meth)(cg.RawExpression(slot_expr), var))
 
     for slot_idx, bs_id in enumerate(("usb_connected", "batt_charging", "batt_low", "pwr_key")):
         if (bs_var := await _maybe_get_var(full_cfg, "binary_sensor", bs_id)) is not None:
@@ -949,8 +947,6 @@ async def _wire_latter_runtime(rt: Any, config: dict[str, Any]) -> None:
     for slot_idx, fs_id in enumerate(("batt_level", "batt_voltage")):
         if (fs_var := await _maybe_get_var(full_cfg, "sensor", fs_id)) is not None:
             cg.add(rt.bind_battery_float_sensor(slot_idx, fs_var))
-    if (chg_ts := await _maybe_get_var(full_cfg, "text_sensor", "batt_charge_state")) is not None:
-        cg.add(rt.bind_battery_charge_state(chg_ts))
 
     # Pluggable I2C HAL drivers (registered directly via typed drivers: declarations)
     bus = await _maybe_get_var(full_cfg, "i2c", "bus_internal")

@@ -46,20 +46,21 @@ struct MockAnimPoller {
   void stop_poller() { ++stops; }
 };
 
+
 void test_battery_model_and_power_policy() {
-  LATTER_CHECK(latter_core::path_mohm_for_capacity(0) == 30);
-  LATTER_CHECK(latter_core::path_mohm_for_capacity(400) == 180);
-  LATTER_CHECK(latter_core::path_mohm_for_capacity(500) == 150);
-  LATTER_CHECK(latter_core::path_mohm_for_capacity(1000) == 90);
+  for (auto [mah, mohm] : {std::pair{0, 30}, std::pair{400, 180}, std::pair{500, 150},
+                           std::pair{1000, 90}, std::pair{10000, 36}, std::pair{20000, 33}}) {
+    LATTER_CHECK(latter_core::path_mohm_for_capacity(mah) == mohm);
+  }
   LATTER_CHECK(latter_core::precharge_ma_for_capacity(0) == 50);
-  LATTER_CHECK(latter_core::charge_ma_for_capacity(0) == 100);
-  LATTER_CHECK(latter_core::charge_ma_for_capacity(400) == 200);
-  LATTER_CHECK(latter_core::charge_ma_for_capacity(500) == 200);
-  LATTER_CHECK(latter_core::charge_ma_for_capacity(1000) == 500);
-  LATTER_CHECK(latter_core::charge_ma_for_capacity(2000) == 500);
-  LATTER_CHECK(latter_core::axp2101_icc_code(100) == 4);
-  LATTER_CHECK(latter_core::axp2101_icc_code(200) == 8);
-  LATTER_CHECK(latter_core::axp2101_icc_code(500) == 11);
+  for (auto [mah, ma] : {std::pair{0, 100}, std::pair{400, 200}, std::pair{500, 200},
+                         std::pair{1000, 500}, std::pair{2000, 500}, std::pair{10000, 500},
+                         std::pair{20000, 500}}) {
+    LATTER_CHECK(latter_core::charge_ma_for_capacity(mah) == ma);
+  }
+  for (auto [ma, code] : {std::pair{100, 4}, std::pair{200, 8}, std::pair{500, 11}}) {
+    LATTER_CHECK(latter_core::axp2101_icc_code(ma) == code);
+  }
 
   {
     latter_core::BatteryModel stab;
@@ -74,11 +75,6 @@ void test_battery_model_and_power_policy() {
 
   // Dedicated fuel-gauge IC support (0..100%) + >5000 mAh tablet battery support (up to 20000 mAh).
   {
-    LATTER_CHECK(latter_core::path_mohm_for_capacity(10000) == 36);
-    LATTER_CHECK(latter_core::path_mohm_for_capacity(20000) == 33);
-    LATTER_CHECK(latter_core::charge_ma_for_capacity(10000) == 500);
-    LATTER_CHECK(latter_core::charge_ma_for_capacity(20000) == 500);
-
     latter_core::BatteryModel fg_bm;
     LATTER_CHECK(!fg_bm.update(3900, true, latter_core::ChargePhase::IDLE, latter_core::BattLoad::SCREEN, 1000, 73, 10000));
     LATTER_CHECK(std::fabs(fg_bm.soc_display - 73.0f) < 0.01f);
@@ -152,20 +148,18 @@ void test_battery_model_and_power_policy() {
 
   bool foldback_active = false;
   int active_icc_ma = 0;
-  latter_core::step_thermal_foldback_policy(true, 45.0f, 500, foldback_active, active_icc_ma);
-  LATTER_CHECK(!foldback_active && active_icc_ma == 500);
-  latter_core::step_thermal_foldback_policy(true, 64.9f, 500, foldback_active, active_icc_ma);
-  LATTER_CHECK(!foldback_active && active_icc_ma == 500);
-  LATTER_CHECK(latter_core::step_thermal_foldback_policy(true, 65.0f, 500, foldback_active, active_icc_ma));
-  LATTER_CHECK(foldback_active && active_icc_ma == 100);
-  latter_core::step_thermal_foldback_policy(true, 60.0f, 500, foldback_active, active_icc_ma);
-  LATTER_CHECK(foldback_active && active_icc_ma == 100);
-  LATTER_CHECK(latter_core::step_thermal_foldback_policy(true, 58.0f, 500, foldback_active, active_icc_ma));
-  LATTER_CHECK(!foldback_active && active_icc_ma == 500);
-  latter_core::step_thermal_foldback_policy(true, 68.0f, 500, foldback_active, active_icc_ma);
-  LATTER_CHECK(foldback_active && active_icc_ma == 100);
-  latter_core::step_thermal_foldback_policy(false, 68.0f, 500, foldback_active, active_icc_ma);
-  LATTER_CHECK(!foldback_active && active_icc_ma == 500);
+  for (auto [vbus, temp, check_chg, exp_fb, exp_ma] : {
+           std::tuple{true,  45.0f, false, false, 500},
+           std::tuple{true,  64.9f, false, false, 500},
+           std::tuple{true,  65.0f, true,  true,  100},
+           std::tuple{true,  60.0f, false, true,  100},
+           std::tuple{true,  58.0f, true,  false, 500},
+           std::tuple{true,  68.0f, false, true,  100},
+           std::tuple{false, 68.0f, false, false, 500}}) {
+    const bool changed = latter_core::step_thermal_foldback_policy(vbus, temp, 500, foldback_active, active_icc_ma);
+    if (check_chg) LATTER_CHECK(changed);
+    LATTER_CHECK(foldback_active == exp_fb && active_icc_ma == exp_ma);
+  }
 
   latter_core::BatteryModel bm;
   LATTER_CHECK(!bm.update(3280, true, latter_core::ChargePhase::IDLE, latter_core::BattLoad::QUIET, 1000, -1, 500));
@@ -292,49 +286,53 @@ void test_battery_model_and_power_policy() {
 }
 
 void test_beacon_boot_gate_and_touch_reboot_safety() {
-  // HA connect-wait anchor & settling window (cold boot + mid-session HA disconnect while Wi-Fi stays up).
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 0U, 5000U) == 2000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0U, 5000U, 6000U) == 5000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 600000U, 605000U) == 600000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(650000U, 600000U, 655000U) == 650000U);
-  // Beyond 24.85 days (> 0x80000000 ms) between Wi-Fi connect and HA disconnect: must still pick HA disconnect.
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(2000U, 2592000000U, 2592005000U) == 2592000000U);
-  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 2592000000U, 2592005000U));
-  // 49.7-day wrap: Wi-Fi connected before wrap, HA disconnected right after wrap.
-  LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(0xFFFF0000U, 5000U, 6000U) == 5000U);
-  // radio_boost_active clears on expiry so it never resurrects 24.85 days later.
+  // HA connect-wait anchor & settling window (cold boot + mid-session HA disconnect + 49.7d wrap).
+  for (auto [wifi_ms, disc_ms, now_ms, exp_anchor] : {
+           std::tuple{2000U,       0U,          5000U,       2000U},
+           std::tuple{0U,          5000U,       6000U,       5000U},
+           std::tuple{2000U,       600000U,     605000U,     600000U},
+           std::tuple{650000U,     600000U,     655000U,     650000U},
+           std::tuple{2000U,       2592000000U, 2592005000U, 2592000000U},
+           std::tuple{0xFFFF0000U, 5000U,       6000U,       5000U}}) {
+    LATTER_CHECK(latter_core::ha_connect_wait_anchor_ms(wifi_ms, disc_ms, now_ms) == exp_anchor);
+  }
   latter_core::request_radio_boost(1000U, 5000U);
   LATTER_CHECK(latter_core::radio_boost_active(5999U));
   LATTER_CHECK(!latter_core::radio_boost_active(6001U));
   LATTER_CHECK(!latter_core::radio_boost_active(6001U + 0x80000100U));
 
-  LATTER_CHECK(!latter_core::ha_connect_wait_active(false, false, 2000U, 0U, 5000U));
-  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 0U, 8000U));
-  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, false, 2000U, 0U, 32000U));
-  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, true, 2000U, 0U, 8000U));
-  // Mid-session HA drop 20 min after boot re-arms the 30 s reconnect wait without a Wi-Fi drop.
-  LATTER_CHECK(latter_core::ha_connect_wait_active(true, false, 2000U, 1200000U, 1215000U));
-  LATTER_CHECK(!latter_core::ha_connect_wait_active(true, false, 2000U, 1200000U, 1230000U));
-
-  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, false, 2000U, 0U, 0U, 10000U));
-  LATTER_CHECK(!latter_core::ha_link_settling_active(true, true, false, 2000U, 0U, 0U, 10000U));
-  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, true, 2000U, 6000U, 0U, 25000U));
-  LATTER_CHECK(!latter_core::ha_link_settling_active(true, false, true, 2000U, 6000U, 0U, 26000U));
-  LATTER_CHECK(latter_core::ha_link_settling_active(true, false, false, 2000U, 6000U, 1200000U, 1205000U));
-
+  for (auto [wifi_up, ha_up, wifi_ms, disc_ms, now_ms, exp] : {
+           std::tuple{true,  false, 2000U, 2592000000U, 2592005000U, true},
+           std::tuple{false, false, 2000U, 0U,          5000U,       false},
+           std::tuple{true,  false, 2000U, 0U,          8000U,       true},
+           std::tuple{true,  false, 2000U, 0U,          32000U,      false},
+           std::tuple{true,  true,  2000U, 0U,          8000U,       false},
+           std::tuple{true,  false, 2000U, 1200000U,    1215000U,    true},
+           std::tuple{true,  false, 2000U, 1200000U,    1230000U,    false}}) {
+    LATTER_CHECK(latter_core::ha_connect_wait_active(wifi_up, ha_up, wifi_ms, disc_ms, now_ms) == exp);
+  }
+  for (auto [w, h, a, wm, hm, dm, nm, exp] : {
+           std::tuple{true, false, false, 2000U, 0U,    0U,       10000U,   true},
+           std::tuple{true, true,  false, 2000U, 0U,    0U,       10000U,   false},
+           std::tuple{true, false, true,  2000U, 6000U, 0U,       25000U,   true},
+           std::tuple{true, false, true,  2000U, 6000U, 0U,       26000U,   false},
+           std::tuple{true, false, false, 2000U, 6000U, 1200000U, 1205000U, true}}) {
+    LATTER_CHECK(latter_core::ha_link_settling_active(w, h, a, wm, hm, dm, nm) == exp);
+  }
   LATTER_CHECK(latter_core::hello_sync_in_progress(true, 6000U, 15000U));
   LATTER_CHECK(!latter_core::hello_sync_in_progress(true, 6000U, 37000U));
   LATTER_CHECK(!latter_core::hello_sync_in_progress(false, 6000U, 7000U));
 
-  // BLE sync yield: held through HA handshake, device_hello, and 3 s post-hello v1 hydration;
-  // expires cleanly after 30 s off-site when HA is unreachable, and re-yields on mid-session drops.
-  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(false, false, false, 0U, 0U, false, 0U, 0U, 5000U));
-  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 0U, false, 0U, 0U, 12500U));
-  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 0U, false, 0U, 0U, 32500U));
-  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, true, 6000U, 0U, 8000U));
-  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, false, 0U, 8000U, 10500U));
-  LATTER_CHECK(!latter_core::beacon_yield_for_ha_sync(true, true, true, 2000U, 0U, false, 0U, 8000U, 11000U));
-  LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(true, false, false, 2000U, 600000U, false, 0U, 8000U, 605000U));
+  for (auto [w, api, ha, wm, dm, inf, inf_ms, sent_ms, now_ms, exp] : {
+           std::tuple{false, false, false, 0U,    0U,      false, 0U,    0U,    5000U,   false},
+           std::tuple{true,  false, false, 2000U, 0U,      false, 0U,    0U,    12500U,  true},
+           std::tuple{true,  false, false, 2000U, 0U,      false, 0U,    0U,    32500U,  false},
+           std::tuple{true,  true,  true,  2000U, 0U,      true,  6000U, 0U,    8000U,   true},
+           std::tuple{true,  true,  true,  2000U, 0U,      false, 0U,    8000U, 10500U,  true},
+           std::tuple{true,  true,  true,  2000U, 0U,      false, 0U,    8000U, 11000U,  false},
+           std::tuple{true,  false, false, 2000U, 600000U, false, 0U,    8000U, 605000U, true}}) {
+    LATTER_CHECK(latter_core::beacon_yield_for_ha_sync(w, api, ha, wm, dm, inf, inf_ms, sent_ms, now_ms) == exp);
+  }
 
   MockBleCtrl ble{};
   MockWifiCtrl wifi{};
@@ -1051,18 +1049,14 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK((chg & latter_core::pref_key_bit(latter_core::PrefKey::BLE_BEACON_MODE)).any());
   LATTER_CHECK((eff & latter_core::kPrefEffectPowerPolicy) != 0U);
 
-  MockRpcOutbox roam_outbox{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&roam_outbox);
-  latter_core::link_state().ha_connected = true;
-  prefs.dirty_mask = 0ULL;
-  eff = 0U;
-  LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::BLE_BEACON_MODE, "handheld_screen_off", 3000U, eff));
-  reset_test_rpc_outbox();
-  std::string combined_rpc;
-  for (const auto &chunk : roam_outbox.published) combined_rpc += chunk;
-  LATTER_CHECK(combined_rpc.find(R"("ble_beacon_mode":"handheld_screen_off")") != std::string::npos);
+  {
+    ScopedRpcOutbox roam_outbox{};
+    prefs.dirty_mask = 0ULL;
+    eff = 0U;
+    LATTER_CHECK(latter_core::record_local_pref_edit(
+        latter_core::PrefKey::BLE_BEACON_MODE, "handheld_screen_off", 3000U, eff));
+    LATTER_CHECK(roam_outbox.contains(R"("ble_beacon_mode":"handheld_screen_off")"));
+  }
 
   MockBleCtrl ble{};
   MockWifiCtrl wifi{};
@@ -1172,14 +1166,12 @@ void test_phase1_boot_wake_hibernate_and_ble_roaming() {
   LATTER_CHECK(latter_core::should_trigger_hello_on_ping(2300U, 4ULL));
   LATTER_CHECK(latter_core::should_trigger_hello_on_ping(3400U, 0ULL));
 
-  MockAnimPoller anim{};
   latter_core::ui_anim_poller_running() = true;
-  latter_core::ensure_ui_anim_poller(&anim);
-  LATTER_CHECK(anim.starts == 0 && anim.stops == 0);
-  latter_core::set_ui_anim_poller(&anim, false);
-  LATTER_CHECK(!latter_core::ui_anim_poller_running() && anim.stops == 1);
-  latter_core::ensure_ui_anim_poller(&anim);
-  LATTER_CHECK(latter_core::ui_anim_poller_running() && anim.starts == 1);
+  latter_core::latter_runtime().set_ui_anim_poller(false);
+  LATTER_CHECK(latter_test::spy_runtime().set_ui_anim_poller_calls > 0);
+  LATTER_CHECK(!latter_test::spy_runtime().last_ui_anim_poller_want);
+  latter_core::latter_runtime().set_ui_anim_poller(true);
+  LATTER_CHECK(latter_test::spy_runtime().last_ui_anim_poller_want);
 }
 
 void test_phase4_audio_session_and_music_pause_timeout() {
@@ -1199,31 +1191,34 @@ void test_phase4_audio_session_and_music_pause_timeout() {
   ctrl.note_local_playback_stopped();
   LATTER_CHECK(ctrl.should_auto_open_music_page(1, true, 1, false, 3000U));
 
-  ctrl.reset();
-  ctrl.set_play_intent(MusicPlayIntent::AutoResumeAfterVa, 5000U);
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(1, true, 1, false, 5200U));
-
-  ctrl.reset();
-  ctrl.set_play_intent(MusicPlayIntent::HomeQuickToggle, 6000U);
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(1, true, 1, false, 6100U));
-
-  ctrl.reset();
-  ctrl.set_play_intent(MusicPlayIntent::TrackAdvanceOrSeek, 7000U);
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(1, true, 1, false, 7050U));
-
-  ctrl.reset();
-  ctrl.set_play_intent(MusicPlayIntent::HomeQuickToggle, 8000U);
-  LATTER_CHECK(ctrl.should_auto_open_music_page(
-      1, true, 1, false, 8000U + AudioSessionController::kPlayIntentWindowMs + 1U));
-
-  ctrl.reset();
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(6, false, 6, false, 9000U));
-  ctrl.reset();
-  LATTER_CHECK(ctrl.should_auto_open_music_page(2, false, 2, false, 9500U));
-  ctrl.reset();
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(1, true, 1, true, 10000U));
-  ctrl.reset();
-  LATTER_CHECK(!ctrl.should_auto_open_music_page(1, true, 1, false, 10100U, true));
+  struct AutoOpenCase {
+    bool has_intent;
+    MusicPlayIntent intent;
+    uint32_t set_ms;
+    int page;
+    bool on_home;
+    int anchor;
+    bool kiosk;
+    bool pin_open;
+    uint32_t now_ms;
+    bool exp;
+  };
+  static constexpr AutoOpenCase kAutoOpenCases[] = {
+      {true,  MusicPlayIntent::AutoResumeAfterVa,  5000U, 1, true,  1, false, false, 5200U, false},
+      {true,  MusicPlayIntent::HomeQuickToggle,    6000U, 1, true,  1, false, false, 6100U, false},
+      {true,  MusicPlayIntent::TrackAdvanceOrSeek, 7000U, 1, true,  1, false, false, 7050U, false},
+      {true,  MusicPlayIntent::HomeQuickToggle,    8000U, 1, true,  1, false, false,
+       8000U + AudioSessionController::kPlayIntentWindowMs + 1U, true},
+      {false, MusicPlayIntent::HomeQuickToggle,    0U,    6, false, 6, false, false, 9000U, false},
+      {false, MusicPlayIntent::HomeQuickToggle,    0U,    2, false, 2, false, false, 9500U, true},
+      {false, MusicPlayIntent::HomeQuickToggle,    0U,    1, true,  1, true,  false, 10000U, false},
+      {false, MusicPlayIntent::HomeQuickToggle,    0U,    1, true,  1, false, true,  10100U, false},
+  };
+  for (const auto &c : kAutoOpenCases) {
+    ctrl.reset();
+    if (c.has_intent) ctrl.set_play_intent(c.intent, c.set_ms);
+    LATTER_CHECK(ctrl.should_auto_open_music_page(c.page, c.on_home, c.anchor, c.kiosk, c.now_ms, c.pin_open) == c.exp);
+  }
 
   {
     auto &sess = latter_core::audio_session();
@@ -1379,72 +1374,29 @@ void test_display_lifecycle_controller() {
   LATTER_CHECK(dl.state == DisplayPowerState::Active && !disp_poller_held());
   dl.reset();
 
-  // Single-owner standby transition planner truth-table matrix
+  // Single-owner standby transition planner truth-table matrix (compile-time verified)
   {
-    // D-096: Stationary + screensaver_mode=Never + Daytime Idle -> TurnScreenOff
-    constexpr auto p_stat_idle = plan_standby_transition(
-        StandbyTrigger::Idle, /*is_stationary=*/true, /*usb_connected=*/true,
-        /*screensaver_mode=*/2U, /*bedtime_active=*/false, "screen_off", "ambient_clock");
-    static_assert(p_stat_idle.outcome == StandbyOutcome::TurnScreenOff);
-
-    // Stationary + DockedOnly + Daytime Idle -> EnterScreensaver
-    constexpr auto p_stat_docked = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 0U, false, "screen_off", "photo_frame");
-    static_assert(p_stat_docked.outcome == StandbyOutcome::EnterScreensaver && !p_stat_docked.clear_non_photo_art);
-
-    // D-067: Portable battery + screensaver_mode=Always + Daytime UsbUnplug -> KeepCurrent
-    constexpr auto p_usb_always = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 1U, false, "screen_off", "aurora");
-    static_assert(p_usb_always.outcome == StandbyOutcome::KeepCurrent);
-
-    // Portable battery + DockedOnly + UsbUnplug -> TurnScreenOff
-    constexpr auto p_usb_docked = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 0U, false, "screen_off", "aurora");
-    static_assert(p_usb_docked.outcome == StandbyOutcome::TurnScreenOff);
-
-    // Portable battery + Always + Bedtime (Ambient Clock) + UsbUnplug -> TurnScreenOff
-    constexpr auto p_usb_bt = plan_standby_transition(
-        StandbyTrigger::UsbUnplug, false, false, 1U, true, "ambient_clock", "ambient_clock");
-    static_assert(p_usb_bt.outcome == StandbyOutcome::TurnScreenOff);
-
-    // Portable battery + Bedtime (Ambient Clock) + Idle -> TurnScreenOff (unplugged battery stays Screen Off)
-    constexpr auto p_idle_bt_batt = plan_standby_transition(
-        StandbyTrigger::Idle, false, false, 1U, true, "ambient_clock", "clock_face");
-    static_assert(p_idle_bt_batt.outcome == StandbyOutcome::TurnScreenOff);
-
-    // Stationary + Bedtime (Screen Off) + Idle -> TurnScreenOff
-    constexpr auto p_idle_bt_off = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 1U, true, "screen_off", "aurora");
-    static_assert(p_idle_bt_off.outcome == StandbyOutcome::TurnScreenOff);
-
-    // Manual preview during Bedtime (even Screen Off or portable battery) enters configured Screensaver
-    constexpr auto p_man_bt_batt = plan_standby_transition(
-        StandbyTrigger::Manual, false, false, 1U, true, "screen_off", "aurora");
-    static_assert(p_man_bt_batt.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_batt.clear_non_photo_art);
-    constexpr auto p_man_bt_pf = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 1U, true, "screen_off", "photo_frame");
-    static_assert(p_man_bt_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_bt_pf.clear_non_photo_art);
-
-    // Docked / Stationary + Bedtime (Ambient Clock) + Manual/Idle -> EnterScreensaver & clear non-photo art
-    constexpr auto p_man_bt_dock = plan_standby_transition(
-        StandbyTrigger::Manual, false, true, 0U, true, "ambient_clock", "ambient_clock");
-    static_assert(p_man_bt_dock.outcome == StandbyOutcome::EnterScreensaver && p_man_bt_dock.clear_non_photo_art);
-    constexpr auto p_idle_bt_stat = plan_standby_transition(
-        StandbyTrigger::Idle, true, true, 2U, true, "ambient_clock", "ambient_clock");
-    static_assert(p_idle_bt_stat.outcome == StandbyOutcome::EnterScreensaver && p_idle_bt_stat.clear_non_photo_art);
-
-    // D-077: Showcase filming override enters screensaver even during Bedtime Screen Off on battery
-    constexpr auto p_sc_bt = plan_standby_transition(
-        StandbyTrigger::Showcase, false, false, 2U, true, "screen_off", "aurora");
-    static_assert(p_sc_bt.outcome == StandbyOutcome::EnterScreensaver && p_sc_bt.clear_non_photo_art);
-
-    // Photo Frame vs non-Photo Frame clear_non_photo_art accuracy
-    constexpr auto p_man_pf = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "photo_frame");
-    static_assert(p_man_pf.outcome == StandbyOutcome::EnterScreensaver && !p_man_pf.clear_non_photo_art);
-    constexpr auto p_man_clk = plan_standby_transition(
-        StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "ambient_clock");
-    static_assert(p_man_clk.outcome == StandbyOutcome::EnterScreensaver && p_man_clk.clear_non_photo_art);
+    constexpr auto check_plan = [](StandbyTrigger trig, bool stat, bool usb, uint8_t ss_mode,
+                                   bool bt, const char *bt_disp, const char *ss_style,
+                                   StandbyOutcome exp_out, int exp_clear_art = -1) constexpr {
+      const auto p = plan_standby_transition(trig, stat, usb, ss_mode, bt, bt_disp, ss_style);
+      return p.outcome == exp_out &&
+             (exp_clear_art < 0 || p.clear_non_photo_art == (exp_clear_art != 0));
+    };
+    static_assert(check_plan(StandbyTrigger::Idle, true, true, 2U, false, "screen_off", "ambient_clock", StandbyOutcome::TurnScreenOff));
+    static_assert(check_plan(StandbyTrigger::Idle, true, true, 0U, false, "screen_off", "photo_frame", StandbyOutcome::EnterScreensaver, 0));
+    static_assert(check_plan(StandbyTrigger::UsbUnplug, false, false, 1U, false, "screen_off", "aurora", StandbyOutcome::KeepCurrent));
+    static_assert(check_plan(StandbyTrigger::UsbUnplug, false, false, 0U, false, "screen_off", "aurora", StandbyOutcome::TurnScreenOff));
+    static_assert(check_plan(StandbyTrigger::UsbUnplug, false, false, 1U, true, "ambient_clock", "ambient_clock", StandbyOutcome::TurnScreenOff));
+    static_assert(check_plan(StandbyTrigger::Idle, false, false, 1U, true, "ambient_clock", "clock_face", StandbyOutcome::TurnScreenOff));
+    static_assert(check_plan(StandbyTrigger::Idle, true, true, 1U, true, "screen_off", "aurora", StandbyOutcome::TurnScreenOff));
+    static_assert(check_plan(StandbyTrigger::Manual, false, false, 1U, true, "screen_off", "aurora", StandbyOutcome::EnterScreensaver, 1));
+    static_assert(check_plan(StandbyTrigger::Manual, true, true, 1U, true, "screen_off", "photo_frame", StandbyOutcome::EnterScreensaver, 0));
+    static_assert(check_plan(StandbyTrigger::Manual, false, true, 0U, true, "ambient_clock", "ambient_clock", StandbyOutcome::EnterScreensaver, 1));
+    static_assert(check_plan(StandbyTrigger::Idle, true, true, 2U, true, "ambient_clock", "ambient_clock", StandbyOutcome::EnterScreensaver, 1));
+    static_assert(check_plan(StandbyTrigger::Showcase, false, false, 2U, true, "screen_off", "aurora", StandbyOutcome::EnterScreensaver, 1));
+    static_assert(check_plan(StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "photo_frame", StandbyOutcome::EnterScreensaver, 0));
+    static_assert(check_plan(StandbyTrigger::Manual, true, true, 2U, false, "screen_off", "ambient_clock", StandbyOutcome::EnterScreensaver, 1));
   }
 
   // activate_screensaver invalidates published display state & brightness purity wrt Bedtime greeting
@@ -1657,26 +1609,21 @@ void test_audio_path_and_intercom_arbitrator() {
     audio_session().reset();
   }
 
-  MockRpcOutbox outbox{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-
-  auto &ic = intercom_session();
-  ic.reset();
-  cameras_state().records = {CameraRecord{"camera.front_door", "Front Door", "porch", 0U, ""}};
-  runtime_state().cameras.selected_idx = 0;
-  ic.start_call(20000U, true);
-  LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayActive && cam_call_active());
-  LATTER_CHECK(!outbox.published.empty() && outbox.published.back().find("\"intercom_call\"") != std::string::npos);
-  LATTER_CHECK(outbox.published.back().find("\"call_doorbell\"") != std::string::npos);
-  outbox.published.clear();
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  ic.send_quick_reply("Leave it on the porch", 21500U);
-  LATTER_CHECK(!outbox.published.empty() && outbox.published.back().find("\"quick_reply\"") != std::string::npos);
-  ic.reset();
+  {
+    ScopedRpcOutbox outbox{};
+    auto &ic = intercom_session();
+    ic.reset();
+    cameras_state().records = {CameraRecord{"camera.front_door", "Front Door", "porch", 0U, ""}};
+    runtime_state().cameras.selected_idx = 0;
+    ic.start_call(20000U, true);
+    LATTER_CHECK(ic.phase() == IntercomPhase::TwoWayActive && cam_call_active());
+    LATTER_CHECK(outbox.contains("\"intercom_call\"") && outbox.contains("\"call_doorbell\""));
+    outbox.clear();
+    ic.send_quick_reply("Leave it on the porch", 21500U);
+    LATTER_CHECK(outbox.contains("\"quick_reply\""));
+    ic.reset();
+  }
   arb.reset();
-  reset_test_rpc_outbox();
   latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
 }
 
@@ -1761,24 +1708,18 @@ void test_profiler_timer_and_logging_policy() {
   }
 
   // Main-loop stall guard OTA pre-begin threshold & cross-core ordering invariants.
-  static_assert(kStallAbortMs == 30000U);
-  static_assert(kStallOtaAbortMs == 150000U);
-  LATTER_CHECK(stall_source_is_ota("esphome.ota"));
-  LATTER_CHECK(stall_source_is_ota("esphome.ota/ota_on_begin"));
-  LATTER_CHECK(stall_source_is_ota("http_request.ota"));
-  LATTER_CHECK(stall_source_is_ota("http_request.ota/flash"));
-  LATTER_CHECK(!stall_source_is_ota("esphome.ota_other"));
-  LATTER_CHECK(!stall_source_is_ota("api"));
-  LATTER_CHECK(!stall_source_is_ota("wifi"));
-  LATTER_CHECK(!stall_source_is_ota(""));
-  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota") == kStallOtaAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota/ota_on_begin") == kStallOtaAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("http_request.ota") == kStallOtaAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("http_request.ota/flash") == kStallOtaAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("esphome.ota_other") == kStallAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("api") == kStallAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("wifi") == kStallAbortMs);
-  LATTER_CHECK(stall_abort_threshold_ms("") == kStallAbortMs);
+  static_assert(kStallAbortMs == 30000U && kStallOtaAbortMs == 150000U);
+  for (auto [src, is_ota] : {std::pair{"esphome.ota", true},
+                             std::pair{"esphome.ota/ota_on_begin", true},
+                             std::pair{"http_request.ota", true},
+                             std::pair{"http_request.ota/flash", true},
+                             std::pair{"esphome.ota_other", false},
+                             std::pair{"api", false},
+                             std::pair{"wifi", false},
+                             std::pair{"", false}}) {
+    LATTER_CHECK(stall_source_is_ota(src) == is_ota);
+    LATTER_CHECK(stall_abort_threshold_ms(src) == (is_ota ? kStallOtaAbortMs : kStallAbortMs));
+  }
 
   // Persisted TWDT / stall / light-sleep fault breadcrumbs survive soft reboots/OTA until drained by log viewer
   {
@@ -1951,55 +1892,31 @@ void test_compiled_camera_and_power_supervisors() {
   auto &r_au = runtime_state();
   auto &p_au = persisted_prefs();
   p_au = PersistedDevicePrefs{};
-  // Default Slightly sensitive cutoffs (Voice PE baselines)
-  const auto cutoffs_def = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_def.okay_nabu == 217U && cutoffs_def.hey_jarvis == 247U &&
-               cutoffs_def.hey_mycroft == 253U);
-  // Moderately sensitive cutoffs
-  p_au.ww_sens_okay_nabu = 1;
-  p_au.ww_sens_hey_jarvis = 1;
-  p_au.ww_sens_hey_mycroft = 1;
-  const auto cutoffs_mod = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_mod.okay_nabu == 176U && cutoffs_mod.hey_jarvis == 235U &&
-               cutoffs_mod.hey_mycroft == 242U);
-  // Very sensitive cutoffs
-  p_au.ww_sens_okay_nabu = 2;
-  p_au.ww_sens_hey_jarvis = 2;
-  p_au.ww_sens_hey_mycroft = 2;
-  const auto cutoffs_very = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_very.okay_nabu == 143U && cutoffs_very.hey_jarvis == 212U &&
-               cutoffs_very.hey_mycroft == 237U);
-  // Custom cutoffs with [77..254] defensive clamping
-  p_au.ww_sens_okay_nabu = 3;
-  p_au.ww_cutoff_okay_nabu = 230U;
-  p_au.ww_sens_hey_jarvis = 3;
-  p_au.ww_cutoff_hey_jarvis = 255U;  // clamps to 254
-  p_au.ww_sens_hey_mycroft = 3;
-  p_au.ww_cutoff_hey_mycroft = 0U;   // clamps to 77
-  const auto cutoffs_custom = resolve_wake_word_cutoffs();
-  LATTER_CHECK(cutoffs_custom.okay_nabu == 230U && cutoffs_custom.hey_jarvis == 254U &&
-               cutoffs_custom.hey_mycroft == 77U);
-  // Server-verified wake_word_audio cutoffs (Voice PE verified presets 128/102/77 across all 3 models;
-  // Custom stays clamped to [77..254])
-  const auto cutoffs_custom_v = resolve_wake_word_cutoffs(true);
-  LATTER_CHECK(cutoffs_custom_v.okay_nabu == 230U && cutoffs_custom_v.hey_jarvis == 254U &&
-               cutoffs_custom_v.hey_mycroft == 77U);
-  p_au = PersistedDevicePrefs{};
-  const auto cutoffs_def_v = resolve_wake_word_cutoffs(true);
-  LATTER_CHECK(cutoffs_def_v.okay_nabu == 128U && cutoffs_def_v.hey_jarvis == 128U &&
-               cutoffs_def_v.hey_mycroft == 128U);
-  p_au.ww_sens_okay_nabu = 1;
-  p_au.ww_sens_hey_jarvis = 1;
-  p_au.ww_sens_hey_mycroft = 1;
-  const auto cutoffs_mod_v = resolve_wake_word_cutoffs(true);
-  LATTER_CHECK(cutoffs_mod_v.okay_nabu == 102U && cutoffs_mod_v.hey_jarvis == 102U &&
-               cutoffs_mod_v.hey_mycroft == 102U);
-  p_au.ww_sens_okay_nabu = 2;
-  p_au.ww_sens_hey_jarvis = 2;
-  p_au.ww_sens_hey_mycroft = 2;
-  const auto cutoffs_very_v = resolve_wake_word_cutoffs(true);
-  LATTER_CHECK(cutoffs_very_v.okay_nabu == 77U && cutoffs_very_v.hey_jarvis == 77U &&
-               cutoffs_very_v.hey_mycroft == 77U);
+  // Wake-word cutoffs across all 4 sensitivity presets x local vs server-verified modes
+  struct WwCutoffCase {
+    uint8_t sens;
+    uint8_t c_nabu, c_jarv, c_myc;
+    bool verified;
+    uint8_t e_nabu, e_jarv, e_myc;
+  };
+  static constexpr WwCutoffCase kWwCases[] = {
+      {0, 230U, 251U, 254U, false, 217U, 247U, 253U},
+      {1, 230U, 251U, 254U, false, 176U, 235U, 242U},
+      {2, 230U, 251U, 254U, false, 143U, 212U, 237U},
+      {3, 230U, 255U, 0U,   false, 230U, 254U, 77U},
+      {3, 230U, 255U, 0U,   true,  230U, 254U, 77U},
+      {0, 230U, 251U, 254U, true,  128U, 128U, 128U},
+      {1, 230U, 251U, 254U, true,  102U, 102U, 102U},
+      {2, 230U, 251U, 254U, true,  77U,  77U,  77U},
+  };
+  for (const auto &c : kWwCases) {
+    p_au.ww_sens_okay_nabu = p_au.ww_sens_hey_jarvis = p_au.ww_sens_hey_mycroft = c.sens;
+    p_au.ww_cutoff_okay_nabu = c.c_nabu;
+    p_au.ww_cutoff_hey_jarvis = c.c_jarv;
+    p_au.ww_cutoff_hey_mycroft = c.c_myc;
+    const auto co = resolve_wake_word_cutoffs(c.verified);
+    LATTER_CHECK(co.okay_nabu == c.e_nabu && co.hey_jarvis == c.e_jarv && co.hey_mycroft == c.e_myc);
+  }
   p_au = PersistedDevicePrefs{};
 
   p_au.wake_word_mode = 1;  // Docked Only (opts: Disabled=0, Docked Only=1, Always On=2 -> check helper with explicit strings via pref index)
@@ -2101,7 +2018,7 @@ void test_compiled_camera_and_power_supervisors() {
   LATTER_CHECK(prepare_pause_all_music_for_va(true, 63000U));
   LATTER_CHECK(r_au.voice.resume_music_after);
   media_state().is_local = true;
-  r_au.music.active_speaker_entity.clear();
+  media_state().active_speaker.clear();
   LATTER_CHECK(prepare_resume_music_after_va(false, 64000U) == ResumeMusicBranch::ResumeLocal);
   LATTER_CHECK(audio_session().last_resume_branch() == ResumeMusicBranch::ResumeLocal);
   LATTER_CHECK(prepare_resume_music_after_va(false, 65000U) == ResumeMusicBranch::IdleMute);
@@ -2659,35 +2576,28 @@ void test_video_fetchers_and_intercom() {
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.selected_idx = 0;
 
-    MockRpcOutbox outbox{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&outbox);
+    ScopedRpcOutbox outbox{};
 
     intercom_session().start_listen(1000U);
-    LATTER_CHECK(outbox.published.size() == 1U);
-    LATTER_CHECK(outbox.published[0].find("\"intercom_call\"") != std::string::npos);
-    LATTER_CHECK(outbox.published[0].find("\"listen_doorbell\"") != std::string::npos);
+    LATTER_CHECK(outbox.size() == 1U);
+    LATTER_CHECK(outbox.box.published[0].find("\"intercom_call\"") != std::string::npos);
+    LATTER_CHECK(outbox.box.published[0].find("\"listen_doorbell\"") != std::string::npos);
     LATTER_CHECK(cam_listen_active() && !cam_call_active());
     LATTER_CHECK(rs.intercom.active_audio_cam_entity == "camera.front");
 
     // Upgrade to full 2-way call; active_audio_cam_entity stays pinned across camera switch
     rs.cameras.selected_idx = 1;
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&outbox);
     intercom_session().start_call(1500U, false);
-    LATTER_CHECK(outbox.published.size() == 2U);
-    LATTER_CHECK(outbox.published[1].find("\"call_doorbell\"") != std::string::npos);
-    LATTER_CHECK(outbox.published[1].find("\"aec_available\":\"0\"") != std::string::npos);
+    LATTER_CHECK(outbox.size() == 2U);
+    LATTER_CHECK(outbox.box.published[1].find("\"call_doorbell\"") != std::string::npos);
+    LATTER_CHECK(outbox.box.published[1].find("\"aec_available\":false") != std::string::npos);
     LATTER_CHECK(cam_call_active() && cam_listen_active());
 
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&outbox);
     intercom_session().stop_call(2000U);
-    LATTER_CHECK(outbox.published.size() == 3U);
-    LATTER_CHECK(outbox.published[2].find("\"hangup\"") != std::string::npos);
+    LATTER_CHECK(outbox.size() == 3U);
+    LATTER_CHECK(outbox.box.published[2].find("\"hangup\"") != std::string::npos);
     LATTER_CHECK(rs.intercom.active_audio_cam_entity.empty());
 
-    reset_test_rpc_outbox();
     latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
     reset_runtime_state();
   }
@@ -2715,63 +2625,41 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
   LATTER_CHECK(rs.nav.display_power_state == 1);
   LATTER_CHECK(display_lifecycle().manual_screensaver);
 
-  {
+  auto apply_ss_pref = [&](PrefKey key, const char *val, uint32_t ts) {
     PrefMask chg{};
     uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "digital_rain", chg, eff));
+    LATTER_CHECK(set_pref_by_key_str(prefs, key, val, chg, eff));
     device_prefs_state().last_effects = eff;
     reset_test_spies();
     spy_runtime().panel_on = true;
     spy_ui_bridge().last_touch_override = 1000U;
-    apply_device_prefs_effects_now(11000U);
-    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 && spy_runtime().wake_to_active_calls == 0);
-    LATTER_CHECK(spy_runtime().apply_power_policy_calls > 0 &&
-                 spy_ui_bridge().mark_dirty_full_calls > 0 &&
-                 spy_ui_bridge().schedule_disp_calls > 0);
-  }
-  {
-    PrefMask chg{};
-    uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "clock_face", chg, eff));
-    device_prefs_state().last_effects = eff;
-    reset_test_spies();
-    spy_runtime().panel_on = true;
-    spy_ui_bridge().last_touch_override = 1000U;
-    apply_device_prefs_effects_now(11500U);
-    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
-                 spy_runtime().wake_to_active_calls == 0 &&
-                 spy_ui_bridge().schedule_disp_calls > 0);
+    apply_device_prefs_effects_now(ts);
+  };
 
-    chg = PrefMask{};
-    eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_CLOCK_FACE, "hybrid_ring", chg, eff));
-    device_prefs_state().last_effects = eff;
-    reset_test_spies();
-    spy_runtime().panel_on = true;
-    spy_ui_bridge().last_touch_override = 1000U;
-    apply_device_prefs_effects_now(12000U);
-    LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
-                 spy_runtime().wake_to_active_calls == 0 &&
-                 spy_runtime().apply_power_policy_calls > 0 &&
-                 spy_ui_bridge().schedule_disp_calls > 0);
-  }
+  apply_ss_pref(PrefKey::SCREENSAVER_STYLE, "digital_rain", 11000U);
+  LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 && spy_runtime().wake_to_active_calls == 0);
+  LATTER_CHECK(spy_runtime().apply_power_policy_calls > 0 &&
+               spy_ui_bridge().mark_dirty_full_calls > 0 &&
+               spy_ui_bridge().schedule_disp_calls > 0);
+
+  apply_ss_pref(PrefKey::SCREENSAVER_STYLE, "clock_face", 11500U);
+  LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
+               spy_runtime().wake_to_active_calls == 0 &&
+               spy_ui_bridge().schedule_disp_calls > 0);
+
+  apply_ss_pref(PrefKey::SCREENSAVER_CLOCK_FACE, "hybrid_ring", 12000U);
+  LATTER_CHECK(spy_runtime().turn_screen_off_calls == 0 &&
+               spy_runtime().wake_to_active_calls == 0 &&
+               spy_runtime().apply_power_policy_calls > 0 &&
+               spy_ui_bridge().schedule_disp_calls > 0);
 
   // 2. Explicitly setting screensaver_mode to "never" exits preview cleanly on all boards
-  {
-    PrefMask chg{};
-    uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_MODE, "never", chg, eff));
-    device_prefs_state().last_effects = eff;
-    reset_test_spies();
-    spy_runtime().panel_on = true;
-    spy_ui_bridge().last_touch_override = 1000U;
-    apply_device_prefs_effects_now(13000U);
+  apply_ss_pref(PrefKey::SCREENSAVER_MODE, "never", 13000U);
 #if LATTER_IS_STATIONARY
-    LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
+  LATTER_CHECK(spy_runtime().wake_to_active_calls > 0);
 #else
-    LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
+  LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
 #endif
-  }
 
   // 3. Non-manual Idle screensaver on battery still honors screensaver_allowed_for_power
   prefs.screensaver_mode = 0U;  // "Docked Only"
@@ -2779,17 +2667,8 @@ void test_manual_screensaver_preview_and_battery_clock_sweep() {
       14000U, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, false);
   LATTER_CHECK(!display_lifecycle().manual_screensaver);
 #if !LATTER_IS_STATIONARY
-  {
-    PrefMask chg{};
-    uint32_t eff = 0U;
-    LATTER_CHECK(set_pref_by_key_str(prefs, PrefKey::SCREENSAVER_STYLE, "orbital_orrery", chg, eff));
-    device_prefs_state().last_effects = eff;
-    reset_test_spies();
-    spy_runtime().panel_on = true;
-    spy_ui_bridge().last_touch_override = 1000U;
-    apply_device_prefs_effects_now(15000U);
-    LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
-  }
+  apply_ss_pref(PrefKey::SCREENSAVER_STYLE, "orbital_orrery", 15000U);
+  LATTER_CHECK(spy_runtime().turn_screen_off_calls > 0);
 #endif
 
   // 5. Default bedtime_display is "ambient_clock"; manual screensaver preview during Bedtime
@@ -3184,25 +3063,20 @@ void test_pocket_telemetry_va_rpc_and_usb_soc_slew() {
   // 3. Early-boot ha_actions_pending RPC gate between on_client_connected and on_client_synced
   {
     reset_runtime_state();
-    MockRpcOutbox box{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&box);
+    ScopedRpcOutbox box{false};
 
     link_report_api_connected(true, 2000U);
     apply_api_ha_connected_state(2000U);
-    LATTER_CHECK(link_state().ha_connected && link_state().ha_actions_pending);
-    LATTER_CHECK(!link_state().ha_rpc_ready());
-    LATTER_CHECK(!publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12));
-    LATTER_CHECK(box.published.empty());
+    LATTER_CHECK(link_state().ha_connected && link_state().ha_actions_pending &&
+                 !link_state().ha_rpc_ready());
+    LATTER_CHECK(!publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12) && box.empty());
 
     mark_api_ha_actions_ready();
     LATTER_CHECK(link_state().ha_rpc_ready());
-    LATTER_CHECK(publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12));
-    LATTER_CHECK(!box.published.empty());
+    LATTER_CHECK(publish_display_state_if_changed(/*time_valid=*/true, /*hour=*/12) && !box.empty());
 
     apply_api_ha_disconnected_state(true, 5000U);
     LATTER_CHECK(!link_state().ha_connected && !link_state().ha_actions_pending);
-    reset_test_rpc_outbox();
     reset_runtime_state();
   }
 }

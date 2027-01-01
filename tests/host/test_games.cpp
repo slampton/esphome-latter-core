@@ -30,19 +30,14 @@ void assert_all_hits_valid_7mm(const HostSurfaceFixture &fix) {
     LATTER_CHECK(r.x0 <= r.x1 && r.y0 <= r.y1);
     LATTER_CHECK(is_inside_bezel_for(r.cx(), r.cy(), SCREEN_W, SCREEN_H,
                                      LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R));
-    if (r.widget_id != WidgetId::GAMES_PREV_BTN &&
-        r.widget_id != WidgetId::GAMES_NEXT_BTN &&
+    if (r.widget_id != WidgetId::PAGER_CHEVRON &&
         r.widget_id != WidgetId::GAMES_HERO_CARD) {
       const int pw = r.width() + 2 * static_cast<int>(r.hit_pad);
       const int ph = r.height() + 2 * static_cast<int>(r.hit_pad);
       LATTER_CHECK(pw >= min_7mm && ph >= min_7mm);
     }
   }
-  size_t lit = 0;
-  for (uint16_t px : fix.pixels) {
-    if (px != 0U) ++lit;
-  }
-  LATTER_CHECK(lit > 0U);
+  LATTER_CHECK(fix.count_nonzero() > 0U);
 }
 
 const latter_ui::HitRegion *assert_top_game_exit_valid() {
@@ -112,7 +107,7 @@ void test_launcher_and_marbles_and_fallback() {
   using namespace latter_core;
   reset_runtime_state();
   game_arena_drop();
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
@@ -150,9 +145,9 @@ void test_launcher_and_marbles_and_fallback() {
     const auto &ht = frame_hits();
     for (uint8_t hi = 0; hi < ht.count; ++hi) {
       const auto &r = ht.regions[hi];
-      if (r.y0 >= hero->y1) {
-        if (r.widget_id == WidgetId::GAMES_PREV_BTN) stepper_prev = &r;
-        if (r.widget_id == WidgetId::GAMES_NEXT_BTN) stepper_next = &r;
+      if (r.y0 >= hero->y1 && r.widget_id == WidgetId::PAGER_CHEVRON) {
+        if (r.part == WidgetPart::Decrement) stepper_prev = &r;
+        if (r.part == WidgetPart::Increment) stepper_next = &r;
       }
     }
     LATTER_CHECK(stepper_prev != nullptr && stepper_next != nullptr);
@@ -251,7 +246,7 @@ void test_archery_sight_and_inter_round_retare() {
   using namespace latter_core;
   reset_runtime_state();
   game_arena_drop();
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(13000U);
   rs.nav.active_game = GameId::ARCHERY;
@@ -321,7 +316,7 @@ void test_bricks_universal() {
   using namespace latter_core;
   reset_runtime_state();
   game_arena_drop();
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(15000U);
   rs.nav.active_game = 3;
@@ -411,9 +406,7 @@ void test_bricks_universal() {
 #endif
 
   // Bottom-of-screen taps and swipes never accidentally close an active game
-  eng.on_touch_down(SCREEN_CX, layout().back_y, 18900U);
-  eng.on_touch_move(SCREEN_CX + 32, layout().back_y - 24, 18930U);
-  eng.on_touch_up(18960U);
+  drag_points(eng, SCREEN_CX, layout().back_y, SCREEN_CX + 32, layout().back_y - 24, 18900U, 30U, 60U);
   LATTER_CHECK(rs.nav.active_game == GameId::BRICKS);
 
   // Brushing/dragging off top < Exit cancels the tap and keeps the game running
@@ -492,7 +485,7 @@ void test_blocks_logic_and_e2e() {
   game_arena_drop();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(20000U);
   rs.nav.active_game = GameId::BLOCKS;
@@ -523,9 +516,7 @@ void test_blocks_logic_and_e2e() {
   auto &eng = touch_engine();
   // Live horizontal drag across the well steps piece right without lifting finger
   const int cell_step = blocks_drag_cell_px();
-  eng.on_touch_down(r_board->cx(), r_board->cy(), 20010U);
-  eng.on_touch_move(r_board->cx() + 2 * cell_step + 2, r_board->cy(), 20030U);
-  eng.on_touch_up(20040U);
+  drag_points(eng, r_board->cx(), r_board->cy(), r_board->cx() + 2 * cell_step + 2, r_board->cy(), 20010U, 20U, 30U);
   GameInputEvent drag_e1{}, drag_e2{};
   LATTER_CHECK(game_input().pop(drag_e1) && drag_e1.cmd == GameInputCmd::RIGHT);
   LATTER_CHECK(game_input().pop(drag_e2) && drag_e2.cmd == GameInputCmd::RIGHT);
@@ -545,13 +536,11 @@ void test_blocks_logic_and_e2e() {
   LATTER_CHECK(game_input().held_cmd == GameInputCmd::NONE);
 
   // Tap HOLD
-  eng.on_touch_down(r_hold->cx(), r_hold->cy(), 20350U);
-  eng.on_touch_up(20390U);
+  tap_hit(eng, r_hold, 20350U, 40U);
   render_games_frame(fix, 20400U);
 
   // Tap board -> rotates piece
-  eng.on_touch_down(r_board->cx(), r_board->cy(), 20460U);
-  eng.on_touch_up(20500U);
+  tap_hit(eng, r_board, 20460U, 40U);
   GameInputEvent ev{};
   LATTER_CHECK(game_input().pop(ev) && ev.cmd == GameInputCmd::ROTATE);
   game_input().push(GameInputCmd::ROTATE);
@@ -561,9 +550,7 @@ void test_blocks_logic_and_e2e() {
   device_prefs_state().nvs_save_pending = false;
   reset_game_high_scores_for_test();
   nvs_clear_private_blobs_for_test();
-  eng.on_touch_down(r_board->cx(), r_board->cy() - 40, 20600U);
-  eng.on_touch_move(r_board->cx(), r_board->cy() + 40, 20640U);
-  eng.on_touch_up(20660U);
+  drag_points(eng, r_board->cx(), r_board->cy() - 40, r_board->cx(), r_board->cy() + 40, 20600U, 40U, 60U);
   render_games_frame(fix, 20680U);
   const int32_t blocks_hi = get_game_high_score(GameId::BLOCKS);
   LATTER_CHECK(blocks_hi > 0);
@@ -594,13 +581,11 @@ void test_blocks_logic_and_e2e() {
   const HitRegion *cta = frame_hits().find_by_id(WidgetId::GAME_OVER_CTA);
   LATTER_CHECK(cta != nullptr);
   // Accidental-tap guard (< 400 ms after game over): CTA tap ignored cleanly
-  eng.on_touch_down(cta->cx(), cta->cy(), t + 100U);
-  eng.on_touch_up(t + 140U);
+  tap_hit(eng, cta, t + 100U, 40U);
   render_games_frame(fix, t + 160U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr);
   // After 400 ms grace period: PLAY AGAIN resets game cleanly
-  eng.on_touch_down(cta->cx(), cta->cy(), t + 450U);
-  eng.on_touch_up(t + 490U);
+  tap_hit(eng, cta, t + 450U, 40U);
   render_games_frame(fix, t + 510U);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_BOARD_TAP) != nullptr);
@@ -663,7 +648,7 @@ void test_drop_four_logic_and_e2e() {
   game_arena_drop();
   auto &prefs = persisted_prefs();
   prefs = PersistedDevicePrefs{};
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   auto &rs = runtime_state();
   setup_touch_runtime_for_games(40000U);
   rs.nav.active_game = GameId::DROP_FOUR;
@@ -683,13 +668,13 @@ void test_drop_four_logic_and_e2e() {
   LATTER_CHECK(d4_exit->x1 < mode_ai->x0 || d4_exit->y1 < mode_ai->y0);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_MODE_2P) != nullptr);
   for (int c = 0; c < 7; ++c) {
-    LATTER_CHECK(frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + c)) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::GAME_COL, static_cast<int8_t>(c)) != nullptr);
   }
 
   auto &eng = touch_engine();
   uint32_t t = 40040U;
-  const HitRegion *col2 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + 2));
-  const HitRegion *col3 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + 3));
+  const HitRegion *col2 = frame_hits().find_by_slot_part(WidgetId::GAME_COL, 2);
+  const HitRegion *col3 = frame_hits().find_by_slot_part(WidgetId::GAME_COL, 3);
   LATTER_CHECK(col2 != nullptr && col3 != nullptr);
 
   // Drag-off-board cancel: touch down on col2, drag outside board -> release drops nothing
@@ -717,31 +702,18 @@ void test_drop_four_logic_and_e2e() {
   LATTER_CHECK(!active_game_needs_anim(t));
 
   // Switch to 2P mode and play a quick P1 vertical win in col 0 vs P2 col 1
-  const HitRegion *mode_2p = frame_hits().find_by_id(WidgetId::GAME_MODE_2P);
-  LATTER_CHECK(mode_2p != nullptr);
-  eng.on_touch_down(mode_2p->cx(), mode_2p->cy(), t + 50U);
-  eng.on_touch_up(t + 80U);
+  tap_wid(eng, WidgetId::GAME_MODE_2P, t + 50U, 30U);
   t += 100U;
   render_games_frame(fix, t);
 
-  auto drop_and_settle = [&](int col) {
-    const HitRegion *cr = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::GAME_COL_BASE + col));
-    LATTER_CHECK(cr != nullptr);
+  for (int m = 0; m < 7; ++m) {
     t += 60U;
-    eng.on_touch_down(cr->cx(), cr->cy(), t);
-    eng.on_touch_up(t + 20U);
+    tap_slot(eng, WidgetId::GAME_COL, static_cast<int8_t>(m & 1), t, WidgetPart::Primary, 20U);
     for (int f = 0; f < 35; ++f) {
       t += 45U;
       render_games_frame(fix, t);
     }
-  };
-  drop_and_settle(0);  // P1
-  drop_and_settle(1);  // P2
-  drop_and_settle(0);  // P1
-  drop_and_settle(1);  // P2
-  drop_and_settle(0);  // P1
-  drop_and_settle(1);  // P2
-  drop_and_settle(0);  // P1 wins 4 vertically!
+  }
 
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::GAME_OVER_CTA) != nullptr);
   // 2P win MUST NOT inflate AI high_score_drop_four!

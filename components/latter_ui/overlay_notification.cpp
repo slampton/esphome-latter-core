@@ -60,18 +60,10 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     rs.cameras.video_y0 = vp.y0;
     rs.cameras.video_y1 = vp.y1();
     // Paint only strips outside vp (zero double-paint on live video pixels)
-    if (vp.y0 > 0) {
-      fill_rect_row_major(it, 0, 0, SCREEN_W, vp.y0, st.col_black);
-    }
-    if (vp.y1() + 1 < SCREEN_H) {
-      fill_rect_row_major(it, 0, vp.y1() + 1, SCREEN_W, SCREEN_H - (vp.y1() + 1), st.col_black);
-    }
-    if (vp.x0 > 0) {
-      fill_rect_row_major(it, 0, vp.y0, vp.x0, vp.h, st.col_black);
-    }
-    if (vp.x1() + 1 < SCREEN_W) {
-      fill_rect_row_major(it, vp.x1() + 1, vp.y0, SCREEN_W - (vp.x1() + 1), vp.h, st.col_black);
-    }
+    if (vp.y0 > 0) fill_rect_row_major(it, 0, 0, SCREEN_W, vp.y0, st.col_black);
+    if (vp.y1() + 1 < SCREEN_H) fill_rect_row_major(it, 0, vp.y1() + 1, SCREEN_W, SCREEN_H - (vp.y1() + 1), st.col_black);
+    if (vp.x0 > 0) fill_rect_row_major(it, 0, vp.y0, vp.x0, vp.h, st.col_black);
+    if (vp.x1() + 1 < SCREEN_W) fill_rect_row_major(it, vp.x1() + 1, vp.y0, SCREEN_W - (vp.x1() + 1), vp.h, st.col_black);
 
     bool drew_live = false;
     {
@@ -260,15 +252,12 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   int n = 0;
   items[n++] = {2 * icon_r, 0, -1};
   items[n++] = {title_h, dp_px(kGapRelatedDp), dp_px(4)};
-  int l1_idx = -1;
-  int l2_idx = -1;
-  if (!line1.empty()) {
-    l1_idx = n;
-    items[n++] = {line_h, dp_px(kGapTightDp), dp_px(2)};
-  }
-  if (!line2.empty()) {
-    l2_idx = n;
-    items[n++] = {line_h, dp_px(kGapTightDp), dp_px(2)};
+  int line_idxs[2] = {-1, -1};
+  for (int li = 0; li < 2; ++li) {
+    if (!msg_lines[li].empty()) {
+      line_idxs[li] = n;
+      items[n++] = {line_h, dp_px(kGapTightDp), dp_px(2)};
+    }
   }
   const int dis_idx = n;
   items[n++] = {dis_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)};
@@ -276,14 +265,11 @@ void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 
   render_mdi_icon(it, "mdi:bell-ring", cx, vs.cy[0], std::max(12, 2 * icon_r), accent_c, true, "mdi:bell-ring");
   ui::shadow_print(it, cx, vs.cy[1], ctx.font_date, st.col_white, UiTextAlign::CENTER, fit_title.c_str());
-
-  if (l1_idx >= 0) {
-    ui::shadow_print(it, cx, vs.cy[l1_idx], ctx.font_small,
-                     st.col_silver, UiTextAlign::CENTER, line1.c_str());
-  }
-  if (l2_idx >= 0) {
-    ui::shadow_print(it, cx, vs.cy[l2_idx], ctx.font_small, st.col_silver,
-                     UiTextAlign::CENTER, line2.c_str());
+  for (int li = 0; li < 2; ++li) {
+    if (line_idxs[li] >= 0) {
+      ui::shadow_print(it, cx, vs.cy[line_idxs[li]], ctx.font_small,
+                       st.col_silver, UiTextAlign::CENTER, msg_lines[li].c_str());
+    }
   }
 
   const int dis_safe = ly.band_safe_span(vs.cy[dis_idx], dis_h, dp_px(16));

@@ -5,6 +5,35 @@
 namespace latter_test {
 namespace {
 
+latter_ui::SystemTakeoverState make_va_takeover(
+    const char *prof, uint32_t now_ms, bool vad, bool tts, const char *status,
+    latter_ui::UiColor primary = latter_ui::UiColor{66, 116, 83}) {
+  latter_ui::SystemTakeoverState st{};
+  st.cx = latter_ui::SCREEN_CX;
+  st.cy = latter_ui::SCREEN_CY;
+  st.now_ms = now_ms;
+  st.va_active = true;
+  st.va_vad_active = vad;
+  st.va_tts_received = tts;
+  st.va_status_text = status;
+  st.va_visual_profile_opt = prof;
+  st.theme_primary = primary;
+  st.col_white = latter_ui::UiColor{255, 255, 255};
+  st.col_solaris_gold = latter_ui::UiColor{255, 220, 30};
+  return st;
+}
+
+void render_clock_at(HostSurfaceFixture &fix, latter_core::ClockFaceStyle face,
+                     latter_ui::ClockRenderMode mode, uint8_t hour, uint8_t minute,
+                     uint8_t second, uint32_t now_ms) {
+  fix.ctx.now.hour = hour;
+  fix.ctx.now.minute = minute;
+  fix.ctx.now.second = second;
+  fix.ctx.now_ms = now_ms;
+  fix.fill(0U);
+  latter_ui::render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(face), mode);
+}
+
 void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   using namespace latter_ui;
   using namespace latter_core;
@@ -21,7 +50,7 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     }
   } jazzy_seed(jazzy_pack.data(), jazzy_pack.size());
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   static constexpr const char *kProfiles[9] = {
       "nebula", "solaris", "reticle",
       "filament", "mirage", "ridge", "bloom", "rim_aura", "jazzy",
@@ -45,19 +74,8 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
       for (int f = 0; f < 4; ++f) {
         now_ms += 60U;
         fix.prime_full_frame(PageId::HOME, (1U << 5));
-        SystemTakeoverState st{};
-        st.cx = SCREEN_CX;
-        st.cy = SCREEN_CY;
-        st.now_ms = now_ms;
-        st.va_active = true;
-        st.va_vad_active = stg.vad;
-        st.va_tts_received = stg.tts;
-        st.va_status_text = stg.status;
-        st.va_visual_profile_opt = prof;
-        st.theme_primary = UiColor{66, 116, 83};
-        st.col_white = UiColor{255, 255, 255};
-        st.col_solaris_gold = UiColor{255, 220, 30};
-        render_voice_assistant_overlay(fix.surf, st);
+        render_voice_assistant_overlay(
+            fix.surf, make_va_takeover(prof, now_ms, stg.vad, stg.tts, stg.status));
       }
       LATTER_CHECK(fix.count_nonzero() > 0U);
       LATTER_CHECK(frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN) != nullptr);
@@ -79,37 +97,16 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     for (int f = 0; f < frames; ++f) {
       now_ms += 60U;
       fix.prime_full_frame(PageId::HOME, (1U << 5));
-      SystemTakeoverState st{};
-      st.cx = SCREEN_CX;
-      st.cy = SCREEN_CY;
-      st.now_ms = now_ms;
-      st.va_active = true;
-      st.va_vad_active = false;
-      st.va_tts_received = tts;
-      st.va_status_text = status;
-      st.va_visual_profile_opt = prof;
-      st.theme_primary = UiColor{66, 116, 83};
-      st.col_white = UiColor{255, 255, 255};
-      st.col_solaris_gold = UiColor{255, 220, 30};
-      render_voice_assistant_overlay(fix.surf, st);
+      render_voice_assistant_overlay(
+          fix.surf, make_va_takeover(prof, now_ms, false, tts, status));
     }
-  };
-  auto decode_px = [](uint16_t hw, int &r8, int &g8, int &b8) {
-    const uint16_t raw = decode_hw_rgb565_raw(hw);
-    const int r5 = static_cast<int>((raw >> 11) & 0x1FU);
-    const int g6 = static_cast<int>((raw >> 5) & 0x3FU);
-    const int b5 = static_cast<int>(raw & 0x1FU);
-    r8 = (r5 << 3) | (r5 >> 2);
-    g8 = (g6 << 2) | (g6 >> 4);
-    b8 = (b5 << 3) | (b5 >> 2);
   };
   auto frame_luma_sum = [&]() -> uint64_t {
     uint64_t sum = 0U;
     for (uint16_t hw : fix.pixels) {
       if (hw == 0U) continue;
-      int r = 0, g = 0, b = 0;
-      decode_px(hw, r, g, b);
-      sum += static_cast<uint64_t>(r + g + b);
+      const UiColor c = decode_rgb888(hw);
+      sum += static_cast<uint64_t>(static_cast<int>(c.r) + static_cast<int>(c.g) + static_cast<int>(c.b));
     }
     return sum;
   };
@@ -118,17 +115,16 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
 
   render_steady_va("reticle", true, "Responding...", 12);
   {
-    int r = 0, g = 0, b = 0;
-    decode_px(fix.pixels[center_px_idx], r, g, b);
-    LATTER_CHECK(r >= 120 && r > g + 40 && r > b + 40 && g <= 155);
+    const UiColor c = decode_rgb888(fix.pixels[center_px_idx]);
+    LATTER_CHECK(c.r >= 120 && static_cast<int>(c.r) > static_cast<int>(c.g) + 40 &&
+                 static_cast<int>(c.r) > static_cast<int>(c.b) + 40 && c.g <= 155);
   }
 
   render_steady_va("nebula", true, "Responding...", 12);
   {
-    int r = 0, g = 0, b = 0;
-    decode_px(fix.pixels[center_px_idx], r, g, b);
-    LATTER_CHECK((r + g + b) > 40);
-    LATTER_CHECK(!(r >= 245 && g >= 240 && b >= 240));
+    const UiColor c = decode_rgb888(fix.pixels[center_px_idx]);
+    LATTER_CHECK((static_cast<int>(c.r) + static_cast<int>(c.g) + static_cast<int>(c.b)) > 40);
+    LATTER_CHECK(!(c.r >= 245 && c.g >= 240 && c.b >= 240));
   }
 
   render_steady_va("solaris", false, "Listening...", 12);
@@ -136,10 +132,9 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   render_steady_va("solaris", true, "Responding...", 12);
   const uint64_t solaris_speak_luma = frame_luma_sum();
   {
-    int r = 0, g = 0, b = 0;
-    decode_px(fix.pixels[center_px_idx], r, g, b);
-    LATTER_CHECK(r >= 120);
-    LATTER_CHECK(!(r >= 248 && g >= 240 && b >= 200));
+    const UiColor c = decode_rgb888(fix.pixels[center_px_idx]);
+    LATTER_CHECK(c.r >= 120);
+    LATTER_CHECK(!(c.r >= 248 && c.g >= 240 && c.b >= 200));
     LATTER_CHECK(solaris_idle_luma > 0U && solaris_idle_luma < solaris_speak_luma);
   }
 
@@ -148,12 +143,11 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     uint64_t lit_count = 0U, sum_r = 0U, sum_b = 0U, white_clip = 0U;
     for (uint16_t hw : fix.pixels) {
       if (hw == 0U) continue;
-      int r = 0, g = 0, b = 0;
-      decode_px(hw, r, g, b);
+      const UiColor c = decode_rgb888(hw);
       ++lit_count;
-      sum_r += static_cast<uint64_t>(r);
-      sum_b += static_cast<uint64_t>(b);
-      if (r >= 248 && g >= 248 && b >= 248) ++white_clip;
+      sum_r += static_cast<uint64_t>(c.r);
+      sum_b += static_cast<uint64_t>(c.b);
+      if (c.r >= 248 && c.g >= 248 && c.b >= 248) ++white_clip;
     }
     LATTER_CHECK(lit_count > 0U);
     LATTER_CHECK(sum_b > sum_r + lit_count * 45U);
@@ -165,17 +159,8 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
     auto render_jazzy_with_theme = [&](UiColor theme_c) -> std::vector<uint16_t> {
       now_ms += 1000U;  // Clean gap_reset so animation phase matches identically
       fix.prime_full_frame(PageId::HOME, (1U << 5));
-      SystemTakeoverState st{};
-      st.cx = SCREEN_CX;
-      st.cy = SCREEN_CY;
-      st.now_ms = now_ms;
-      st.va_active = true;
-      st.va_status_text = "Listening...";
-      st.va_visual_profile_opt = "jazzy";
-      st.theme_primary = theme_c;
-      st.col_white = UiColor{255, 255, 255};
-      st.col_solaris_gold = UiColor{255, 220, 30};
-      render_voice_assistant_overlay(fix.surf, st);
+      render_voice_assistant_overlay(
+          fix.surf, make_va_takeover("jazzy", now_ms, false, false, "Listening...", theme_c));
       return fix.pixels;
     };
     const std::vector<uint16_t> steel_px = render_jazzy_with_theme(UiColor{107, 142, 158});
@@ -192,18 +177,8 @@ void test_va_8_profiles_stages_rim_aura_and_psram_eviction() {
   for (const char *prof : {"rim_aura", "filament", "mirage", "ridge", "nebula", "solaris", "jazzy"}) {
     now_ms += 60U;
     fix.prime_full_frame(PageId::HOME, (1U << 5));
-    SystemTakeoverState st{};
-    st.cx = SCREEN_CX;
-    st.cy = SCREEN_CY;
-    st.now_ms = now_ms;
-    st.va_active = true;
-    st.va_tts_received = true;
-    st.va_status_text = "Responding...";
-    st.va_visual_profile_opt = prof;
-    st.theme_primary = UiColor{107, 142, 158};
-    st.col_white = UiColor{255, 255, 255};
-    st.col_solaris_gold = UiColor{255, 220, 30};
-    render_voice_assistant_overlay(fix.surf, st);
+    render_voice_assistant_overlay(
+        fix.surf, make_va_takeover(prof, now_ms, false, true, "Responding...", UiColor{107, 142, 158}));
     LATTER_CHECK(fix.count_nonzero() > 0U);
   }
   evict_registered_psram_caches();
@@ -213,7 +188,7 @@ void test_nixie_physical_clock_d118_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
@@ -274,17 +249,11 @@ void test_nixie_physical_clock_d118_9geom() {
   prefs.screensaver_clock_face = 0U;   // "Match Clock Face"
   prefs.time_format = 1U;
   fix.ctx.clock_face_style_opt = "nixie_tube";
-  fix.ctx.now.hour = 9;
-  fix.ctx.now.minute = 58;
-  fix.ctx.now.second = 0;
-  fix.ctx.now_ms = 50000U;
 
   for (bool show_sec : {true, false}) {
     prefs.show_clock_seconds = show_sec;
     reset_nixie_anim_state();
-    fix.fill(0U);
-    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                      ClockRenderMode::ActiveApp);
+    render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 58, 0, 50000U);
     LATTER_CHECK(fix.pixels[0] == 0U);
     LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H) - 1U] == 0U);
     LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
@@ -300,9 +269,7 @@ void test_nixie_physical_clock_d118_9geom() {
     prefs.clock_show_alarm = false;
     prefs.show_clock_seconds = false;
     reset_nixie_anim_state();
-    fix.fill(0U);
-    render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                      ClockRenderMode::ActiveApp);
+    render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 58, 0, 50000U);
     int collar_lit = 0;
     const auto &t0 = ly_min.tubes[0];
     for (int y = t0.y0 + t0.h; y < t0.y0 + t0.h + t0.base_h; ++y) {
@@ -326,101 +293,54 @@ void test_nixie_physical_clock_d118_9geom() {
   // 3. CrossFade (~280 ms) & HourlyRoll (> 900 ms) transitions + strict 0-FPS idle settle
   prefs.show_clock_seconds = false;
   reset_nixie_anim_state();
-  fix.ctx.now.hour = 9;
-  fix.ctx.now.minute = 58;
-  fix.ctx.now.second = 0;
-  fix.ctx.now_ms = 50000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 58, 0, 50000U);
   LATTER_CHECK(!is_nixie_animating(50000U));
 
   // Minute change 09:58 -> 09:59 triggers 280 ms incandescent CrossFade
-  fix.ctx.now.minute = 59;
-  fix.ctx.now_ms = 110000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 59, 0, 110000U);
   LATTER_CHECK(is_nixie_animating(110000U));
 
-  fix.ctx.now_ms = 110120U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 59, 0, 110120U);
   LATTER_CHECK(is_nixie_animating(110120U));
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 
-  fix.ctx.now_ms = 110300U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 9, 59, 0, 110300U);
   LATTER_CHECK(!is_nixie_animating(110300U));
 
   // Genuine top-of-hour rollover 09:59 -> 10:00 triggers staggered HourlyRoll (> 900 ms)
-  fix.ctx.now.hour = 10;
-  fix.ctx.now.minute = 0;
-  fix.ctx.now.second = 0;
-  fix.ctx.now_ms = 170000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 10, 0, 0, 170000U);
   LATTER_CHECK(is_nixie_animating(170000U));
 
-  fix.ctx.now_ms = 170500U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 10, 0, 0, 170500U);
   LATTER_CHECK(is_nixie_animating(170500U));
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 
-  fix.ctx.now_ms = 171500U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 10, 0, 0, 171500U);
   LATTER_CHECK(!is_nixie_animating(171500U));
 
   // Safety auto-expiry without re-rendering
-  fix.ctx.now.minute = 1;
-  fix.ctx.now_ms = 230000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::ActiveApp, 10, 1, 0, 230000U);
   LATTER_CHECK(is_nixie_animating(230000U));
   LATTER_CHECK(!is_nixie_animating(230600U));
 
   // 4. Screensaver finite transition scheduling via compute_post_frame_schedule()
   rs.nav.display_power_state = 1;
   reset_nixie_anim_state();
-  fix.ctx.now.hour = 10;
-  fix.ctx.now.minute = 1;
-  fix.ctx.now.second = 0;
-  fix.ctx.now_ms = 260000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::Screensaver);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::Screensaver, 10, 1, 0, 260000U);
   FrameRenderPlan ss_plan{};
   ss_plan.takeover_sig = (1U << 3);
   ss_plan.takeover_st.screensaver_style_opt = "clock_face";
   LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
-  fix.ctx.now.minute = 2;
-  fix.ctx.now_ms = 320000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::Screensaver);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::Screensaver, 10, 2, 0, 320000U);
   LATTER_CHECK(compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
-  fix.ctx.now_ms = 320320U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::Screensaver);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::Screensaver, 10, 2, 0, 320320U);
   LATTER_CHECK(!compute_post_frame_schedule(fix.ctx, ss_plan).anim_full);
 
   // 5. Evictable PSRAM cache drop & clean re-bake
   nixie_cache_drop();
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::NixieTube),
-                    ClockRenderMode::Screensaver);
+  render_clock_at(fix, ClockFaceStyle::NixieTube, ClockRenderMode::Screensaver, 10, 2, 0, 320320U);
   LATTER_CHECK(count_warm_neon_pixels(fix.pixels) > 200);
 
   reset_nixie_anim_state();
@@ -431,7 +351,7 @@ void test_clock_faces_tabular_centering_and_single_twelve_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   dirty_band() = DirtyBandTracker{};
   auto &prefs = persisted_prefs();
@@ -560,7 +480,7 @@ void test_split_flap_mechanical_flip_d118_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &prefs = persisted_prefs();
   prefs.clock_face = static_cast<uint8_t>(ClockFaceStyle::SplitFlap);
@@ -583,50 +503,30 @@ void test_split_flap_mechanical_flip_d118_9geom() {
   split_flap_cache_drop();
 
   // 1. Initial settled 08:50 frame -> 0 FPS idle
-  fix.ctx.now.hour = 8;
-  fix.ctx.now.minute = 50;
-  fix.ctx.now.second = 59;
-  fix.ctx.now_ms = 50000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 50, 59, 50000U);
   LATTER_CHECK(!is_split_flap_animating(50000U));
   const std::vector<uint16_t> prev_px = fix.pixels;
 
   // 2. Minute change 08:50 -> 08:51 starts 540 ms mechanical flip
-  fix.ctx.now.minute = 51;
-  fix.ctx.now.second = 0;
-  fix.ctx.now_ms = 60000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 51, 0, 60000U);
   LATTER_CHECK(is_split_flap_animating(60000U));
 
   // Phase 1 (t = 140 ms): falling upper leaf
-  fix.ctx.now_ms = 60140U;
   LATTER_CHECK(is_split_flap_animating(60140U));
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 51, 0, 60140U);
   const std::vector<uint16_t> p1_px = fix.pixels;
 
   // Dirty-band scissor isolation during an active mid-flip frame
   verify_scissor_band_isolation(fix, PageId::CLOCK, 110, 249);
 
   // Phase 2 (t = 390 ms): unfolding lower leaf
-  fix.ctx.now_ms = 60390U;
   LATTER_CHECK(is_split_flap_animating(60390U));
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 51, 0, 60390U);
   const std::vector<uint16_t> p2_px = fix.pixels;
 
   // Safety margin keeps is_split_flap_animating() true at t = 550 ms so prepare_frame_plan() runs the settle frame
-  fix.ctx.now_ms = 60550U;
   LATTER_CHECK(is_split_flap_animating(60550U));
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 51, 0, 60550U);
   const std::vector<uint16_t> cur_px = fix.pixels;
   // Settle frame clears anim_start_ms -> strictly 0 FPS idle
   LATTER_CHECK(!is_split_flap_animating(60550U));
@@ -638,21 +538,11 @@ void test_split_flap_mechanical_flip_d118_9geom() {
 
   // 3. PSRAM eviction & re-bake safety on subsequent minute flip (08:51 -> 08:52)
   split_flap_cache_drop();
-  fix.ctx.now.minute = 52;
-  fix.ctx.now_ms = 120000U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
-  fix.ctx.now_ms = 120200U;
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 52, 0, 120000U);
   LATTER_CHECK(is_split_flap_animating(120200U));
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 52, 0, 120200U);
   LATTER_CHECK(count_diff(cur_px, fix.pixels) > 100);
-  fix.ctx.now_ms = 120600U;
-  fix.fill(0U);
-  render_clock_face(fix.surf, fix.ctx, static_cast<uint8_t>(ClockFaceStyle::SplitFlap),
-                    ClockRenderMode::ActiveApp);
+  render_clock_at(fix, ClockFaceStyle::SplitFlap, ClockRenderMode::ActiveApp, 8, 52, 0, 120600U);
   LATTER_CHECK(!is_split_flap_animating(120600U));
 }
 
@@ -689,7 +579,7 @@ void test_p4_telemetry_perf_fixes_9geom() {
   // 2. Cached render_lunar_halo bit-for-bit parity across endian modes 1..4, clip-band preservation,
   //    phase/fog invalidation, and clean rebuild after PSRAM cache eviction.
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     const int saved_endian = active_frame_endian_mode();
     const int moon_r = std::max(28, std::min(SCREEN_W, SCREEN_H) / 6);
     for (int mode : {1, 2, 3, 4}) {
@@ -761,7 +651,7 @@ void test_p4_telemetry_perf_fixes_9geom() {
   // 3. Mid-download remote_album_art suppression: inflight_art_url non-empty hides half-decoded art
   //    buffer on PageId::MUSIC and resumes cleanly once download completes.
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     populate_rich_host_state(fix.ctx);
     auto &rs = runtime_state();
     auto &ms = media_state();
@@ -797,7 +687,7 @@ void test_p4_telemetry_perf_fixes_9geom() {
   // 4. Baked rain/storm horizon mist + 3-way cloud blitter & merged ray+cloud band tiling parity
   //    across endian modes 1..4 (including daytime partlycloudy & sunny crepuscular rays).
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     const int saved_endian = active_frame_endian_mode();
     for (int mode : {1, 2, 3, 4}) {
       evict_registered_psram_caches();
@@ -830,16 +720,10 @@ void test_p4_telemetry_perf_fixes_9geom() {
   // 5. Volumetric VA (Nebula & Solaris) 8-byte L2-resident polar grid, LUT glow discs & bounded trig
   //    across all VA stages, endian modes 1 & 3, and PSRAM cache eviction.
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     const int saved_endian = active_frame_endian_mode();
-    SystemTakeoverState st{};
-    st.cx = SCREEN_CX;
-    st.cy = SCREEN_CY;
-    st.now_ms = 50000U;
-    st.va_active = true;
-    st.theme_primary = UiColor{0x5A, 0x9C, 0xC8};
-    st.col_white = UiColor{255, 255, 255};
-    st.col_solaris_gold = UiColor{255, 220, 30};
+    SystemTakeoverState st = make_va_takeover(
+        "nebula", 50000U, false, false, "Listening...", UiColor{0x5A, 0x9C, 0xC8});
 
     for (int mode : {1, 3}) {
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);

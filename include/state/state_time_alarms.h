@@ -159,50 +159,6 @@ inline void format_schedule_range_label(int start_hr, int end_hr, bool is_24h, c
 // ==============================================================================
 static constexpr int kMaxWorldClocks = kLimitWorldClocksMax;
 
-struct WorldClockCatalogItem {
-  const char *iana;
-  const char *city;
-  int16_t std_offset_min;
-};
-
-inline constexpr WorldClockCatalogItem kWorldClockCatalog[24] = {
-    {"America/Los_Angeles", "Los Angeles", -480},
-    {"America/Denver", "Denver", -420},
-    {"America/Chicago", "Chicago", -360},
-    {"America/New_York", "New York", -300},
-    {"America/Toronto", "Toronto", -300},
-    {"America/Sao_Paulo", "Sao Paulo", -180},
-    {"America/Argentina/Buenos_Aires", "Buenos Aires", -180},
-    {"Pacific/Honolulu", "Honolulu", -600},
-    {"America/Anchorage", "Anchorage", -540},
-    {"Europe/London", "London", 0},
-    {"Europe/Paris", "Paris", 60},
-    {"Europe/Berlin", "Berlin", 60},
-    {"Europe/Zurich", "Zurich", 60},
-    {"Africa/Cairo", "Cairo", 120},
-    {"Africa/Johannesburg", "Johannesburg", 120},
-    {"Asia/Dubai", "Dubai", 240},
-    {"Asia/Kolkata", "Kolkata", 330},
-    {"Asia/Bangkok", "Bangkok", 420},
-    {"Asia/Singapore", "Singapore", 480},
-    {"Asia/Hong_Kong", "Hong Kong", 480},
-    {"Asia/Shanghai", "Shanghai", 480},
-    {"Asia/Tokyo", "Tokyo", 540},
-    {"Asia/Seoul", "Seoul", 540},
-    {"Australia/Sydney", "Sydney", 600},
-};
-inline constexpr size_t kWorldClockCatalogCount =
-    sizeof(kWorldClockCatalog) / sizeof(kWorldClockCatalog[0]);
-
-struct LocalTzInfo {
-  std::string iana = "";
-  std::string city = "";
-  std::string abbr = "";
-  int utc_offset_min = 0;
-  bool is_dst = false;
-  bool valid = false;
-};
-
 struct WorldClockEntry {
   std::string iana = "";
   std::string city = "";
@@ -211,33 +167,6 @@ struct WorldClockEntry {
   bool is_dst = false;
   bool is_pinned_utc = false;
 };
-
-inline std::string format_utc_offset_str(int offset_min) {
-  if (offset_min == 0) return "UTC+0";
-  const char sign = (offset_min >= 0) ? '+' : '-';
-  const int abs_m = std::abs(offset_min);
-  const int h = abs_m / 60;
-  const int m = abs_m % 60;
-  char buf[16];
-  if (m == 0) {
-    std::snprintf(buf, sizeof(buf), "UTC%c%d", sign, h);
-  } else {
-    std::snprintf(buf, sizeof(buf), "UTC%c%d:%02d", sign, h, m);
-  }
-  return std::string(buf);
-}
-
-inline std::string city_from_iana_fallback(std::string_view iana) {
-  for (const auto &item : kWorldClockCatalog) {
-    if (iana == item.iana) return item.city;
-  }
-  const size_t slash = iana.rfind('/');
-  std::string city(slash == std::string_view::npos ? iana : iana.substr(slash + 1));
-  for (char &c : city) {
-    if (c == '_') c = ' ';
-  }
-  return city;
-}
 
 inline int catalog_std_offset_min_for_iana(std::string_view iana, bool *found = nullptr) {
   for (const auto &item : kWorldClockCatalog) {
@@ -337,40 +266,6 @@ inline std::string normalize_world_clocks_spec(std::string_view spec) {
   return out;
 }
 
-LATTER_NOINLINE inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
-  LocalTzInfo info{};
-  if (raw.empty()) return info;
-  JsonCursor cur(raw);
-  JsonObjectIter obj{};
-  if (!cur.enter_object(obj)) return info;
-  std::string_view key;
-  std::string key_scratch;
-  int off = 0;
-  bool ok = true;
-  while (cur.next_key(obj, key, key_scratch)) {
-    if (key == "z") {
-      ok = cur.read_string_or_null(info.iana);
-    } else if (key == "c") {
-      ok = cur.read_string_or_null(info.city);
-    } else if (key == "a") {
-      ok = cur.read_string_or_null(info.abbr);
-    } else if (key == "o") {
-      ok = cur.read_int_or(off, 0);
-    } else if (key == "d") {
-      ok = cur.read_bool_or(info.is_dst, false);
-    } else {
-      ok = cur.skip_value();
-    }
-    if (!ok) return LocalTzInfo{};
-  }
-  if (!cur.ok() || info.iana.empty()) return LocalTzInfo{};
-  if (info.city.empty()) info.city = city_from_iana_fallback(info.iana);
-  info.utc_offset_min = std::clamp(off, -840, 840);
-  if (info.abbr.empty()) info.abbr = format_utc_offset_str(info.utc_offset_min);
-  info.valid = true;
-  return info;
-}
-
 inline WorldClockEntry *world_clock_entries_scratch() {
   static std::vector<WorldClockEntry> s_buf(static_cast<size_t>(kMaxWorldClocks + 1));
   return s_buf.data();
@@ -387,54 +282,8 @@ LATTER_NOINLINE inline int collect_active_world_clocks(const PersistedDevicePref
   const int z_cnt = parse_world_clocks_spec(p.world_clocks_spec, items);
   if (z_cnt == 0) return total;
 
-  struct ParsedWcSummary {
-    std::string iana;
-    std::string label;
-    std::string abbr;
-    int offset_min = 0;
-    bool is_dst = false;
-  };
-  ParsedWcSummary summary_recs[8]{};
-  size_t s_cnt = 0U;
-  if (!ac.world_clocks_summary.empty()) {
-    JsonCursor cur(ac.world_clocks_summary);
-    JsonArrayIter arr{};
-    if (cur.enter_array(arr)) {
-      std::string key_scratch;
-      while (cur.next_elem(arr) && s_cnt < 8U) {
-        if (cur.peek_type() != JsonType::Object) {
-          if (!cur.skip_value()) break;
-          continue;
-        }
-        JsonObjectIter obj{};
-        if (!cur.enter_object(obj)) break;
-        ParsedWcSummary rec{};
-        std::string_view key;
-        bool ok = true;
-        while (cur.next_key(obj, key, key_scratch)) {
-          if (key == "z") {
-            ok = cur.read_string_or_null(rec.iana);
-          } else if (key == "l" || key == "c") {
-            ok = cur.read_string_or_null(rec.label);
-          } else if (key == "a") {
-            ok = cur.read_string_or_null(rec.abbr);
-          } else if (key == "o") {
-            ok = cur.read_int_or(rec.offset_min, 0);
-          } else if (key == "d") {
-            ok = cur.read_bool_or(rec.is_dst, false);
-          } else {
-            ok = cur.skip_value();
-          }
-          if (!ok) break;
-        }
-        if (!ok || !cur.ok()) break;
-        if (!rec.iana.empty()) {
-          summary_recs[s_cnt++] = std::move(rec);
-        }
-      }
-    }
-  }
-  bool used_rec[8]{};
+  const size_t s_cnt = std::min<size_t>(ac.world_clocks_count, ac.world_clocks.size());
+  bool used_rec[AreaContextState::kMaxWorldClockSummary]{};
 
   for (int i = 0; i < z_cnt && total < (kMaxWorldClocks + 1); ++i) {
     const std::string &iana = items[i].iana;
@@ -442,8 +291,8 @@ LATTER_NOINLINE inline int collect_active_world_clocks(const PersistedDevicePref
     int match_r = -1;
     for (size_t r = 0; r < s_cnt; ++r) {
       if (used_rec[r]) continue;
-      if (summary_recs[r].iana == iana) {
-        if (summary_recs[r].label == custom_lbl) {
+      if (ac.world_clocks[r].iana == iana) {
+        if (ac.world_clocks[r].label == custom_lbl) {
           match_r = static_cast<int>(r);
           break;
         }
@@ -454,7 +303,7 @@ LATTER_NOINLINE inline int collect_active_world_clocks(const PersistedDevicePref
     }
     if (match_r >= 0) {
       used_rec[match_r] = true;
-      const auto &matched = summary_recs[match_r];
+      const auto &matched = ac.world_clocks[static_cast<size_t>(match_r)];
       const int off = std::clamp(matched.offset_min, -840, 840);
       out_entries[total++] = WorldClockEntry{
           iana,

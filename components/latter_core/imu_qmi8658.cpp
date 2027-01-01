@@ -247,8 +247,9 @@ bool Qmi8658ImuDriver::on_wom_interrupt(uint32_t now_ms) noexcept {
   // Poll orientation at 50 ms for a short window so RaiseToWakeDetector confirms fast pickups (< 200 ms).
   wom.qualify_until_ms = (now_ms + 2500U) | 1U;
   LATTER_PROF_LOGI("[PROF:IMU] wom=event n=%u", static_cast<unsigned>(wom.events));
-  set_power_mode(ImuPowerMode::AccelOnly, now_ms, latter_runtime().is_speaker_enabled());
-  if (auto *rt = global_latter_runtime_ptr(); rt != nullptr) {
+  auto *rt = global_latter_runtime_ptr();
+  set_power_mode(ImuPowerMode::AccelOnly, now_ms, rt != nullptr && rt->is_speaker_enabled());
+  if (rt != nullptr) {
     rt->on_imu_wom_wake(now_ms);
   }
   return true;

@@ -542,12 +542,9 @@ float media_step_volume(int dir,
     return new_vol;
   }
 
-  const std::string_view spk =
-      !m.active_speaker_entity.empty() ? std::string_view(m.active_speaker_entity)
-                                       : std::string_view(ms.active_speaker);
   m.action_feedback = (step_dir > 0) ? "Volume +" : "Volume -";
   m.feedback_timer = now_ms;
-  latter_core::emit_media_volume(spk, (step_dir > 0) ? "up" : "down", -1);
+  latter_core::emit_media_volume(ms.active_speaker, (step_dir > 0) ? "up" : "down", -1);
   return -1.0f;
 }
 
@@ -567,10 +564,7 @@ void sync_audio_session_media_observation(bool local_mp_playing,
   if (!eff_playing && ms.state == "paused") {
     audio_session().note_local_playback_stopped();
   }
-  const std::string_view spk = !ms.active_speaker.empty()
-                                   ? std::string_view(ms.active_speaker)
-                                   : std::string_view(runtime_state().music.active_speaker_entity);
-  audio_session().note_media_state_observation(eff_playing, eff_paused, spk, ac.area_id, now_ms);
+  audio_session().note_media_state_observation(eff_playing, eff_paused, ms.active_speaker, ac.area_id, now_ms);
 }
 
 LocalMediaHwAction media_toggle_playback(bool local_mp_playing, uint32_t now_ms) {
@@ -706,8 +700,8 @@ bool media_play_slot(int slot_1based, uint32_t now_ms) {
   m.selected_slot_id = item.id;
   m.selected_slot_type = item.type;
 
-  if (m.active_speaker_entity.empty()) {
-    m.active_speaker_entity = ms.local_speaker;
+  if (ms.active_speaker.empty()) {
+    ms.active_speaker = ms.local_speaker;
     ms.is_local = !ms.local_speaker.empty();
   }
   if (m.selected_category_mode == "artist") {
@@ -725,16 +719,16 @@ bool media_play_slot(int slot_1based, uint32_t now_ms) {
   audio_session().set_play_intent(MusicPlayIntent::ExternalOrUserExplicit, now_ms);
   set_remote_play_override(true, now_ms);
   if (m.selected_category_mode == "podcast_episodes") {
-    m.active_playback_media_type = "podcast";
+    ms.media_type = "podcast";
   } else if (m.selected_category_mode == "audiobook") {
-    m.active_playback_media_type = "audiobook";
+    ms.media_type = "audiobook";
   } else {
-    m.active_playback_media_type = "music";
+    ms.media_type = "music";
   }
   m.hud_active = true;
   m.hud_timer = now_ms;
   latter_core::emit_media_play_item(
-      m.active_speaker_entity, m.selected_slot_id, m.selected_slot_type, "replace");
+      ms.active_speaker, m.selected_slot_id, m.selected_slot_type, "replace");
   return ms.is_local;
 }
 
@@ -744,8 +738,7 @@ bool speaker_activate_selected(bool transfer_queue,
                                uint32_t now_ms) {
   auto &m = runtime_state().music;
   auto &ms = media_state();
-  const std::string prev_spk =
-      !m.active_speaker_entity.empty() ? m.active_speaker_entity : ms.active_speaker;
+  const std::string prev_spk = ms.active_speaker;
   const bool was_playing =
       is_music_playing_effective(!ms.is_local, local_mp_playing, ms.state, now_ms);
   const char *prefix = transfer_queue ? "Transferring -> " : "Controlling: ";
@@ -757,8 +750,8 @@ bool speaker_activate_selected(bool transfer_queue,
     if (speaker_changed && !prev_spk.empty()) {
       ms.last_speaker = prev_spk;
     }
-    m.active_speaker_entity = m.target_speaker_id;
-    m.active_speaker_name = m.target_speaker_name;
+    ms.active_speaker = m.target_speaker_id;
+    ms.speaker_name = m.target_speaker_name;
     m.action_feedback = std::string(prefix) + m.target_speaker_name;
   } else {
 #ifdef ESP_LOGW
@@ -774,9 +767,7 @@ bool speaker_activate_selected(bool transfer_queue,
     return false;
   }
   const std::string &loc_spk = ms.local_speaker;
-  const bool new_is_local = (!loc_spk.empty() && m.active_speaker_entity == loc_spk);
-  ms.active_speaker = m.active_speaker_entity;
-  ms.speaker_name = m.active_speaker_name;
+  const bool new_is_local = (!loc_spk.empty() && ms.active_speaker == loc_spk);
   ms.is_local = new_is_local;
   if (transfer_queue && was_playing && !new_is_local) {
     ms.state = "playing";
@@ -804,18 +795,19 @@ bool speaker_activate_selected(bool transfer_queue,
   m.direct_nav = false;
   m.hud_active = true;
   m.hud_timer = now_ms;
-  latter_core::emit_set_active_speaker(m.active_speaker_entity, transfer_queue);
+  latter_core::emit_set_active_speaker(ms.active_speaker, transfer_queue);
   return !new_is_local && (transfer_queue || !local_mp_playing);
 }
 
 bool speaker_join_target(uint32_t now_ms) {
   auto &m = runtime_state().music;
+  const auto &ms = media_state();
   m.action_feedback = "Joining -> " + m.target_speaker_name;
   m.feedback_timer = now_ms;
   m.hud_active = true;
   m.hud_timer = now_ms;
-  latter_core::emit_speaker_join(m.active_speaker_entity, m.target_speaker_id);
-  return media_state().is_local;
+  latter_core::emit_speaker_join(ms.active_speaker, m.target_speaker_id);
+  return ms.is_local;
 }
 
 void speaker_unjoin_target(std::string_view friendly_name, uint32_t now_ms) {
@@ -827,15 +819,15 @@ void speaker_unjoin_target(std::string_view friendly_name, uint32_t now_ms) {
   const std::string &loc_spk = ms.local_speaker;
   const bool unjoining_active_remote =
       !m.target_speaker_id.empty() &&
-      m.target_speaker_id == m.active_speaker_entity &&
+      m.target_speaker_id == ms.active_speaker &&
       !loc_spk.empty() &&
-      m.active_speaker_entity != loc_spk;
+      ms.active_speaker != loc_spk;
   if (unjoining_active_remote) {
-    m.active_speaker_entity = loc_spk;
-    m.active_speaker_name.assign(friendly_name.data(), friendly_name.size());
+    ms.active_speaker = loc_spk;
+    ms.speaker_name.assign(friendly_name.data(), friendly_name.size());
     ms.is_local = true;
     m.loaded_art_url.clear();
-    latter_core::emit_set_active_speaker(m.active_speaker_entity, false);
+    latter_core::emit_set_active_speaker(ms.active_speaker, false);
   }
 }
 
@@ -867,7 +859,7 @@ bool is_media_busy_for_ww(const AudioHwSnapshot &hw) noexcept {
 bool is_alert_or_tool_busy_for_ww(bool include_dictation) noexcept {
   const auto &rs = runtime_state();
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
-      ui_bridge().active_app_needs_audio_path() ||
+      ui_bridge().query_flag(UiQueryFlag::ActiveAppNeedsAudioPath) ||
       intercom_call_busy()) {
     return true;
   }
@@ -978,7 +970,7 @@ AudioHwDesiredState resolve_audio_hw_state(uint32_t now_ms,
       !alert_ringing &&
       (echo_st == EchoGateStage::DrainSources || echo_st == EchoGateStage::QuietSpeaker) &&
       (hw.phys_spk_buffered || hw.ann_mix_running || hw.snd_mix_running);
-  const bool app_audio_needed = ui_bridge().active_app_needs_audio_path();
+  const bool app_audio_needed = ui_bridge().query_flag(UiQueryFlag::ActiveAppNeedsAudioPath);
   const bool speaker_needed =
       alert_ringing || sfx_or_sound || tts_or_ann || hw.mp_playing || hw.media_mix_running ||
       ic_active || app_audio_needed || force_speaker;
@@ -1016,13 +1008,13 @@ void Audio1sSupervisorController::step_1s(
   const bool phys_audio_just_stopped = prev_phys_audio_running_ && !phys_audio_running;
   prev_phys_audio_running_ = phys_audio_running;
 
-  const bool game_active = ui_bridge().active_app_needs_audio_path();
+  const bool game_active = ui_bridge().query_flag(UiQueryFlag::ActiveAppNeedsAudioPath);
   const bool game_just_stopped = prev_game_active_ && !game_active;
   prev_game_active_ = game_active;
 
   if (!ww_model_initialized_ && (boot_sync_settled_for_audio() || now_ms > 12000U) && hw.wifi_connected) {
     ww_model_initialized_ = true;
-    rt.apply_wake_word_sensitivities();
+    rt.va_op(VaRuntimeOp::ApplyWakeWordSensitivities);
     rt.sync_audio_hw(kHwHintNone);
   } else if (audio_codec_wake_retry_pending()) {
     rt.sync_audio_hw(kHwHintNone);
@@ -1042,7 +1034,7 @@ void Audio1sSupervisorController::step_1s(
                !hw.va_running && !hw.ann_mix_running) {
       ESP_LOGW("va", "Voice Assistant watchdog triggered (>35s idle): resetting session & mic");
       va_stuck_since_ms_ = 0U;
-      rt.cancel_va();
+      rt.va_op(VaRuntimeOp::Cancel);
     }
   } else {
     va_stuck_since_ms_ = 0U;
@@ -1061,9 +1053,10 @@ bool is_any_dictation_or_ptt_active() noexcept {
 
 bool should_pause_music_for_va(bool local_mp_playing) noexcept {
   const auto &rs = runtime_state();
+  const auto &ms = media_state();
   if (is_any_dictation_or_ptt_active() || rs.voice.resume_music_after) return false;
   return local_mp_playing ||
-         (!rs.music.active_speaker_entity.empty() && media_state().state == "playing");
+         (!ms.active_speaker.empty() && ms.state == "playing");
 }
 
 VaListeningDictationOutcome handle_va_listening_dictation_ui(uint32_t now_ms) {
@@ -1134,7 +1127,7 @@ DictationSttOutcome handle_va_stt_end_dictation(std::string_view stt_text, uint3
   if (remote_dictation_active(rs)) {
     audio_arbitrator().cancel_echo_gate();
     if (finish_remote_dictation(stt_text, now_ms)) {
-      const int act_slot = resolve_active_remote_slot(rs.remote.active_slot);
+      const int act_slot = resolve_active_remote_slot(remote_active_slot());
       if (has_any_configured_remote()) {
         emit_remote_action(act_slot + 1, "send_text", "", 0.0f, -1,
                            rs.remote.dictation_text);
@@ -1368,7 +1361,7 @@ bool can_finish_media_idle(const AudioHwSnapshot &hw) noexcept {
          !rs.alarms.ringing &&
          !rs.timers.ringing &&
          !rs.alarms.find_my_active &&
-         !ui_bridge().active_app_needs_audio_path();
+         !ui_bridge().query_flag(UiQueryFlag::ActiveAppNeedsAudioPath);
 }
 
 void apply_media_idle_finish_state(uint32_t now_ms) noexcept {
@@ -1383,7 +1376,7 @@ void apply_media_idle_finish_state(uint32_t now_ms) noexcept {
   if (rs.nav.display_power_state == 0 &&
       !ac.wallpaper_url.empty() &&
       ac.wallpaper_url != rs.music.loaded_wallpaper_url) {
-    rt.fetch_wallpaper_debounced();
+    rt.media_fetch_op(MediaFetchOp::FetchWallpaperDebounced);
   }
   rt.apply_power_policy();
 }
@@ -1392,7 +1385,7 @@ bool prepare_pause_all_music_for_va(bool local_mp_playing, uint32_t now_ms) noex
   auto &rs = runtime_state();
   const auto &ms = media_state();
   const bool remote_active =
-      (!rs.music.active_speaker_entity.empty() && !ms.is_local && (ms.state == "playing"));
+      (!ms.active_speaker.empty() && !ms.is_local && (ms.state == "playing"));
   if (local_mp_playing || remote_active) {
     rs.voice.resume_music_after = true;
     audio_session().set_paused_for_va(true, now_ms);
@@ -1416,9 +1409,10 @@ ResumeMusicBranch prepare_resume_music_after_va(bool local_mp_playing, uint32_t 
     rs.voice.resume_music_after = false;
     audio_session().set_play_intent(MusicPlayIntent::AutoResumeAfterVa, now_ms);
     audio_session().set_paused_for_va(false, now_ms);
+    const auto &ms = media_state();
     ESP_LOGD("audio", "resume_music_after_va: restoring playback for %s (cancelled=%d)",
-             rs.music.active_speaker_entity.c_str(), rs.voice.was_cancelled ? 1 : 0);
-    if (!rs.music.active_speaker_entity.empty() && !media_state().is_local) {
+             ms.active_speaker.c_str(), rs.voice.was_cancelled ? 1 : 0);
+    if (!ms.active_speaker.empty() && !ms.is_local) {
       rs.voice.was_cancelled = false;
       emit_media_command("play");
       return set_res(ResumeMusicBranch::ResumeRemote);

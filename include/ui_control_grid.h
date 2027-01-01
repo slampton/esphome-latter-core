@@ -109,6 +109,7 @@ struct ControlTileItem {
   bool active{false};
   bool medallion_lit{false};
   bool is_two_zone{false};
+  bool medallion_long_press{false};
   bool show_chevron{false};
   bool is_text_only{false};
   bool has_rail{false};
@@ -120,8 +121,7 @@ struct ControlTileItem {
   const char *mdi_fallback{nullptr};
   TileDrawIconFn draw_icon_fn{nullptr};
   void *icon_ctx{nullptr};
-  uint16_t primary_wid{WidgetId::NONE};
-  uint16_t medallion_wid{WidgetId::NONE};
+  uint16_t widget_id{WidgetId::CONTROL_TILE};
   int16_t param{0};
 };
 

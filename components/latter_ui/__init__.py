@@ -121,6 +121,12 @@ def _stage_ui_headers() -> None:
         dst_file = Path(CORE.relative_src_path(hdr))
         _copy_if_changed(src_file, dst_file)
 
+    for inc_file in sorted(comp_dir.glob("*.inc")):
+        _copy_if_changed(
+            inc_file,
+            Path(CORE.relative_src_path(f"esphome/components/latter_ui/{inc_file.name}")),
+        )
+
     for hdr in GLOBAL_YAML_INCLUDES:
         cg.add_global(cg.RawStatement(f'#include "{hdr}"'))
 

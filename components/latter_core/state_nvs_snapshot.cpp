@@ -270,39 +270,37 @@ bool unpack_slot_bytes(const uint8_t *buf, size_t len, ShortcutItem &dst) {
   return true;
 }
 
+void pack_dst_rule_(uint8_t *dst, const SnapshotDstRule &r) noexcept {
+  tlv_write_u32_le(dst + 0, static_cast<uint32_t>(r.time_seconds));
+  tlv_write_u16_le(dst + 4, r.day);
+  dst[6] = r.type;
+  dst[7] = r.month;
+  dst[8] = r.week;
+  dst[9] = r.day_of_week;
+}
+
+void unpack_dst_rule_(const uint8_t *src, SnapshotDstRule &r) noexcept {
+  r.time_seconds = tlv_read_i32_le(src + 0);
+  r.day = tlv_read_u16_le(src + 4);
+  r.type = src[6];
+  r.month = src[7];
+  r.week = src[8];
+  r.day_of_week = src[9];
+}
+
 void encode_tz_rules_bytes(const SnapshotTimezoneInfo &tz, uint8_t out[kHibTzRulesWireBytes]) noexcept {
   tlv_write_u32_le(out + 0, static_cast<uint32_t>(tz.std_offset_seconds));
   tlv_write_u32_le(out + 4, static_cast<uint32_t>(tz.dst_offset_seconds));
-  tlv_write_u32_le(out + 8, static_cast<uint32_t>(tz.dst_start.time_seconds));
-  tlv_write_u16_le(out + 12, tz.dst_start.day);
-  out[14] = tz.dst_start.type;
-  out[15] = tz.dst_start.month;
-  out[16] = tz.dst_start.week;
-  out[17] = tz.dst_start.day_of_week;
-  tlv_write_u32_le(out + 18, static_cast<uint32_t>(tz.dst_end.time_seconds));
-  tlv_write_u16_le(out + 22, tz.dst_end.day);
-  out[24] = tz.dst_end.type;
-  out[25] = tz.dst_end.month;
-  out[26] = tz.dst_end.week;
-  out[27] = tz.dst_end.day_of_week;
+  pack_dst_rule_(out + 8, tz.dst_start);
+  pack_dst_rule_(out + 18, tz.dst_end);
 }
 
 bool decode_tz_rules_bytes(const uint8_t *val, uint16_t len, SnapshotTimezoneInfo &tz) noexcept {
   if (len != kHibTzRulesWireBytes) return false;
   tz.std_offset_seconds = tlv_read_i32_le(val + 0);
   tz.dst_offset_seconds = tlv_read_i32_le(val + 4);
-  tz.dst_start.time_seconds = tlv_read_i32_le(val + 8);
-  tz.dst_start.day = tlv_read_u16_le(val + 12);
-  tz.dst_start.type = val[14];
-  tz.dst_start.month = val[15];
-  tz.dst_start.week = val[16];
-  tz.dst_start.day_of_week = val[17];
-  tz.dst_end.time_seconds = tlv_read_i32_le(val + 18);
-  tz.dst_end.day = tlv_read_u16_le(val + 22);
-  tz.dst_end.type = val[24];
-  tz.dst_end.month = val[25];
-  tz.dst_end.week = val[26];
-  tz.dst_end.day_of_week = val[27];
+  unpack_dst_rule_(val + 8, tz.dst_start);
+  unpack_dst_rule_(val + 18, tz.dst_end);
   return true;
 }
 
@@ -629,10 +627,6 @@ bool load_hibernate_snapshot_from_buffer(const void *buf, size_t len) {
   auto &ac = area_ctx_state();
   if (ac.area_name.empty() && !snap.area_name.empty()) {
     ac.area_name = snap.area_name;
-    if (runtime_state().area.active_area_name.empty() ||
-        runtime_state().area.active_area_name == "Area Control") {
-      runtime_state().area.active_area_name = snap.area_name;
-    }
   }
   if (ac.area_icon.empty() && !snap.area_icon.empty()) {
     ac.area_icon = snap.area_icon;

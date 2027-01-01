@@ -9,10 +9,12 @@
 #include "ui_touch_engine.h"
 #include "ui_pages.h"
 #include "hal_display_lifecycle.h"
+#include "hal_sleep_pm.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -24,18 +26,6 @@ namespace latter_ui {
 using namespace latter_core;
 
 namespace {
-
-inline char ascii_lower(char c) noexcept {
-  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-inline bool ascii_ieq(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    if (ascii_lower(a[i]) != ascii_lower(b[i])) return false;
-  }
-  return true;
-}
 
 inline bool starts_with(std::string_view s, std::string_view prefix) noexcept {
   return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
@@ -54,6 +44,74 @@ inline bool parse_uint_sv(std::string_view sv, uint32_t &out) noexcept {
     val = val * 10U + static_cast<uint32_t>(ch - '0');
   }
   out = val;
+  return true;
+}
+
+inline bool is_camera_route_id(RouteId rid) noexcept {
+  return rid == RouteId::APP_CAMERAS ||
+         rid == RouteId::CAMERAS_GRID ||
+         rid == RouteId::CAMERAS_SINGLE ||
+         rid == RouteId::CAMERAS_CAROUSEL ||
+         rid == RouteId::CAMERAS_PINNED;
+}
+
+inline void finish_showcase_effects(uint32_t now_ms,
+                                    bool wake_display,
+                                    bool turn_screen_off,
+                                    bool enter_screensaver,
+                                    bool refresh_screensaver_in_place,
+                                    bool apply_theme,
+                                    bool sync_brightness,
+                                    bool apply_power,
+                                    bool fetch_screensaver_photo,
+                                    bool dismiss_notification,
+                                    bool ensure_anim_poller,
+                                    bool do_mark_dirty_full,
+                                    bool schedule_disp) noexcept {
+  auto &rt = latter_runtime();
+  auto &ui = ui_bridge();
+  if (dismiss_notification) {
+    rt.dismiss_notification(now_ms, AlertDismissReason::Showcase);
+  }
+  if (apply_theme) {
+    ui.apply_theme_preset(now_ms);
+  }
+  if (do_mark_dirty_full) {
+    mark_dirty_full();
+  }
+  const auto &rs = runtime_state();
+  if (turn_screen_off) {
+    rt.turn_screen_off();
+  } else if (enter_screensaver) {
+    rt.enter_screensaver(true, false);
+  } else if (wake_display) {
+    latter_core::note_wake_reason(WakeReason::NOTIFY);
+    rt.wake_to_active();
+  } else if (refresh_screensaver_in_place && rs.nav.display_power_state == 1) {
+    rt.enter_screensaver(true, true);
+  } else {
+    if (apply_power) rt.apply_power_policy();
+    if (sync_brightness) rt.sync_display_brightness(false);
+    if (fetch_screensaver_photo) rt.media_fetch_op(latter_core::MediaFetchOp::FetchScreensaverPhotoNow);
+    if (ensure_anim_poller && rs.nav.display_power_state == 0) {
+      rt.set_ui_anim_poller(true);
+    }
+    if (schedule_disp && rs.nav.display_power_state != 2) {
+      (void)ui.invalidate_band(latter_core::UiBandTarget::FullNow);
+    }
+  }
+}
+
+#if LATTER_HAS_SHOWCASE
+inline char ascii_lower(char c) noexcept {
+  return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+inline bool ascii_ieq(std::string_view a, std::string_view b) noexcept {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (ascii_lower(a[i]) != ascii_lower(b[i])) return false;
+  }
   return true;
 }
 
@@ -85,122 +143,96 @@ inline uint32_t next_showcase_rng(uint32_t now_ms) noexcept {
 #endif
 }
 
-inline int match_va_profile_idx(std::string_view sv) noexcept {
+struct PrefAlias {
+  std::string_view alias;
+  std::string_view canonical;
+};
+
+inline int match_pref_with_aliases(std::span<const std::string_view> opts,
+                                   std::string_view sv,
+                                   std::span<const PrefAlias> aliases) noexcept {
   sv = trim_ascii_ws(sv);
   if (sv.empty()) return -1;
-  for (size_t i = 0; i < kPrefOptsVaVisualProfile.size(); ++i) {
-    if (ascii_ieq(sv, kPrefOptsVaVisualProfile[i])) return static_cast<int>(i);
+  for (size_t i = 0; i < opts.size(); ++i) {
+    if (ascii_ieq(sv, opts[i])) return static_cast<int>(i);
   }
-  if (ascii_ieq(sv, "rimaura")) {
-    return find_pref_option_index(kPrefOptsVaVisualProfile, "rim_aura");
+  for (const auto &a : aliases) {
+    if (ascii_ieq(sv, a.alias)) {
+      for (size_t i = 0; i < opts.size(); ++i) {
+        if (opts[i] == a.canonical) return static_cast<int>(i);
+      }
+      return -1;
+    }
   }
   return -1;
+}
+
+inline int match_va_profile_idx(std::string_view sv) noexcept {
+  static constexpr PrefAlias kAliases[] = {{"rimaura", "rim_aura"}};
+  return match_pref_with_aliases(kPrefOptsVaVisualProfile, sv, kAliases);
 }
 
 inline int match_screensaver_style_idx(std::string_view sv) noexcept {
-  sv = trim_ascii_ws(sv);
-  if (sv.empty()) return -1;
-  for (size_t i = 0; i < kPrefOptsScreensaverStyle.size(); ++i) {
-    if (ascii_ieq(sv, kPrefOptsScreensaverStyle[i])) return static_cast<int>(i);
-  }
-  if (ascii_ieq(sv, "clock")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "clock_face");
-  }
-  if (ascii_ieq(sv, "photo")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "photo_frame");
-  }
-  if (ascii_ieq(sv, "camera") || ascii_ieq(sv, "cameras")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "camera_view");
-  }
-  if (ascii_ieq(sv, "matrix")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "digital_rain");
-  }
-  if (ascii_ieq(sv, "reef")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "bioluminescent_reef");
-  }
-  if (ascii_ieq(sv, "orrery")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "orbital_orrery");
-  }
-  if (ascii_ieq(sv, "silk")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "prism_silk");
-  }
-  if (ascii_ieq(sv, "glass")) {
-    return find_pref_option_index(kPrefOptsScreensaverStyle, "rain_on_glass");
-  }
-  return -1;
+  static constexpr PrefAlias kAliases[] = {
+      {"clock", "clock_face"},
+      {"photo", "photo_frame"},
+      {"camera", "camera_view"},
+      {"cameras", "camera_view"},
+      {"matrix", "digital_rain"},
+      {"reef", "bioluminescent_reef"},
+      {"orrery", "orbital_orrery"},
+      {"silk", "prism_silk"},
+      {"glass", "rain_on_glass"},
+  };
+  return match_pref_with_aliases(kPrefOptsScreensaverStyle, sv, kAliases);
 }
 
 inline int match_clock_face_idx(std::string_view sv) noexcept {
-  sv = trim_ascii_ws(sv);
-  if (sv.empty()) return -1;
-  for (size_t i = 0; i < kPrefOptsClockFace.size(); ++i) {
-    if (ascii_ieq(sv, kPrefOptsClockFace[i])) return static_cast<int>(i);
-  }
-  if (ascii_ieq(sv, "minimal") || ascii_ieq(sv, "digital")) {
-    return find_pref_option_index(kPrefOptsClockFace, "minimal_digital");
-  }
-  if (ascii_ieq(sv, "flap")) {
-    return find_pref_option_index(kPrefOptsClockFace, "split_flap");
-  }
-  if (ascii_ieq(sv, "hybrid")) {
-    return find_pref_option_index(kPrefOptsClockFace, "hybrid_ring");
-  }
-  if (ascii_ieq(sv, "chrono") || ascii_ieq(sv, "analog")) {
-    return find_pref_option_index(kPrefOptsClockFace, "chronograph");
-  }
-  if (ascii_ieq(sv, "poster")) {
-    return find_pref_option_index(kPrefOptsClockFace, "poster_stack");
-  }
-  if (ascii_ieq(sv, "nixie")) {
-    return find_pref_option_index(kPrefOptsClockFace, "nixie_tube");
-  }
-  if (ascii_ieq(sv, "words")) {
-    return find_pref_option_index(kPrefOptsClockFace, "word_clock");
-  }
-  if (ascii_ieq(sv, "weather")) {
-    return find_pref_option_index(kPrefOptsClockFace, "live_weather");
-  }
-  return -1;
+  static constexpr PrefAlias kAliases[] = {
+      {"minimal", "minimal_digital"},
+      {"digital", "minimal_digital"},
+      {"flap", "split_flap"},
+      {"hybrid", "hybrid_ring"},
+      {"chrono", "chronograph"},
+      {"analog", "chronograph"},
+      {"poster", "poster_stack"},
+      {"nixie", "nixie_tube"},
+      {"words", "word_clock"},
+      {"weather", "live_weather"},
+  };
+  return match_pref_with_aliases(kPrefOptsClockFace, sv, kAliases);
 }
 
 inline int match_weather_sim_idx(std::string_view sv) noexcept {
-  sv = trim_ascii_ws(sv);
-  if (sv.empty()) return -1;
-  for (size_t i = 0; i < kPrefOptsWeatherSimCondition.size(); ++i) {
-    if (ascii_ieq(sv, kPrefOptsWeatherSimCondition[i])) return static_cast<int>(i);
-  }
-  auto idx_of = [](std::string_view opt) constexpr -> int {
-    return find_pref_option_index(kPrefOptsWeatherSimCondition, opt);
+  static constexpr PrefAlias kAliases[] = {
+      {"clear-night", "clear_night"},
+      {"sunny", "sunny_day"},
+      {"clear", "sunny_day"},
+      {"partlycloudy", "partly_cloudy_day"},
+      {"partly_cloudy", "partly_cloudy_day"},
+      {"cloudy", "cloudy_day"},
+      {"overcast", "cloudy_day"},
+      {"fog", "fog_day"},
+      {"mist", "fog_day"},
+      {"rain", "rainy_day"},
+      {"rainy", "rainy_day"},
+      {"pouring", "pouring_day"},
+      {"heavy_rain", "pouring_day"},
+      {"heavy_rain_night", "pouring_night"},
+      {"snow", "snow_day"},
+      {"snowy", "snow_day"},
+      {"thunderstorm", "thunderstorm_day"},
+      {"lightning", "thunderstorm_day"},
+      {"windy", "windy_day"},
   };
-  if (ascii_ieq(sv, "clear-night")) return idx_of("clear_night");
-  if (ascii_ieq(sv, "sunny") || ascii_ieq(sv, "clear")) return idx_of("sunny_day");
-  if (ascii_ieq(sv, "partlycloudy") || ascii_ieq(sv, "partly_cloudy")) return idx_of("partly_cloudy_day");
-  if (ascii_ieq(sv, "cloudy") || ascii_ieq(sv, "overcast")) return idx_of("cloudy_day");
-  if (ascii_ieq(sv, "fog") || ascii_ieq(sv, "mist")) return idx_of("fog_day");
-  if (ascii_ieq(sv, "rain") || ascii_ieq(sv, "rainy")) return idx_of("rainy_day");
-  if (ascii_ieq(sv, "pouring") || ascii_ieq(sv, "heavy_rain")) return idx_of("pouring_day");
-  if (ascii_ieq(sv, "heavy_rain_night")) return idx_of("pouring_night");
-  if (ascii_ieq(sv, "snow") || ascii_ieq(sv, "snowy")) return idx_of("snow_day");
-  if (ascii_ieq(sv, "thunderstorm") || ascii_ieq(sv, "lightning")) return idx_of("thunderstorm_day");
-  if (ascii_ieq(sv, "windy")) return idx_of("windy_day");
-  return -1;
+  return match_pref_with_aliases(kPrefOptsWeatherSimCondition, sv, kAliases);
 }
-
-inline bool is_camera_route_id(RouteId rid) noexcept {
-  return rid == RouteId::APP_CAMERAS ||
-         rid == RouteId::CAMERAS_GRID ||
-         rid == RouteId::CAMERAS_SINGLE ||
-         rid == RouteId::CAMERAS_CAROUSEL ||
-         rid == RouteId::CAMERAS_PINNED;
-}
-
-static constexpr uint8_t kShowcaseReelStepCount = 15U;
 
 inline int count_configured_cameras() {
   return latter_core::count_configured_cameras(cameras_state());
 }
 
-inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, const UiTouchRuntime &rt) {
+inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &, const UiTouchRuntime &rt) {
   switch (step) {
     case 0:   // Home + live weather
     case 1:   // Weather Forecast
@@ -212,7 +244,7 @@ inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, co
       return !ms.title.empty() || !ms.state.empty() || !ms.active_speaker.empty() || !rt.track_title.empty();
     }
     case 5:   // Area Control
-      return !rs.area.active_area_id.empty();
+      return !area_ctx_state().area_id.empty();
     case 6:   // Home Hub Thermostat
       return !home_hub_state().thermostats.empty();
     case 7:   // Cameras Grid / Single
@@ -234,6 +266,7 @@ inline bool is_reel_step_eligible(uint8_t step, const DeviceRuntimeState &rs, co
 inline uint8_t find_next_eligible_reel_step(uint8_t start_step,
                                             const DeviceRuntimeState &rs,
                                             const UiTouchRuntime &rt) {
+  static constexpr uint8_t kShowcaseReelStepCount = 15U;
   for (uint8_t offset = 0U; offset < kShowcaseReelStepCount; ++offset) {
     const uint8_t cand = static_cast<uint8_t>((start_step + offset) % kShowcaseReelStepCount);
     if (is_reel_step_eligible(cand, rs, rt)) return cand;
@@ -275,124 +308,58 @@ inline void reset_showcase_timer_slot0() {
   sync_multi_timer_state();
 }
 
-inline void finish_showcase_effects(uint32_t now_ms,
-                                    bool wake_display,
-                                    bool turn_screen_off,
-                                    bool enter_screensaver,
-                                    bool refresh_screensaver_in_place,
-                                    bool apply_theme,
-                                    bool sync_brightness,
-                                    bool apply_power,
-                                    bool fetch_screensaver_photo,
-                                    bool dismiss_notification,
-                                    bool ensure_anim_poller,
-                                    bool do_mark_dirty_full,
-                                    bool schedule_disp) noexcept {
-  auto &rt = latter_runtime();
-  auto &ui = ui_bridge();
-  if (dismiss_notification) {
-    rt.dismiss_notification(now_ms, AlertDismissReason::Showcase);
-  }
-  if (apply_theme) {
-    ui.apply_theme_preset(now_ms);
-  }
-  if (do_mark_dirty_full) {
-    mark_dirty_full();
-  }
-  const auto &rs = runtime_state();
-  if (turn_screen_off) {
-    rt.turn_screen_off();
-  } else if (enter_screensaver) {
-    rt.enter_screensaver(true, false);
-  } else if (wake_display) {
-    rt.note_wake_reason(WakeReason::NOTIFY);
-    rt.wake_to_active();
-  } else if (refresh_screensaver_in_place && rs.nav.display_power_state == 1) {
-    rt.enter_screensaver(true, true);
-  } else {
-    if (apply_power) rt.apply_power_policy();
-    if (sync_brightness) rt.sync_display_brightness(false);
-    if (fetch_screensaver_photo) rt.fetch_screensaver_photo_now();
-    if (ensure_anim_poller && rs.nav.display_power_state == 0) {
-      rt.ensure_ui_anim_poller();
-    }
-    if (schedule_disp && rs.nav.display_power_state != 2) {
-      ui.schedule_disp_update();
-    }
-  }
-}
-
 inline bool apply_reel_step(TouchGestureEngine &eng,
                             uint8_t step,
                             uint32_t now_ms) {
+  static constexpr const char *kStepCmds[15] = {
+      "nav:home",
+      "nav:weather:forecast",
+      "showcase:clock:chronograph",
+      "showcase:va:cycle:nebula",
+      "nav:app:music",
+      "nav:app:area",
+      "nav:home_hub:thermostat",
+      nullptr,
+      "nav:app:remote",
+      "nav:calendar:overview",
+      "nav:time:timers",
+      "nav:quick_actions",
+      "showcase:screensaver:aurora",
+      "showcase:screensaver:starfield",
+      "showcase:screensaver:fireworks",
+  };
   auto &rs = runtime_state();
-
-  // Steps 0..11 are active-screen highlights; clear transient clock/screensaver overrides when leaving them.
   if (step != 2U) rs.showcase.clock_face_override = -1;
   if (step < 12U) rs.showcase.screensaver_style_override = -1;
-
-  switch (step) {
-    case 0:
-      (void)eng.execute_device_ui_command_impl_("nav:home", now_ms, true);
-      break;
-    case 1:
-      (void)eng.execute_device_ui_command_impl_("nav:weather:forecast", now_ms, true);
-      break;
-    case 2:
-      (void)eng.execute_device_ui_command_impl_("showcase:clock:chronograph", now_ms, true);
-      break;
-    case 3:
-      (void)eng.execute_device_ui_command_impl_("showcase:va:cycle:nebula", now_ms, true);
-      break;
-    case 4:
-      (void)eng.execute_device_ui_command_impl_("nav:app:music", now_ms, true);
+  if (step < 15U) {
+    const char *primary = (step == 7U)
+                              ? ((count_configured_cameras() > 1) ? "nav:cameras:grid" : "nav:cameras:single")
+                              : kStepCmds[step];
+    (void)eng.execute_device_ui_command_impl_(primary, now_ms, true);
+    if (step == 4U) {
       (void)eng.execute_device_ui_command_impl_("nav:music_hud:on", now_ms, true);
-      break;
-    case 5:
-      (void)eng.execute_device_ui_command_impl_("nav:app:area", now_ms, true);
-      break;
-    case 6:
-      (void)eng.execute_device_ui_command_impl_("nav:home_hub:thermostat", now_ms, true);
-      break;
-    case 7:
-      (void)eng.execute_device_ui_command_impl_(
-          (count_configured_cameras() > 1) ? "nav:cameras:grid" : "nav:cameras:single",
-          now_ms, true);
-      break;
-    case 8:
-      (void)eng.execute_device_ui_command_impl_("nav:app:remote", now_ms, true);
-      break;
-    case 9:
-      (void)eng.execute_device_ui_command_impl_("nav:calendar:overview", now_ms, true);
-      break;
-    case 10:
-      (void)eng.execute_device_ui_command_impl_("nav:time:timers", now_ms, true);
-      if (!rs.timers.running) {
-        (void)eng.execute_device_ui_command_impl_("showcase:timer:300", now_ms, true);
-      }
-      break;
-    case 11:
-      (void)eng.execute_device_ui_command_impl_("nav:quick_actions", now_ms, true);
-      break;
-    case 12:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:aurora", now_ms, true);
-      break;
-    case 13:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:starfield", now_ms, true);
-      break;
-    case 14:
-      (void)eng.execute_device_ui_command_impl_("showcase:screensaver:fireworks", now_ms, true);
-      break;
-    default:
-      break;
+    } else if (step == 10U && !rs.timers.running) {
+      (void)eng.execute_device_ui_command_impl_("showcase:timer:300", now_ms, true);
+    }
   }
-
-  // Ensure reel_active stays armed across internal step execution.
   rs.showcase.reel_active = true;
   rs.showcase.reel_step_idx = step;
   rs.showcase.reel_last_step_ms = now_ms;
   return true;
 }
+
+inline void arm_showcase_subcmd(DeviceRuntimeState &rs, bool from_reel, uint32_t now_ms) noexcept {
+  if (!from_reel) rs.showcase.reel_active = false;
+  rs.showcase.touch_keep_awake(now_ms);
+}
+
+inline void finish_showcase_dirty(uint32_t now_ms, bool ensure_anim = false,
+                                  bool wake_disp = false, bool apply_theme = false) noexcept {
+  finish_showcase_effects(now_ms, wake_disp, false, false, false, apply_theme, false,
+                          /*apply_power=*/true, false, false, ensure_anim, true,
+                          wake_disp || runtime_state().nav.display_power_state != 2);
+}
+#endif  // LATTER_HAS_SHOWCASE
 
 }  // namespace
 
@@ -472,28 +439,22 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
     }
     touch_gesture().last_touch_ms = now_ms;
     if (rs.nav.display_power_state == 0) {
-      latter_runtime().ensure_ui_anim_poller();
+      latter_runtime().set_ui_anim_poller(true);
     }
     rt_.schedule_band_disp(dock_dirty_band_y0(), SCREEN_H - 1);
     rt_.schedule_disp();
     return true;
   }
 
-  if (token == "music_hud:on") {
-    rs.music.hud_active = true;
-    rs.music.hud_timer = now_ms;
-    if (rs.showcase.is_active(now_ms)) {
-      rs.showcase.music_hud_lock = true;
+  if (token == "music_hud:on" || token == "music_hud:off") {
+    const bool on = (token == "music_hud:on");
+    rs.music.hud_active = on;
+    if (on) {
+      rs.music.hud_timer = now_ms;
+      if (rs.showcase.is_active(now_ms)) rs.showcase.music_hud_lock = true;
+    } else {
+      rs.showcase.music_hud_lock = false;
     }
-    touch_gesture().last_touch_ms = now_ms;
-    mark_dirty_full();
-    rt_.schedule_disp();
-    return true;
-  }
-
-  if (token == "music_hud:off") {
-    rs.music.hud_active = false;
-    rs.showcase.music_hud_lock = false;
     touch_gesture().last_touch_ms = now_ms;
     mark_dirty_full();
     rt_.schedule_disp();
@@ -525,6 +486,12 @@ bool TouchGestureEngine::navigate_route(std::string_view token, uint32_t now_ms)
 
 bool TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on_reel,
                                         bool apply_runtime_effects) {
+#if !LATTER_HAS_SHOWCASE
+  (void)now_ms;
+  (void)return_to_start_on_reel;
+  (void)apply_runtime_effects;
+  return false;
+#else
   ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
@@ -597,9 +564,14 @@ bool TouchGestureEngine::clear_showcase(uint32_t now_ms, bool return_to_start_on
       fetch_photo, /*dismiss_notification=*/false, /*ensure_anim_poller=*/false,
       /*do_mark_dirty_full=*/true, sched_disp);
   return true;
+#endif
 }
 
 bool TouchGestureEngine::tick_showcase(uint32_t now_ms) {
+#if !LATTER_HAS_SHOWCASE
+  (void)now_ms;
+  return false;
+#else
   ScopedRemoteSessionSync remote_sync_guard(*this);
   auto &rs = runtime_state();
   if (!rs.showcase.active) return false;
@@ -615,11 +587,12 @@ bool TouchGestureEngine::tick_showcase(uint32_t now_ms) {
         1000U;
     if (static_cast<uint32_t>(now_ms - rs.showcase.reel_last_step_ms) >= dwell_ms) {
       const uint8_t next_step = find_next_eligible_reel_step(
-          static_cast<uint8_t>((rs.showcase.reel_step_idx + 1U) % kShowcaseReelStepCount), rs, rt_);
+          static_cast<uint8_t>((rs.showcase.reel_step_idx + 1U) % 15U), rs, rt_);
       return apply_reel_step(*this, next_step, now_ms);
     }
   }
   return false;
+#endif
 }
 
 bool TouchGestureEngine::execute_device_ui_command(std::string_view cmd, uint32_t now_ms) {
@@ -705,6 +678,11 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
   }
 
   // 2. Volatile Showcase / Filming Engine: showcase:<subcmd>
+#if !LATTER_HAS_SHOWCASE
+  (void)prefs;
+  (void)from_reel;
+  return false;
+#else
   if (!starts_with(cmd, "showcase:")) {
     return false;
   }
@@ -758,25 +736,18 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
       if (prof_idx < 0) return false;
     }
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     rs.showcase.va_stage = stage_val;
     rs.showcase.va_stage_start_ms = now_ms;
-    if (prof_idx >= 0) {
-      rs.showcase.va_profile_override = static_cast<int8_t>(prof_idx);
-    }
+    if (prof_idx >= 0) rs.showcase.va_profile_override = static_cast<int8_t>(prof_idx);
     bool wake_disp = false;
-    bool anim_poll = false;
     if (stage_val != 0U) {
       rs.showcase.silent_find_my = false;
       rs.showcase.silent_alarm = false;
-      if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        wake_disp = true;
-      }
-      anim_poll = true;
+      wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
     }
     finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, anim_poll, true, true);
+                            /*apply_power=*/true, false, false, stage_val != 0U, true, true);
     return true;
   }
 
@@ -785,8 +756,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     const int style_idx = match_screensaver_style_idx(sub.substr(12U));
     if (style_idx < 0) return false;
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     rs.showcase.va_stage = 0U;
     rs.showcase.silent_find_my = false;
     rs.showcase.silent_alarm = false;
@@ -794,24 +764,16 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     rs.showcase.screensaver_style_override = static_cast<int8_t>(style_idx);
 
     const bool is_photo = (style_idx == find_pref_option_index(kPrefOptsScreensaverStyle, "photo_frame"));
-    bool enter_ss = false;
-    bool refresh_ss = false;
-    if (rs.nav.display_power_state == 1) {
-      refresh_ss = true;
-      if (is_photo) {
-        display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
-      }
+    const bool refresh_ss = (rs.nav.display_power_state == 1);
+    if (refresh_ss) {
+      if (is_photo) display_lifecycle().refresh_standby_entered_ms(now_ms, rs.nav.standby_entered_ms);
     } else {
       display_lifecycle().on_enter_screensaver(
           now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms, true);
-      enter_ss = true;
     }
-    bool fetch_photo = false;
-    if (is_photo && !area_ctx_state().screensaver_photo_url.empty()) {
-      rs.music.screensaver_photo_failed = false;
-      fetch_photo = true;
-    }
-    finish_showcase_effects(now_ms, false, false, enter_ss, refresh_ss, false,
+    const bool fetch_photo = is_photo && !area_ctx_state().screensaver_photo_url.empty();
+    if (fetch_photo) rs.music.screensaver_photo_failed = false;
+    finish_showcase_effects(now_ms, false, false, !refresh_ss, refresh_ss, false,
                             /*sync_brightness=*/true, /*apply_power=*/true,
                             fetch_photo, false, false, true, true);
     return true;
@@ -822,14 +784,11 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     const int cond_idx = match_weather_sim_idx(sub.substr(8U));
     if (cond_idx < 0) return false;
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     rs.showcase.weather_sim_override = static_cast<int8_t>(cond_idx);
     weather_sim_dirty() = true;
     record_ambient_frame_ms(0);
-    finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
-                            true, rs.nav.display_power_state != 2);
+    finish_showcase_dirty(now_ms, /*ensure_anim=*/true);
     return true;
   }
 
@@ -838,14 +797,12 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     const int face_idx = match_clock_face_idx(sub.substr(6U));
     if (face_idx < 0) return false;
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     rs.showcase.clock_face_override = static_cast<int8_t>(face_idx);
     (void)navigate_route("app:clock", now_ms);
-    const bool wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
-    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
-                            true, true);
+    finish_showcase_effects(now_ms, rs.nav.display_power_state != 0 || !rt_.panel_is_on,
+                            false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true, true, true);
     return true;
   }
 
@@ -856,24 +813,18 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
 
     uint8_t mode = 0U;
     uint32_t rgb = rs.showcase.theme_override_rgb;
-    if (ascii_ieq(arg, "steel_blue")) {
-      mode = static_cast<uint8_t>(ShowcaseThemeMode::STEEL_BLUE);
-    } else if (ascii_ieq(arg, "pink")) {
-      mode = static_cast<uint8_t>(ShowcaseThemeMode::PINK);
-    } else if (ascii_ieq(arg, "blue")) {
-      mode = static_cast<uint8_t>(ShowcaseThemeMode::BLUE);
-    } else if (ascii_ieq(arg, "green")) {
-      mode = static_cast<uint8_t>(ShowcaseThemeMode::GREEN);
-    } else if (parse_hex6_rgb_sv(arg, rgb)) {
-      mode = static_cast<uint8_t>(ShowcaseThemeMode::CUSTOM_RGB);
-    } else if (ascii_ieq(arg, "off") || ascii_ieq(arg, "default") || ascii_ieq(arg, "reset")) {
+    if (ascii_ieq(arg, "steel_blue")) mode = static_cast<uint8_t>(ShowcaseThemeMode::STEEL_BLUE);
+    else if (ascii_ieq(arg, "pink")) mode = static_cast<uint8_t>(ShowcaseThemeMode::PINK);
+    else if (ascii_ieq(arg, "blue")) mode = static_cast<uint8_t>(ShowcaseThemeMode::BLUE);
+    else if (ascii_ieq(arg, "green")) mode = static_cast<uint8_t>(ShowcaseThemeMode::GREEN);
+    else if (parse_hex6_rgb_sv(arg, rgb)) mode = static_cast<uint8_t>(ShowcaseThemeMode::CUSTOM_RGB);
+    else if (ascii_ieq(arg, "off") || ascii_ieq(arg, "default") || ascii_ieq(arg, "reset")) {
       mode = static_cast<uint8_t>(ShowcaseThemeMode::NONE);
     } else {
       return false;
     }
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     rs.showcase.theme_override_mode = mode;
     if (mode == static_cast<uint8_t>(ShowcaseThemeMode::CUSTOM_RGB)) {
       rs.showcase.theme_override_rgb = rgb;
@@ -881,9 +832,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     if (rt_.theme_primary != nullptr) {
       apply_effective_theme_slots(rs, prefs, now_ms, rt_.theme_primary);
     }
-    finish_showcase_effects(now_ms, false, false, false, false, /*apply_theme=*/true, false,
-                            /*apply_power=*/true, false, false, false, true,
-                            rs.nav.display_power_state != 2);
+    finish_showcase_dirty(now_ms, false, false, /*apply_theme=*/true);
     return true;
   }
 
@@ -892,9 +841,9 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     uint32_t pct = 0U;
     if (!parse_uint_sv(sub.substr(11U), pct)) return false;
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
-    rs.showcase.brightness_override_pct = (pct == 0U) ? 0U : static_cast<uint8_t>(std::clamp<uint32_t>(pct, 1U, 100U));
+    arm_showcase_subcmd(rs, from_reel, now_ms);
+    rs.showcase.brightness_override_pct =
+        (pct == 0U) ? 0U : static_cast<uint8_t>(std::clamp<uint32_t>(pct, 1U, 100U));
     finish_showcase_effects(now_ms, false, false, false, false, false,
                             /*sync_brightness=*/true, /*apply_power=*/true,
                             false, false, false, false, false);
@@ -905,15 +854,12 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
   if (starts_with(sub, "timer:")) {
     const std::string_view arg = trim_ascii_ws(sub.substr(6U));
     if (ascii_ieq(arg, "off")) {
-      if (!from_reel) rs.showcase.reel_active = false;
-      rs.showcase.touch_keep_awake(now_ms);
+      arm_showcase_subcmd(rs, from_reel, now_ms);
       if (rs.showcase.timer_owned) {
         rs.showcase.timer_owned = false;
         reset_showcase_timer_slot0();
       }
-      finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                              /*apply_power=*/true, false, false, false, true,
-                              rs.nav.display_power_state != 2);
+      finish_showcase_dirty(now_ms);
       return true;
     }
 
@@ -921,8 +867,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     if (!parse_uint_sv(arg, raw_sec)) return false;
     const int sec = static_cast<int>(std::clamp<uint32_t>(raw_sec, 5U, 3600U));
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     auto &s0 = timer_slots()[0];
     auto &saved = saved_showcase_timer_slot0();
     if (!rs.showcase.timer_owned) {
@@ -940,18 +885,19 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
     s0.name.clear();
     rs.showcase.timer_owned = true;
     sync_multi_timer_state();
-    finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, false, true,
-                            rs.nav.display_power_state != 2);
+    finish_showcase_dirty(now_ms);
     return true;
   }
 
   // showcase:stopwatch:<start|stop|reset>
   if (starts_with(sub, "stopwatch:")) {
     const std::string_view arg = trim_ascii_ws(sub.substr(10U));
-    if (ascii_ieq(arg, "start")) {
-      if (!from_reel) rs.showcase.reel_active = false;
-      rs.showcase.touch_keep_awake(now_ms);
+    const bool is_start = ascii_ieq(arg, "start");
+    const bool is_stop = ascii_ieq(arg, "stop");
+    if (!is_start && !is_stop && !ascii_ieq(arg, "reset")) return false;
+
+    arm_showcase_subcmd(rs, from_reel, now_ms);
+    if (is_start) {
       if (!rs.stopwatch.running) {
         rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
         rs.stopwatch.running = true;
@@ -959,41 +905,23 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
             (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::STOPWATCH);
       }
       rs.showcase.stopwatch_owned = true;
-      finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                              /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
-                              true, rs.nav.display_power_state != 2);
-      return true;
-    }
-    if (ascii_ieq(arg, "stop")) {
-      if (!from_reel) rs.showcase.reel_active = false;
-      rs.showcase.touch_keep_awake(now_ms);
+    } else if (is_stop) {
       if (rs.stopwatch.running) {
         rs.stopwatch.elapsed_ms = static_cast<uint32_t>(now_ms - rs.stopwatch.start_time_ms);
         rs.stopwatch.running = false;
       }
       rs.showcase.stopwatch_owned = true;
-      finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                              /*apply_power=*/true, false, false, false, true,
-                              rs.nav.display_power_state != 2);
-      return true;
-    }
-    if (ascii_ieq(arg, "reset")) {
-      if (!from_reel) rs.showcase.reel_active = false;
-      rs.showcase.touch_keep_awake(now_ms);
+    } else {
       rs.stopwatch.reset();
       rs.showcase.stopwatch_owned = false;
-      finish_showcase_effects(now_ms, false, false, false, false, false, false,
-                              /*apply_power=*/true, false, false, false, true,
-                              rs.nav.display_power_state != 2);
-      return true;
     }
-    return false;
+    finish_showcase_dirty(now_ms, /*ensure_anim=*/is_start);
+    return true;
   }
 
   // showcase:roll (silent Dice roll or Coin flip animation — zero speaker SFX)
   if (ascii_ieq(sub, "roll")) {
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
+    arm_showcase_subcmd(rs, from_reel, now_ms);
     if (rs.nav.gui_page == PageId::TOOLS && rs.nav.tools_subpage == ToolsSubpage::COIN_FLIP) {
       trigger_coin_flip(now_ms, next_showcase_rng(now_ms));
     } else {
@@ -1002,53 +930,28 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
       }
       trigger_dice_roll(now_ms, next_showcase_rng(now_ms), next_showcase_rng(now_ms ^ 0x9E3779B9U));
     }
-    const bool wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
-    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true,
-                            true, true);
+    finish_showcase_effects(now_ms, rs.nav.display_power_state != 0 || !rt_.panel_is_on,
+                            false, false, false, false, false,
+                            /*apply_power=*/true, false, false, /*ensure_anim_poller=*/true, true, true);
     return true;
   }
 
-  // showcase:find_my:<on|off>
-  if (starts_with(sub, "find_my:")) {
-    const std::string_view arg = trim_ascii_ws(sub.substr(8U));
+  // showcase:find_my:<on|off> and showcase:alarm:<on|off>
+  if (starts_with(sub, "find_my:") || starts_with(sub, "alarm:")) {
+    const bool is_find_my = starts_with(sub, "find_my:");
+    const std::string_view arg = trim_ascii_ws(sub.substr(is_find_my ? 8U : 6U));
     const bool turn_on = ascii_ieq(arg, "on");
-    const bool turn_off = ascii_ieq(arg, "off");
-    if (!turn_on && !turn_off) return false;
+    if (!turn_on && !ascii_ieq(arg, "off")) return false;
 
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
-    rs.showcase.silent_find_my = turn_on;
+    arm_showcase_subcmd(rs, from_reel, now_ms);
+    bool &target_flag = is_find_my ? rs.showcase.silent_find_my : rs.showcase.silent_alarm;
+    bool &other_flag = is_find_my ? rs.showcase.silent_alarm : rs.showcase.silent_find_my;
+    target_flag = turn_on;
     bool wake_disp = false;
     if (turn_on) {
-      rs.showcase.silent_alarm = false;
+      other_flag = false;
       rs.showcase.va_stage = 0U;
-      if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        wake_disp = true;
-      }
-    }
-    finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
-                            /*apply_power=*/true, false, false, turn_on, true, true);
-    return true;
-  }
-
-  // showcase:alarm:<on|off>
-  if (starts_with(sub, "alarm:")) {
-    const std::string_view arg = trim_ascii_ws(sub.substr(6U));
-    const bool turn_on = ascii_ieq(arg, "on");
-    const bool turn_off = ascii_ieq(arg, "off");
-    if (!turn_on && !turn_off) return false;
-
-    if (!from_reel) rs.showcase.reel_active = false;
-    rs.showcase.touch_keep_awake(now_ms);
-    rs.showcase.silent_alarm = turn_on;
-    bool wake_disp = false;
-    if (turn_on) {
-      rs.showcase.silent_find_my = false;
-      rs.showcase.va_stage = 0U;
-      if (rs.nav.display_power_state != 0 || !rt_.panel_is_on) {
-        wake_disp = true;
-      }
+      wake_disp = (rs.nav.display_power_state != 0 || !rt_.panel_is_on);
     }
     finish_showcase_effects(now_ms, wake_disp, false, false, false, false, false,
                             /*apply_power=*/true, false, false, turn_on, true, true);
@@ -1071,6 +974,7 @@ bool TouchGestureEngine::execute_device_ui_command_impl_(std::string_view cmd,
   }
 
   return false;
+#endif
 }
 
 }  // namespace latter_ui

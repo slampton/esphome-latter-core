@@ -330,8 +330,8 @@ void VaAssetLoader::release_active_on_loop_() noexcept {
   active_len_ = 0U;
   loaded_url_.clear();
   if (was_loaded && is_va_visual_currently_on_screen(rs, hal_millis_now())) {
-    ui_bridge().mark_dirty_full();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
 }
 
@@ -352,8 +352,8 @@ void VaAssetLoader::publish_validated_buffer_on_loop_(uint8_t *buf,
   rs.voice.dynamic_lpk2_data = active_buf_;
   rs.voice.dynamic_lpk2_len = static_cast<uint32_t>(active_len_);
   if (is_va_visual_currently_on_screen(rs, now_ms)) {
-    ui_bridge().mark_dirty_full();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
 }
 

@@ -36,6 +36,14 @@ CalculatorState &calc_state() {
   return st;
 }
 
+void backdrop_print(Rgb565Surface &it, int x, int y, UiFontView font,
+                    UiColor col, UiTextAlign align, const char *text) {
+  if (backdrop_active()) {
+    fast_print(it, x + 1, y + 1, font, kChromeShadow, align, text);
+  }
+  fast_print(it, x, y, font, col, align, text);
+}
+
 void format_calc_num_buf(double v, char *buf, size_t buf_len) {
   if (std::isnan(v) || std::isinf(v) || std::fabs(v) > 999999999999.0) {
     std::snprintf(buf, buf_len, "Error");
@@ -88,22 +96,14 @@ void render_calculator_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const int div_half_w    = std::min(grid_half_w, ly.safe_span(div_y, dp_px(14)) / 2);
 
   if (st.history[0] != '\0') {
-    if (backdrop_active()) {
-      fast_print(it, hist_right_x + 1, hist_y + 1, ctx.font_small, kChromeShadow,
-                 TextAlign::CENTER_RIGHT, st.history);
-    }
-    fast_print(it, hist_right_x, hist_y, ctx.font_small, ctx.col_slate,
-               TextAlign::CENTER_RIGHT, st.history);
+    backdrop_print(it, hist_right_x, hist_y, ctx.font_small, ctx.col_slate,
+                   TextAlign::CENTER_RIGHT, st.history);
   }
   if (st.entry[0] != '\0') {
     const UiFontView entry_font = (std::strlen(st.entry) > 10) ? ctx.font_btn_bold : ctx.font_date;
     const UiColor entry_col = st.error ? ctx.col_red : ctx.col_white;
-    if (backdrop_active()) {
-      fast_print(it, entry_right_x + 1, entry_y + 1, entry_font, kChromeShadow,
-                 TextAlign::CENTER_RIGHT, st.entry);
-    }
-    fast_print(it, entry_right_x, entry_y, entry_font, entry_col,
-               TextAlign::CENTER_RIGHT, st.entry);
+    backdrop_print(it, entry_right_x, entry_y, entry_font, entry_col,
+                   TextAlign::CENTER_RIGHT, st.entry);
   }
   fast_line(it, ctx.cx - div_half_w, div_y, ctx.cx + div_half_w, div_y,
             kChromeCardBorder);
@@ -141,23 +141,17 @@ void render_calculator_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
 
       const bool is_minus_key = (r == 2 && c == 3);
       const bool is_del_key   = (r == 4 && c == 2);
-      const uint16_t key_idx = static_cast<uint16_t>(r * 4 + c);
+      const int key_idx = r * 4 + c;
       ui::keypad_button(it, kx_mid, ky_mid, eff_key_w, eff_key_h,
                         is_minus_key ? nullptr : kKeyLabels[r][c],
                         bg_c, border_c, text_c,
                         is_del_key ? ctx.font_small : ctx.font_btn_bold,
-                        WidgetId::NONE);
+                        WidgetId::CALC_KEY, static_cast<int16_t>(key_idx),
+                        static_cast<int8_t>(key_idx));
       if (is_minus_key) {
-        render_mdi_icon(it, "mdi:minus", kx_mid, ky_mid, std::max(14, 2 * std::max(7, dp_px(9))), text_c, true);
+        render_mdi_icon(it, "mdi:minus", kx_mid, ky_mid,
+                        std::max(14, 2 * std::max(7, dp_px(9))), text_c, true);
       }
-
-      const int min_px = ly.min_row_hit_px();
-      const int calc_pad = std::max(
-          0, (std::max(min_px - (eff_key_w + 4), min_px - (eff_key_h + 6)) + 1) / 2);
-      frame_hits().add_centered_rect(kx_mid, ky_mid, eff_key_w + 4, eff_key_h + 6,
-                                     WidgetId::CALC_KEY_BASE + key_idx,
-                                     kHitTap,
-                                     static_cast<int16_t>(key_idx), calc_pad);
     }
   }
 
@@ -190,18 +184,17 @@ void handle_calculator_key_index(int key_idx) {
   }
 
   auto compute_op = [](double a, double b, int op_code) -> double {
-    if (op_code == 1) return a + b;
-    if (op_code == 2) return a - b;
-    if (op_code == 3) return a * b;
-    if (op_code == 4) return (std::fabs(b) > 1e-12) ? (a / b) : NAN;
-    return b;
+    switch (op_code) {
+      case 1: return a + b;
+      case 2: return a - b;
+      case 3: return a * b;
+      case 4: return (std::fabs(b) > 1e-12) ? (a / b) : NAN;
+      default: return b;
+    }
   };
+  static constexpr const char *kOpStrs[5] = {"", "+", "-", "×", "÷"};
   auto op_to_str = [](int op_code) -> const char * {
-    if (op_code == 1) return "+";
-    if (op_code == 2) return "-";
-    if (op_code == 3) return "×";
-    if (op_code == 4) return "÷";
-    return "";
+    return (op_code >= 1 && op_code <= 4) ? kOpStrs[op_code] : "";
   };
 
   if (r == 0 && c == 0) {
@@ -292,11 +285,7 @@ void handle_calculator_key_index(int key_idx) {
     return;
   }
 
-  int digit = 0;
-  if (r == 1) digit = 7 + c;
-  else if (r == 2) digit = 4 + c;
-  else if (r == 3) digit = 1 + c;
-  else if (r == 4 && c == 0) digit = 0;
+  const int digit = (r >= 1 && r <= 3) ? (7 - (r - 1) * 3 + c) : 0;
 
   if (st.new_entry || std::strcmp(st.entry, "0") == 0) {
     std::snprintf(st.entry, sizeof(st.entry), "%d", digit);
@@ -312,17 +301,13 @@ void handle_calculator_key_index(int key_idx) {
 
 uint32_t calculator_state_sig() noexcept {
   const auto &st = calc_state();
-  uint32_t h = 2166136261U;
-  for (const char *p = st.entry; *p != '\0'; ++p) {
-    h = (h ^ static_cast<unsigned char>(*p)) * 16777619U;
-  }
-  h = (h ^ 0xFFU) * 16777619U;
-  for (const char *p = st.history; *p != '\0'; ++p) {
-    h = (h ^ static_cast<unsigned char>(*p)) * 16777619U;
-  }
-  h = (h ^ static_cast<uint32_t>(st.op)) * 16777619U;
-  h = (h ^ ((st.new_entry ? 1U : 0U) | (st.error ? 2U : 0U))) * 16777619U;
-  return h;
+  Fnv1a32 h;
+  h.add_str(st.entry);
+  h.add_u32(0xFFU);
+  h.add_str(st.history);
+  h.add_i32(st.op);
+  h.add_u32((st.new_entry ? 1U : 0U) | (st.error ? 2U : 0U));
+  return h.finish_non_zero();
 }
 
 
@@ -472,8 +457,7 @@ void render_dice_subpage(Rgb565Surface &it, const UiFrameContext &ctx) {
   const char *lbl = ds.anim_active ? "ROLLING..." : total_buf;
   const UiColor lbl_col = ds.anim_active ? ctx.col_silver : ctx.col_white;
   const int total_y = std::min(ly.back_y - dp_px(40), dice_base_y + d_size / 2 + dp_px(44));
-  if (backdrop_active()) fast_print(it, ctx.cx + 1, total_y + 1, ctx.font_date, kChromeShadow, TextAlign::CENTER, lbl);
-  fast_print(it, ctx.cx, total_y, ctx.font_date, lbl_col, TextAlign::CENTER, lbl);
+  backdrop_print(it, ctx.cx, total_y, ctx.font_date, lbl_col, TextAlign::CENTER, lbl);
   frame_hits().add_rect(0, 0, SCREEN_W, ly.back_y - dp_px(24), WidgetId::DICE_ROLL_BTN, kHitTap);
   render_back_button(it, ctx.cx, ctx.font_small, ly.back_y, "< Back");
 }
@@ -696,23 +680,11 @@ void render_tools_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
                            const DeviceRuntimeState &rs) {
   ToolsLauncherItemSpec items[kMaxToolsLauncherItems]{};
   const int total_items = collect_tools_launcher_items(items, persisted_prefs());
-
-  if (total_items <= 0) {
-    runtime_state().nav.tools_menu_page = 0;
-    ui::TileGridPageSpec empty_spec{};
-    empty_spec.page_id = PageId::TOOLS;
-    empty_spec.card_widget_base = WidgetId::TOOLS_CARD_BASE;
-    empty_spec.page_title_upper = "TOOLS";
-    empty_spec.empty_message = "No tools enabled";
-    ui::render_tile_grid_page(it, ctx, empty_spec);
-    return;
-  }
-
   const int cols = effective_tile_grid_cols();
   const int rows = effective_tile_grid_rows();
   const int per_page = std::max(1, cols * rows);
   const int total_pages = (total_items <= per_page) ? 1 : ((total_items + per_page - 1) / per_page);
-  const int cur_pg = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
+  const int cur_pg = (total_items <= 0) ? 0 : std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
   if (rs.nav.tools_menu_page != cur_pg) {
     runtime_state().nav.tools_menu_page = cur_pg;
   }
@@ -726,18 +698,11 @@ void render_tools_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     const int local = i % per_page;
     ui::TileGridEntry e{};
     e.label = items[i].label;
-    e.active = false;
-    e.disabled = false;
-    e.state = -1;
-    e.inverted_badge = false;
-    e.has_accent = false;
     e.accent_c = ctx.theme_primary;
     e.text_c = ctx.col_white;
     e.draw_icon_fn = draw_tool_tile_icon;
     e.icon_ctx = reinterpret_cast<void *>(static_cast<intptr_t>(app_id));
     e.widget_param = static_cast<int16_t>(app_id);
-    e.col_span = 1U;
-    e.row_span = 1U;
     e.col = static_cast<int8_t>(local % cols);
     e.row = static_cast<int8_t>(local / cols);
     e.visual_page = static_cast<int8_t>(pg);
@@ -746,7 +711,6 @@ void render_tools_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
 
   ui::TileGridPageSpec spec{};
   spec.page_id = PageId::TOOLS;
-  spec.card_widget_base = WidgetId::TOOLS_CARD_BASE;
   spec.cur_page = cur_pg;
   spec.total_pages = total_pages;
   spec.page_title_upper = "TOOLS";
@@ -781,19 +745,13 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
     const int t_idx = kChronoTicks[i];
     const int nx = cx + static_cast<int>(canvas_f(172.0f) * DIAL_SIN[t_idx]);
     const int ny = cy - static_cast<int>(canvas_f(172.0f) * DIAL_COS[t_idx]);
-    if (backdrop_active()) {
-      fast_print(it, nx + 1, ny + 1, ctx.font_small, kChromeShadow, TextAlign::CENTER, kChronoStrs[i]);
-    }
-    fast_print(it, nx, ny, ctx.font_small, ctx.col_white, TextAlign::CENTER, kChronoStrs[i]);
+    backdrop_print(it, nx, ny, ctx.font_small, ctx.col_white, TextAlign::CENTER, kChronoStrs[i]);
   }
 
   char main_buf[32];
   std::snprintf(main_buf, sizeof(main_buf), "%02d:%02d.%d", mins, secs, tenths);
   const int main_y = cy + canvas_px(5);
-  if (backdrop_active()) {
-    fast_print(it, cx + 1, main_y + 1, ctx.font_date, kChromeShadow, TextAlign::CENTER, main_buf);
-  }
-  fast_print(it, cx, main_y, ctx.font_date, ctx.col_white, TextAlign::CENTER, main_buf);
+  backdrop_print(it, cx, main_y, ctx.font_date, ctx.col_white, TextAlign::CENTER, main_buf);
 
   if (sw.lap_ms > 0) {
     const int l_mins   = static_cast<int>((sw.lap_ms / 60000U) % 60U);
@@ -802,10 +760,7 @@ void render_stopwatch_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
     char lap_buf[32];
     std::snprintf(lap_buf, sizeof(lap_buf), "SPLIT  %02d:%02d.%d", l_mins, l_secs, l_tenths);
     const int lap_y = cy + canvas_px(41);
-    if (backdrop_active()) {
-      fast_print(it, cx + 1, lap_y + 1, ctx.font_small, kChromeShadow, TextAlign::CENTER, lap_buf);
-    }
-    fast_print(it, cx, lap_y, ctx.font_small, ctx.theme_primary, TextAlign::CENTER, lap_buf);
+    backdrop_print(it, cx, lap_y, ctx.font_small, ctx.theme_primary, TextAlign::CENTER, lap_buf);
   }
 
   const int btn_y     = cy + canvas_px(99);
@@ -1032,10 +987,19 @@ inline uint32_t next_tools_rng_u32() noexcept {
 #endif
 }
 
+inline void toggle_analog_stopwatch(StopwatchRuntimeState &sw, uint32_t now_ms) noexcept {
+  if (!sw.running) {
+    sw.running = true;
+    sw.started_in_analog = true;
+    sw.start_time_ms = now_ms - sw.elapsed_ms;
+  } else {
+    sw.running = false;
+    sw.elapsed_ms = now_ms - sw.start_time_ms;
+  }
+}
+
 class ToolsAppModule final : public IApp {
  public:
-  int id() const noexcept override { return PageId::TOOLS; }
-  const char *route() const noexcept override { return "app:tools"; }
   bool uses_wallpaper_backdrop() const noexcept override { return true; }
   bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
     return rs.nav.tools_subpage == ToolsSubpage::LAUNCHER;
@@ -1095,8 +1059,9 @@ class ToolsAppModule final : public IApp {
         !rs.nav.menu_scroll_active && ev.h_dir != 0 && ev.rt != nullptr) {
       const int total_pages = std::max(1, active_tools_launcher_page_count(persisted_prefs()));
       rs.nav.tools_menu_page = std::clamp(rs.nav.tools_menu_page, 0, total_pages - 1);
-      return touch_detail::step_anim_h_pager_swipe(
-          rs.nav.tools_menu_page, 0, total_pages - 1, ev.h_dir, PageId::TOOLS, ev.now_ms, *ev.rt);
+      return touch_detail::step_anim_pager_swipe(
+          GestureAxisLock::Horizontal, rs.nav.tools_menu_page, 0, total_pages - 1,
+          ev.h_dir, PageId::TOOLS, ev.now_ms, *ev.rt);
     }
     return false;
   }
@@ -1110,168 +1075,136 @@ class ToolsAppModule final : public IApp {
             ts == ToolsSubpage::DICE || ts == ToolsSubpage::LEVEL ||
             ts == ToolsSubpage::COIN_FLIP);
   }
-  bool on_touch_down(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+  HitOutcome exit_flashlight_(TouchGestureEngine &eng, DeviceRuntimeState &rs, uint32_t now_ms) {
+    rs.nav.tools_subpage = 0;
+    eng.runtime().sync_display_brightness();
+    return eng.return_from_shortcut_origin(now_ms)
+               ? HitOutcome::NoRedraw
+               : HitOutcome::DirtyFull;
+  }
+
+  HitOutcome on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
     const auto &rt = ev.engine->runtime();
     const uint16_t wid = ev.widget_id;
     const uint32_t now_ms = ev.now_ms;
-    const uint32_t tkey = make_tap_target_key(PageId::TOOLS, wid, ev.param);
     const int sub = rs.nav.tools_subpage;
-    if (sub == ToolsSubpage::LAUNCHER) return true;
+    if (sub == ToolsSubpage::LAUNCHER) return HitOutcome::Ignored;
 
-    auto exit_tool_subpage = [&](bool sync_policy) {
+    if (sub == ToolsSubpage::FLASHLIGHT) {
+      if (ev.ty <= layout().top_edge_zone_y()) return HitOutcome::Ignored;
+      return ev.allow() ? exit_flashlight_(*ev.engine, rs, now_ms) : HitOutcome::NoRedraw;
+    }
+
+    if (wid == WidgetId::BACK_BUTTON) {
+      if (!ev.allow()) return HitOutcome::NoRedraw;
+      if (sub == ToolsSubpage::CALCULATOR) {
+        reset_calculator_state();
+      }
       rs.nav.tools_subpage = 0;
-      if (sync_policy) rt.apply_power_policy();
-      if (ev.engine->return_from_shortcut_origin(now_ms)) return;
-      mark_dirty_full();
-      rt.schedule_disp();
-    };
+      if (sub == ToolsSubpage::DICE || sub == ToolsSubpage::LEVEL ||
+          sub == ToolsSubpage::COIN_FLIP) {
+        rt.apply_power_policy();
+      }
+      return ev.engine->return_from_shortcut_origin(now_ms)
+                 ? HitOutcome::NoRedraw
+                 : HitOutcome::DirtyFull;
+    }
 
 #if LATTER_ROUND_DISPLAY
     if (sub == ToolsSubpage::STOPWATCH) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        exit_tool_subpage(false);
-        return true;
-      }
-      if (wid == WidgetId::SW_PRIMARY_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        if (!rs.stopwatch.running) {
-          rs.stopwatch.running = true;
-          rs.stopwatch.started_in_analog = true;
-          rs.stopwatch.start_time_ms = now_ms - rs.stopwatch.elapsed_ms;
-        } else {
-          rs.stopwatch.running = false;
-          rs.stopwatch.elapsed_ms = now_ms - rs.stopwatch.start_time_ms;
-        }
+      if (wid == WidgetId::SW_PRIMARY_BTN) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
+        toggle_analog_stopwatch(rs.stopwatch, now_ms);
         latter_core::check_and_emit_timer_alarm_state(now_ms);
-        rt.schedule_disp();
-        return true;
+        return HitOutcome::Schedule;
       }
-      if (wid == WidgetId::SW_LAP_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::SW_LAP_BTN) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
         if (rs.stopwatch.running) {
           touch_detail::record_stopwatch_lap(rs.stopwatch, now_ms - rs.stopwatch.start_time_ms);
         } else if (rs.stopwatch.elapsed_ms > 0) {
           rs.stopwatch.lap_ms = rs.stopwatch.elapsed_ms;
         }
-        rt.schedule_disp();
-        return true;
+        return HitOutcome::Schedule;
       }
-      if (wid == WidgetId::SW_RESET_BTN && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::SW_RESET_BTN) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
         rs.stopwatch.reset();
         latter_core::check_and_emit_timer_alarm_state(now_ms);
-        rt.schedule_disp();
+        return HitOutcome::Schedule;
       }
-      return true;
+      return HitOutcome::Ignored;
     }
 #endif
 
     if (sub == ToolsSubpage::DICE) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        exit_tool_subpage(true);
-      } else if (wid == WidgetId::DICE_ROLL_BTN && !dice_state().anim_active &&
-                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::DICE_ROLL_BTN && !dice_state().anim_active) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
         trigger_dice_roll(now_ms, next_tools_rng_u32(), next_tools_rng_u32());
-        rt.schedule_disp();
+        return HitOutcome::Schedule;
       }
-      return true;
-    }
-
-    if (sub == ToolsSubpage::FLASHLIGHT) {
-      if (ev.ty <= layout().top_edge_zone_y()) return true;
-      if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        rs.nav.tools_subpage = 0;
-        rt.sync_display_brightness();
-        if (!ev.engine->return_from_shortcut_origin(now_ms)) {
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
-      }
-      return true;
+      return HitOutcome::Ignored;
     }
 
     if (sub == ToolsSubpage::CALCULATOR) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        reset_calculator_state();
-        exit_tool_subpage(false);
-      } else if (wid >= WidgetId::CALC_KEY_BASE && wid < WidgetId::CALC_KEY_BASE + 20 &&
-                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        handle_calculator_key_index(static_cast<int>(wid - WidgetId::CALC_KEY_BASE));
-        rt.schedule_disp();
+      if (wid == WidgetId::CALC_KEY) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
+        handle_calculator_key_index(ev.slot_idx >= 0 ? ev.slot_idx : ev.param);
+        return HitOutcome::Schedule;
       }
-      return true;
-    }
-
-    if (sub == ToolsSubpage::LEVEL) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        exit_tool_subpage(true);
-      }
-      return true;
+      return HitOutcome::Ignored;
     }
 
     if (sub == ToolsSubpage::COIN_FLIP) {
-      if (wid == WidgetId::BACK_BUTTON && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        exit_tool_subpage(true);
-      } else if (wid == WidgetId::COIN_FLIP_BTN && !coin_state().anim_active &&
-                 touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::COIN_FLIP_BTN && !coin_state().anim_active) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
         trigger_coin_flip(now_ms, next_tools_rng_u32());
-        rt.schedule_disp();
+        return HitOutcome::Schedule;
       }
     }
-    return true;
+    return HitOutcome::Ignored;
   }
-  bool on_hit(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+  HitOutcome on_hit(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
     const auto &rt = ev.engine->runtime();
     const uint16_t wid = ev.widget_id;
     const uint32_t now_rel = ev.now_ms;
-    const uint32_t tkey = make_tap_target_key(PageId::TOOLS, wid, ev.param);
 
     if (rs.nav.tools_subpage == ToolsSubpage::LAUNCHER && !rs.nav.menu_scroll_active) {
       const int total_pages = active_tools_launcher_page_count(persisted_prefs());
-      if (touch_detail::handle_tile_grid_chevron_tap(
-              wid, ev.hit, now_rel, PageId::TOOLS,
-              rs.nav.tools_menu_page, total_pages, rs, rt)) {
-        return true;
-      }
-      if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16 &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      const HitOutcome chev = touch_detail::handle_tile_grid_chevron_tap(
+          ev, rs.nav.tools_menu_page, total_pages, rs);
+      if (chev != HitOutcome::Ignored) return chev;
+      if (wid == WidgetId::TILE_GRID_CARD) {
         const int target_sub = static_cast<int>(ev.param);
-        if (target_sub > 0) {
-          rs.nav.tools_subpage = target_sub;
-          if (target_sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
-          else if (target_sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
-          rt.apply_power_policy();
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
+        if (target_sub <= 0) return HitOutcome::NoRedraw;
+        rs.nav.tools_subpage = target_sub;
+        if (target_sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
+        else if (target_sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
+        rt.apply_power_policy();
+        return HitOutcome::DirtyFull;
       }
-    } else if (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT &&
-               touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      rs.nav.tools_subpage = 0;
-      rt.sync_display_brightness();
-      if (!ev.engine->return_from_shortcut_origin(now_rel)) {
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
+      return HitOutcome::Ignored;
     }
-    return true;
+
+    if (rs.nav.tools_subpage == ToolsSubpage::FLASHLIGHT) {
+      return ev.allow() ? exit_flashlight_(*ev.engine, rs, now_rel) : HitOutcome::Ignored;
+    }
+    return HitOutcome::Ignored;
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
     auto &rs = runtime_state();
     if (ev.kind == HardwareButtonKind::CrownShort &&
         rs.nav.tools_subpage == ToolsSubpage::STOPWATCH) {
       display_lifecycle().note_activity(ev.now_ms);
-      if (!rs.stopwatch.running) {
-        rs.stopwatch.running = true;
-        rs.stopwatch.started_in_analog = true;
-        rs.stopwatch.start_time_ms = ev.now_ms - rs.stopwatch.elapsed_ms;
-        latter_runtime().ensure_ui_anim_poller();
-      } else {
-        rs.stopwatch.running = false;
-        rs.stopwatch.elapsed_ms = ev.now_ms - rs.stopwatch.start_time_ms;
+      toggle_analog_stopwatch(rs.stopwatch, ev.now_ms);
+      if (rs.stopwatch.running) {
+        latter_runtime().set_ui_anim_poller(true);
       }
-      ui_bridge().schedule_disp_update();
+      (void)ui_bridge().invalidate_band(latter_core::UiBandTarget::FullNow);
       return true;
     }
     return false;

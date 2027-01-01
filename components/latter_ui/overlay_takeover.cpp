@@ -41,6 +41,21 @@ const SystemTakeoverState &acquire_takeover_state(const UiFrameContext &ctx) {
   return s_st;
 }
 
+namespace {
+
+void draw_takeover_pill(Rgb565Surface &it, const UiFrameContext &ctx,
+                        const SystemTakeoverState &st, int cy, int cta_h, int max_dp,
+                        const char *label, UiColor brd_c, UiColor bg_c,
+                        uint16_t wid, int16_t param = 0) {
+  const auto &ly = layout();
+  const int max_w = std::min({ly.max_content_w(), ly.band_safe_span(cy, cta_h, dp_px(18)), dp_px(max_dp)});
+  const int btn_w = ui::action_pill_fit_w(label, ctx.font_small, max_w);
+  ui::action_pill_centered(it, st.cx, btn_w, cy, cta_h, brd_c, bg_c,
+                           label, st.col_white, ctx.font_small, wid, kHitTap, param);
+}
+
+}  // namespace
+
 void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st) {
   const bool pulse = ((st.now_ms / 250U) % 2U) != 0U;
@@ -82,12 +97,8 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, ctx.col_silver,
                      UiTextAlign::CENTER, "Acoustic Beacon Active");
 
-    const int max_btn_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[3], cta_h, dp_px(18)), dp_px(240)});
-    const int btn_w = ui::action_pill_fit_w("Tap to Dismiss", ctx.font_small, max_btn_w);
-    ui::action_pill_centered(it, st.cx, btn_w, vs.cy[3], cta_h,
-                             ctx.theme_primary, kChromeGlassTint,
-                             "Tap to Dismiss", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
+    draw_takeover_pill(it, ctx, st, vs.cy[3], cta_h, 240, "Tap to Dismiss",
+                       ctx.theme_primary, kChromeGlassTint, WidgetId::ALERT_DISMISS_BTN);
     return;
   }
 
@@ -128,19 +139,10 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::shadow_print(it, st.cx, vs.cy[1], ctx.font_small, ctx.theme_primary,
                      UiTextAlign::CENTER, kRecNames[r_idx]);
 
-    const int snz_max_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[2], cta_h, dp_px(18)), dp_px(232)});
-    const int snz_w = ui::action_pill_fit_w("Snooze (+5m)", ctx.font_small, snz_max_w);
-    ui::action_pill_centered(it, st.cx, snz_w, vs.cy[2], cta_h,
-                             ctx.col_silver, kChromeGlassTint,
-                             "Snooze (+5m)", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_SNOOZE_BTN, kHitTap, 0);
-
-    const int dis_max_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[3], cta_h, dp_px(18)), dp_px(216)});
-    const int dis_w = ui::action_pill_fit_w("Dismiss", ctx.font_small, dis_max_w);
-    ui::action_pill_centered(it, st.cx, dis_w, vs.cy[3], cta_h,
-                             ctx.col_red, ui::chrome_danger_bg(),
-                             "Dismiss", st.col_white, ctx.font_small,
-                             WidgetId::ALERT_DISMISS_BTN, kHitTap, 1);
+    draw_takeover_pill(it, ctx, st, vs.cy[2], cta_h, 232, "Snooze (+5m)",
+                       ctx.col_silver, kChromeGlassTint, WidgetId::ALERT_SNOOZE_BTN);
+    draw_takeover_pill(it, ctx, st, vs.cy[3], cta_h, 216, "Dismiss",
+                       ctx.col_red, ui::chrome_danger_bg(), WidgetId::ALERT_DISMISS_BTN, 1);
     return;
   }
 
@@ -164,12 +166,8 @@ void render_alert_ringing_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   ui::shadow_print(it, st.cx, vs.cy[1], ctx.font_small, ctx.col_silver,
                    UiTextAlign::CENTER, t_lbl.c_str());
 
-  const int btn_max_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[2], cta_h, dp_px(18)), dp_px(232)});
-  const int btn_w = ui::action_pill_fit_w("Dismiss", ctx.font_small, btn_max_w);
-  ui::action_pill_centered(it, st.cx, btn_w, vs.cy[2], cta_h,
-                           ctx.theme_primary, kChromeGlassTint,
-                           "Dismiss", st.col_white, ctx.font_small,
-                           WidgetId::ALERT_DISMISS_BTN, kHitTap, 0);
+  draw_takeover_pill(it, ctx, st, vs.cy[2], cta_h, 232, "Dismiss",
+                     ctx.theme_primary, kChromeGlassTint, WidgetId::ALERT_DISMISS_BTN);
 }
 
 namespace {
@@ -216,16 +214,29 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const int title_h = std::max(dp_px(26), kAutoFonts.date);
   const int sub_h = std::max(dp_px(18), kAutoFonts.small);
 
-  if (ic.is_ringing_in()) {
-    const UiColor ring_c = pulse ? ctx.col_green : ctx.theme_primary;
-    render_bezel_alert_border(it, st.cx, st.cy, ring_c);
+  auto print_peer_and_sub = [&](int peer_y, int peer_h, int sub_y, int s_h,
+                                const std::string &sub_txt, UiColor sub_col) {
+    const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(peer_y, peer_h, dp_px(18)));
+    const UiFontView name_font = ui::pick_fitting_font(
+        peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+    ui::shadow_print_fit(it, st.cx, peer_y, name_font, st.col_white, UiTextAlign::CENTER, peer_label, name_max_w);
+
+    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(sub_y, s_h, dp_px(18)));
+    ui::shadow_print_fit(it, st.cx, sub_y, ctx.font_small, sub_col, UiTextAlign::CENTER, sub_txt, sub_max_w);
+  };
+
+  if (ic.is_ringing_in() || ic.is_ringing_out()) {
+    const bool incoming = ic.is_ringing_in();
+    const UiColor accent_c = incoming ? ctx.col_green : ctx.theme_primary;
+    render_bezel_alert_border(it, st.cx, st.cy,
+                              pulse ? accent_c : (incoming ? ctx.theme_primary : st.col_dark_gray));
     ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
-                     pulse ? ctx.col_green : st.col_white, UiTextAlign::CENTER, "INCOMING CALL");
+                     pulse ? accent_c : st.col_white, UiTextAlign::CENTER,
+                     incoming ? "INCOMING CALL" : "CALLING");
 
     const int icon_r = ui::hero_icon_r(dp_px(56));
-    const int icon_h = 2 * icon_r;
     const VStackItem items[4] = {
-        {icon_h, 0, -1},
+        {2 * icon_r, 0, -1},
         {title_h, dp_px(kGapRelatedDp), dp_px(4)},
         {sub_h, dp_px(kGapTightDp), dp_px(2)},
         {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
@@ -233,71 +244,32 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
 
     render_mdi_icon(it, "mdi:bullhorn", st.cx, vs.cy[0], std::max(12, 2 * icon_r),
-                    pulse ? ctx.col_green : ctx.col_white, true, "mdi:bullhorn");
+                    pulse ? accent_c : (incoming ? ctx.col_white : ctx.col_silver),
+                    true, "mdi:bullhorn");
+    const std::string sub_txt =
+        incoming
+            ? (!ic.peer_area.empty()
+                   ? ic.peer_area
+                   : (ic.kind == "area" ? std::string("Area Intercom") : std::string("Two-Way Intercom")))
+            : ((ic.kind == "area")
+                   ? std::string("Ringing Area...")
+                   : (!ic.peer_area.empty() ? (ic.peer_area + " \xC2\xB7 Ringing...") : std::string("Ringing...")));
+    print_peer_and_sub(vs.cy[1], title_h, vs.cy[2], sub_h, sub_txt, ctx.col_silver);
 
-    const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
-    const UiFontView name_font = ui::pick_fitting_font(
-        peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
-    const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
-    ui::shadow_print(it, st.cx, vs.cy[1], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
-
-    const std::string sub_txt = !ic.peer_area.empty()
-                                    ? ic.peer_area
-                                    : (ic.kind == "area" ? std::string("Area Intercom") : std::string("Two-Way Intercom"));
-    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
-    const std::string fit_sub = fit_text_to_width_font(sub_txt, sub_max_w, ctx.font_small);
-    ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, ctx.col_silver, UiTextAlign::CENTER, fit_sub.c_str());
-
-    const ui::ActionPillSpec btns[2] = {
-        {"Answer", WidgetId::CALL_ANSWER_BTN, ctx.col_green, ui::chrome_card_bg_on(),
-         st.col_white, 0, nullptr},
-        {"Decline", WidgetId::CALL_DECLINE_BTN, ctx.col_red, ui::chrome_danger_bg(),
-         st.col_white, 0, nullptr},
-    };
-    const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], cta_h, dp_px(16)), dp_px(320)});
-    ui::action_pill_row(it, vs.cy[3], cta_h, row_max_w, dp_px(148), dp_px(10),
-                        btns, 2, ctx.font_small, dp_px(14));
-    return;
-  }
-
-  if (ic.is_ringing_out()) {
-    const UiColor ring_c = pulse ? ctx.theme_primary : st.col_dark_gray;
-    render_bezel_alert_border(it, st.cx, st.cy, ring_c);
-    ui::shadow_print(it, st.cx, hdr_y, ctx.font_small,
-                     pulse ? ctx.theme_primary : st.col_white, UiTextAlign::CENTER, "CALLING");
-
-    const int icon_r = ui::hero_icon_r(dp_px(56));
-    const int icon_h = 2 * icon_r;
-    const VStackItem items[4] = {
-        {icon_h, 0, -1},
-        {title_h, dp_px(kGapRelatedDp), dp_px(4)},
-        {sub_h, dp_px(kGapTightDp), dp_px(2)},
-        {cta_h, dp_px(kGapActionDp), dp_px(kGapRelatedDp)},
-    };
-    const VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
-
-    render_mdi_icon(it, "mdi:bullhorn", st.cx, vs.cy[0], std::max(12, 2 * icon_r),
-                    pulse ? ctx.theme_primary : ctx.col_silver, true, "mdi:bullhorn");
-
-    const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], title_h, dp_px(18)));
-    const UiFontView name_font = ui::pick_fitting_font(
-        peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
-    const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
-    ui::shadow_print(it, st.cx, vs.cy[1], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
-
-    const std::string sub_txt = (ic.kind == "area")
-                                    ? std::string("Ringing Area...")
-                                    : (!ic.peer_area.empty() ? (ic.peer_area + " \xC2\xB7 Ringing...") : std::string("Ringing..."));
-    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(18)));
-    const std::string fit_sub = fit_text_to_width_font(sub_txt, sub_max_w, ctx.font_small);
-    ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, ctx.col_silver, UiTextAlign::CENTER, fit_sub.c_str());
-
-    const int max_btn_w = std::min({ly.max_content_w(), ly.band_safe_span(vs.cy[3], cta_h, dp_px(18)), dp_px(216)});
-    const int btn_w = ui::action_pill_fit_w("Cancel", ctx.font_small, max_btn_w);
-    ui::action_pill_centered(it, st.cx, btn_w, vs.cy[3], cta_h,
-                             ctx.col_red, ui::chrome_danger_bg(),
-                             "Cancel", st.col_white, ctx.font_small,
-                             WidgetId::CALL_HANGUP_BTN, kHitTap, 0);
+    if (incoming) {
+      const ui::ActionPillSpec btns[2] = {
+          {"Answer", WidgetId::CALL_ANSWER_BTN, ctx.col_green, ui::chrome_card_bg_on(),
+           st.col_white, 0, nullptr},
+          {"Decline", WidgetId::CALL_DECLINE_BTN, ctx.col_red, ui::chrome_danger_bg(),
+           st.col_white, 0, nullptr},
+      };
+      const int row_max_w = std::min({ly.max_content_w(340), ly.band_safe_span(vs.cy[3], cta_h, dp_px(16)), dp_px(320)});
+      ui::action_pill_row(it, vs.cy[3], cta_h, row_max_w, dp_px(148), dp_px(10),
+                          btns, 2, ctx.font_small, dp_px(14));
+    } else {
+      draw_takeover_pill(it, ctx, st, vs.cy[3], cta_h, 216, "Cancel",
+                         ctx.col_red, ui::chrome_danger_bg(), WidgetId::CALL_HANGUP_BTN);
+    }
     return;
   }
 
@@ -324,23 +296,14 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const VStackLayout vs =
       compute_intercom_active_call_vstack(act_title_h, dur_h, act_sub_h, act_cta_h);
 
-  const int name_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], act_title_h, dp_px(18)));
-  const UiFontView name_font = ui::pick_fitting_font(
-      peer_label.c_str(), name_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
-  const std::string fit_name = fit_text_to_width_font(peer_label, name_max_w, name_font);
-  ui::shadow_print(it, st.cx, vs.cy[0], name_font, st.col_white, UiTextAlign::CENTER, fit_name.c_str());
-
   ui::shadow_print(it, st.cx, vs.cy[1], ctx.font_chrono_time, ring_c, UiTextAlign::CENTER, dur_buf);
-
   const char *mode_sub = ic.muted
                              ? "Microphone Muted"
                              : (ic.is_full_duplex()
                                     ? "Live Two-Way Audio"
                                     : (talking_ptt ? "Live Mic \xC2\xB7 Tap to Listen" : "Tap Speak to Talk"));
   const UiColor sub_c = ic.muted ? ctx.col_gold : (talking_ptt ? ctx.col_red : ctx.col_silver);
-  const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], act_sub_h, dp_px(18)));
-  const std::string fit_sub = fit_text_to_width_font(mode_sub, sub_max_w, ctx.font_small);
-  ui::shadow_print(it, st.cx, vs.cy[2], ctx.font_small, sub_c, UiTextAlign::CENTER, fit_sub.c_str());
+  print_peer_and_sub(vs.cy[0], act_title_h, vs.cy[2], act_sub_h, mode_sub, sub_c);
 
   ui::ActionPillSpec btns[2]{};
   if (ic.is_full_duplex()) {
@@ -445,38 +408,29 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
     const ContentBand band = ly.takeover_band(/*has_header=*/false);
     const int title_h = std::max(dp_px(24), kAutoFonts.date);
     const int sub_h = std::max(dp_px(18), kAutoFonts.small);
-    if (st.hibernate_countdown_val > 0) {
-      const int num_h = std::max(dp_px(34), kAutoFonts.chrono);
-      const VStackItem items[3] = {
-          {title_h, 0, -1},
-          {num_h, dp_px(kGapRelatedDp), dp_px(6)},
-          {sub_h, dp_px(kGapRelatedDp), dp_px(6)},
-      };
-      const VStackLayout vs = solve_vstack(band.top, band.bot, items, 3, true, kVStackOpticalTopPct);
-      const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(20)));
-      const UiFontView title_font = ui::pick_fitting_font(
-          "HIBERNATING", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
-      fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
+    const bool has_cd = (st.hibernate_countdown_val > 0);
+    VStackItem items[3]{};
+    int n = 0;
+    items[n++] = {title_h, 0, -1};
+    if (has_cd) {
+      items[n++] = {std::max(dp_px(34), kAutoFonts.chrono), dp_px(kGapRelatedDp), dp_px(6)};
+    }
+    items[n++] = {sub_h, dp_px(kGapRelatedDp), dp_px(6)};
+    const VStackLayout vs = solve_vstack(band.top, band.bot, items, n, true, kVStackOpticalTopPct);
+    const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(20)));
+    const UiFontView title_font = ui::pick_fitting_font(
+        "HIBERNATING", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
+    fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
+    if (has_cd) {
       char c_buf[16];
       std::snprintf(c_buf, sizeof(c_buf), "%d", st.hibernate_countdown_val);
       fast_print(it, st.cx, vs.cy[1], ctx.font_chrono_time, st.theme_primary, UiTextAlign::CENTER, c_buf);
-      const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], sub_h, dp_px(20)));
-      const std::string fit_sub = fit_text_to_width_font("Tap screen to stay awake", sub_max_w, ctx.font_small);
-      fast_print(it, st.cx, vs.cy[2], ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_sub.c_str());
-    } else {
-      const VStackItem items[2] = {
-          {title_h, 0, -1},
-          {sub_h, dp_px(kGapRelatedDp), dp_px(6)},
-      };
-      const VStackLayout vs = solve_vstack(band.top, band.bot, items, 2, true, kVStackOpticalTopPct);
-      const int title_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[0], title_h, dp_px(20)));
-      const UiFontView title_font = ui::pick_fitting_font(
-          "HIBERNATING", title_max_w, ctx.font_date, ctx.font_btn_bold, ctx.font_small);
-      fast_print(it, st.cx, vs.cy[0], title_font, st.col_white, UiTextAlign::CENTER, "HIBERNATING");
-      const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], sub_h, dp_px(20)));
-      const std::string fit_sub = fit_text_to_width_font("Shutting down...", sub_max_w, ctx.font_small);
-      fast_print(it, st.cx, vs.cy[1], ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_sub.c_str());
     }
+    const int sub_y = vs.cy[has_cd ? 2 : 1];
+    const char *sub_msg = has_cd ? "Tap screen to stay awake" : "Shutting down...";
+    const int sub_max_w = std::min(ly.max_content_w(), ly.band_safe_span(sub_y, sub_h, dp_px(20)));
+    const std::string fit_sub = fit_text_to_width_font(sub_msg, sub_max_w, ctx.font_small);
+    fast_print(it, st.cx, sub_y, ctx.font_small, st.col_slate, UiTextAlign::CENTER, fit_sub.c_str());
     return true;
   }
 

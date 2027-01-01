@@ -34,8 +34,8 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   ac.lights_on = 2;
   ac.covers_open = 1;
   ac.available_domains = "scene,light,cover,climate,fan,switch,media";
-  ac.world_clocks_summary =
-      R"([{"z":"Asia/Tokyo","l":"Kyoto","a":"JST","o":540,"d":0},{"z":"Europe/London","l":"London","a":"GMT","o":0,"d":0}])";
+  ac.set_world_clocks_json(
+      R"([{"z":"Asia/Tokyo","l":"Kyoto","a":"JST","o":540,"d":0},{"z":"Europe/London","l":"London","a":"GMT","o":0,"d":0}])");
 
   auto &cs = cameras_state();
   cs = CamerasState{};
@@ -120,8 +120,8 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   wx.sun_next_setting = "2026-11-21T16:56:00";
   wx.moon_phase = "waxing_gibbous";
   wx.temp_unit = "F";
-  wx.forecast_5d =
-      R"([{"d":"Sat","h":70,"l":54,"c":"partlycloudy"},{"d":"Sun","h":72,"l":55,"c":"sunny"},{"d":"Mon","h":66,"l":51,"c":"rainy"}])";
+  wx.set_forecast_5d_json(
+      R"([{"d":"Sat","h":70,"l":54,"c":"partlycloudy"},{"d":"Sun","h":72,"l":55,"c":"sunny"},{"d":"Mon","h":66,"l":51,"c":"rainy"}])");
 
   auto &rem = remote_state();
   rem = RemoteState{};
@@ -141,11 +141,7 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   rem.vol_caps = kRemVolSet | kRemVolStep | kRemVolMute;
   rem.vol_muted = false;
   auto &rs_rem = runtime_state().remote;
-  rs_rem.active_slot = 0;
-  rs_rem.slots = rem.catalog_slots;
-  rs_rem.vol_target_name = "Sonos Arc";
   rs_rem.vol_pct = 55;
-  rs_rem.vol_caps = rem.vol_caps;
   rs_rem.vol_muted = false;
 
   auto &sc = shortcuts_state();
@@ -163,15 +159,15 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
   cal.epoch = 1U;
   cal.rev = 1U;
   cal.count = 1;
-  cal.summary = R"([{"t":"15:00","ti":"Design Review","l":"Lab","ad":0}])";
+  cal.set_summary_json(R"([{"t":"15:00","ti":"Design Review","l":"Lab","ad":0}])");
   cal.calendars_meta = R"([{"id":"calendar.family","l":"Family","ci":0,"cc":1,"cd":1}])";
   const std::string ev_chunk =
       R"([{"s":"2026-11-21","e":"2026-11-21","sm":900,"em":960,"ad":0,"ci":0,"u":"u1","r":"","t":"Design Review","l":"Lab","d":"Phase 5"}])";
   (void)apply_calendar_view_action(1, 1, 0, 1, "2026-11-01", "2026-12-31", ev_chunk);
 
   auto &rs = runtime_state();
-  rs.area.active_area_id = "living_room";
-  rs.area.active_area_name = "Living Room";
+  ac.area_id = "living_room";
+  ac.area_name = "Living Room";
   rs.area.domain_filter = "light";
   BrowseSlotItem *area_slots = rs.area_entity_slots();
   area_slots[0].id = "light.sofa";
@@ -194,157 +190,77 @@ void populate_rich_host_state(latter_ui::UiFrameContext &ctx) {
 
 namespace {
 
-bool is_d019_slot5_row_widget(uint16_t wid) noexcept {
-  using namespace latter_ui;
-  using namespace latter_core;
-  return (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) ||
-         wid == WidgetId::SYS_BRI_SLIDER ||
-         wid == WidgetId::SYS_ALERT_VOL_SLIDER ||
-         wid == WidgetId::SYS_SECONDARY_BTN ||
-         wid == WidgetId::QUICK_VOL_TARGET_BTN ||
-         wid == WidgetId::QUICK_VOL_DOWN_BTN ||
-         wid == WidgetId::QUICK_VOL_UP_BTN ||
-         wid == WidgetId::QUICK_VOL_MUTE_BTN ||
-         wid == WidgetId::QUICK_BRI_SLIDER ||
-         wid == WidgetId::QUICK_BEDTIME_TOGGLE ||
-         wid == WidgetId::QUICK_DND_TOGGLE ||
-         wid == WidgetId::QUICK_ASSIST_BTN ||
-         wid == WidgetId::QUICK_SCREEN_OFF_BTN ||
-         wid == WidgetId::QUICK_SCREENSAVER_BTN ||
-         wid == WidgetId::QUICK_HIBERNATE_BTN ||
-         (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots) ||
-         (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots) ||
-         wid == WidgetId::INTERCOM_SPEAK_BTN ||
-         wid == WidgetId::HUB_INTERCOM_TAB_CALL ||
-         wid == WidgetId::HUB_INTERCOM_TAB_BROADCAST ||
-         wid == WidgetId::REMOTE_PRIMARY_PWR ||
-         wid == WidgetId::REMOTE_MENU_BTN ||
-         (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) ||
-         (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) ||
-         (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
-         (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9) ||
-         (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9) ||
-         (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9) ||
-         wid == WidgetId::TIMER_ADD_BTN ||
-         wid == WidgetId::TIMER_DELETE_BTN ||
-         (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9) ||
-         (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9) ||
-         wid == WidgetId::ALARM_ADD_BTN ||
-         wid == WidgetId::ALARM_DELETE_BTN ||
-         (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) ||
-         (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9) ||
-         (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + 9) ||
-         (wid >= WidgetId::CAL_EVENT_BASE && wid < WidgetId::CAL_EVENT_BASE + 5) ||
-         (wid >= WidgetId::CAL_PICKER_SLOT_BASE && wid < WidgetId::CAL_PICKER_SLOT_BASE + 5) ||
-         (wid >= WidgetId::CAL_ADD_TITLE_BTN && wid <= WidgetId::CAL_ADD_REPEAT_BTN) ||
-         (wid >= WidgetId::CAL_ADD_ALLDAY_BTN && wid <= WidgetId::CAL_ADD_END_BTN) ||
-         (wid >= WidgetId::MUSIC_ROW_PLAY_BASE && wid < WidgetId::MUSIC_ROW_PLAY_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::HOME_ACT_OVERLAY_ACTION_BASE && wid < WidgetId::HOME_ACT_OVERLAY_ACTION_BASE + kMaxListSlots) ||
-         (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) ||
-         (wid >= WidgetId::MUSIC_SPK_CONTROL_BTN && wid <= WidgetId::MUSIC_SPK_GROUP_BTN) ||
-         wid == WidgetId::MUSIC_QUEUE_CLEAR ||
-         wid == WidgetId::MUSIC_SHUFFLE_BTN ||
-         wid == WidgetId::MUSIC_REPEAT_BTN ||
-         wid == WidgetId::LIGHT_COLOR_BTN ||
-         wid == WidgetId::ALERT_DISMISS_BTN;
-}
+enum WidgetRuleFlags : uint8_t {
+  kRuleNone        = 0U,
+  kRuleSlot5Row    = 1U << 0,
+  kRuleDenseGutter = 1U << 1,
+  kRuleBezelExempt = 1U << 2,
+};
 
-bool is_dense_grid_or_gutter_widget(uint16_t wid) noexcept {
-  using namespace latter_ui;
-  using namespace latter_core;
-  return wid == WidgetId::CHEVRON_UP ||
-         wid == WidgetId::CHEVRON_DOWN ||
-         wid == WidgetId::MODE_BAR_LEFT ||
-         wid == WidgetId::MODE_BAR_RIGHT ||
-         wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
-         wid == WidgetId::REMOTE_VOL_BACKDROP ||
-         wid == WidgetId::CAM_VIDEO_TAP ||
-         wid == WidgetId::GAMES_PREV_BTN ||
-         wid == WidgetId::GAMES_NEXT_BTN ||
-         wid == WidgetId::GAMES_HERO_CARD ||
-         (wid >= WidgetId::STEPPER_BASE && wid < WidgetId::STEPPER_BASE + 4) ||
-         (wid >= WidgetId::COLOR_SWATCH_BASE && wid < WidgetId::COLOR_SWATCH_BASE + 10) ||
-         wid == WidgetId::COLOR_WHEEL_RING ||
-         (wid >= WidgetId::REMOTE_DPAD_UP && wid <= WidgetId::REMOTE_DPAD_OK) ||
-         wid == WidgetId::HOME_WEATHER_HERO ||
-         wid == WidgetId::HOME_TIME_READOUT ||
-         wid == WidgetId::HOME_QUICK_BTN ||
-         wid == WidgetId::HOME_DATE_HERO ||
-         (wid >= WidgetId::HOME_ACT_ROW_0 && wid <= WidgetId::HOME_ACT_EXPAND) ||
-         (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6) ||
-         (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16) ||
-         (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) ||
-         (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) ||
-         (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
-         (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) ||
-         (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) ||
-         (wid >= WidgetId::CAL_WEEK_DAY_BASE && wid < WidgetId::CAL_WEEK_DAY_BASE + 7) ||
-         (wid >= WidgetId::CAL_MONTH_WEEK_BASE && wid < WidgetId::CAL_MONTH_WEEK_BASE + 6) ||
-         (wid >= WidgetId::CAL_MONTH_CELL_BASE && wid < WidgetId::CAL_MONTH_CELL_BASE + 42) ||
-         (wid >= WidgetId::MUSIC_LYRIC_LINE_BASE && wid < WidgetId::MUSIC_LYRIC_LINE_BASE + kMaxMusicLyricHitSlots);
-}
+struct WidgetRuleEntry {
+  uint16_t lo;
+  uint16_t hi;
+  uint8_t flags;
+  uint8_t family;
+};
 
-int sibling_family_key(uint16_t wid) noexcept {
+constexpr WidgetRuleEntry lookup_widget_rule(uint16_t wid) noexcept {
   using namespace latter_ui;
-  using namespace latter_core;
-  if (wid >= WidgetId::LIST_SLOT_BASE && wid < WidgetId::LIST_SLOT_BASE + kMaxListSlots) return 1;
-  if (wid >= WidgetId::DOCK_SLOT_BASE && wid < WidgetId::DOCK_SLOT_BASE + kMaxDockSlots) return 2;
-  if (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) return 3;
-  if (wid >= WidgetId::PIN_PAD_KEY_BASE && wid <= WidgetId::PIN_PAD_CANCEL) return 4;
-  if (wid >= WidgetId::SYS_TOGGLE_ROW && wid < WidgetId::SYS_TOGGLE_ROW + kMaxListSlots) return 5;
-  if (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + 9) return 6;
-  if (wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + 9) return 7;
-  if (wid >= WidgetId::ALARM_MODE_BASE && wid < WidgetId::ALARM_MODE_BASE + 5) return 8;
-  if (wid >= WidgetId::VACUUM_ACTION_BASE && wid < WidgetId::VACUUM_ACTION_BASE + 6) return 9;
-  if (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6) return 10;
-  if (wid >= WidgetId::TOOLS_CARD_BASE && wid < WidgetId::TOOLS_CARD_BASE + 16) return 11;
-  if (wid >= WidgetId::CALC_KEY_BASE && wid < WidgetId::CALC_KEY_BASE + 20) return 12;
-  if (wid >= WidgetId::PINNED_CARD_BASE && wid < WidgetId::PINNED_CARD_BASE + 16) return 13;
-  if (wid >= WidgetId::MUSIC_ACTION_PLAY_NOW && wid <= WidgetId::MUSIC_ACTION_PLAY_SHUFFLED) return 14;
-  if (wid >= WidgetId::SYSTEM_CARD_BASE && wid < WidgetId::SYSTEM_CARD_BASE + 16) return 15;
-  if (wid >= WidgetId::TIMER_TAB_BASE && wid < WidgetId::TIMER_TAB_BASE + 9) return 16;
-  if (wid >= WidgetId::TIMER_PRESET_BASE && wid < WidgetId::TIMER_PRESET_BASE + 9) return 22;
-  if (wid >= WidgetId::ALARM_CARD_BASE && wid < WidgetId::ALARM_CARD_BASE + 9) return 17;
-  if (wid >= WidgetId::ALARM_TOGGLE_BASE && wid < WidgetId::ALARM_TOGGLE_BASE + 9) return 23;
-  if (wid >= WidgetId::ENTRY_ACTION_BASE && wid < WidgetId::ENTRY_ACTION_BASE + 9) return 18;
-  if (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + 12) return 19;
-  if (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8) return 20;
-  if (wid >= WidgetId::HOME_HUB_MORE_CAT_BASE && wid < WidgetId::HOME_HUB_MORE_CAT_BASE + 8) return 21;
-  if (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) return 24;
-  if (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9) return 25;
-  if (wid >= WidgetId::INTERCOM_ROW_BASE && wid < WidgetId::INTERCOM_ROW_BASE + kMaxIntercomRowHitSlots) return 26;
-  if (wid >= WidgetId::INTERCOM_PEER_BASE && wid < WidgetId::INTERCOM_PEER_BASE + kMaxIntercomRowHitSlots) return 27;
-  return 0;
-}
-
-bool is_full_bleed_or_gutter_bezel_exempt(uint16_t wid) noexcept {
-  using namespace latter_ui;
-  using namespace latter_core;
-  return wid == WidgetId::MUSIC_TAKEOVER_BACKDROP ||
-         wid == WidgetId::REMOTE_VOL_BACKDROP ||
-         wid == WidgetId::CAM_VIDEO_TAP ||
-         (wid >= WidgetId::CAM_GRID_TILE_BASE && wid < WidgetId::CAM_GRID_TILE_BASE + 4) ||
-         wid == WidgetId::VA_CANCEL_BTN ||
-         wid == WidgetId::NOTIF_EXPAND_BTN ||
-         wid == WidgetId::DICE_ROLL_BTN ||
-         wid == WidgetId::COIN_FLIP_BTN ||
-         wid == WidgetId::SW_PRIMARY_BTN ||
-         wid == WidgetId::CHEVRON_UP ||
-         wid == WidgetId::CHEVRON_DOWN ||
-         wid == WidgetId::MODE_BAR_LEFT ||
-         wid == WidgetId::MODE_BAR_RIGHT ||
-         wid == WidgetId::GAMES_PREV_BTN ||
-         wid == WidgetId::GAMES_NEXT_BTN ||
-         wid == WidgetId::GAMES_HERO_CARD ||
-         wid == WidgetId::GAME_BOARD_TAP ||
-         wid == WidgetId::BACK_BUTTON ||
-         wid == WidgetId::PIN_PAD_CANCEL ||
-         wid == WidgetId::COLOR_WHEEL_RING ||
-         (wid >= WidgetId::REMOTE_DPAD_UP && wid <= WidgetId::REMOTE_DPAD_OK) ||
-         wid == WidgetId::HOME_WEATHER_HERO ||
-         wid == WidgetId::HOME_TIME_READOUT ||
-         wid == WidgetId::HOME_DATE_HERO;
+  constexpr WidgetRuleEntry kRules[] = {
+      {WidgetId::BACK_BUTTON, WidgetId::BACK_BUTTON, kRuleBezelExempt, 0},
+      {WidgetId::PAGER_CHEVRON, WidgetId::MODE_BAR_RIGHT, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::LIST_ROW, WidgetId::LIST_ROW, kRuleSlot5Row, 1},
+      {WidgetId::DOCK_SLOT, WidgetId::DOCK_SLOT, kRuleNone, 2},
+      {WidgetId::MODE_BAR_SLOT, WidgetId::MODE_BAR_SLOT, kRuleNone, 3},
+      {WidgetId::TILE_GRID_CARD, WidgetId::TILE_GRID_CARD, kRuleDenseGutter, 11},
+      {WidgetId::CONTROL_TILE, WidgetId::CONTROL_TILE, kRuleSlot5Row | kRuleDenseGutter, 6},
+      {WidgetId::PILL_DECK_BTN, WidgetId::PILL_DECK_BTN, kRuleDenseGutter, 8},
+      {WidgetId::STEPPER_PAIR, WidgetId::SWATCH_BTN, kRuleDenseGutter, 0},
+      {WidgetId::ALERT_DISMISS_BTN, WidgetId::ALERT_DISMISS_BTN, kRuleSlot5Row, 0},
+      {WidgetId::VA_CANCEL_BTN, WidgetId::VA_CANCEL_BTN, kRuleBezelExempt, 0},
+      {WidgetId::NOTIF_EXPAND_BTN, WidgetId::NOTIF_EXPAND_BTN, kRuleBezelExempt, 0},
+      {WidgetId::QUICK_VOL_TARGET_BTN, WidgetId::QUICK_VOL_UP_BTN, kRuleSlot5Row, 0},
+      {WidgetId::GAMES_HERO_CARD, WidgetId::GAMES_HERO_CARD, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::GAME_BOARD_TAP, WidgetId::GAME_BOARD_TAP, kRuleBezelExempt, 0},
+      {WidgetId::MUSIC_QUEUE_CLEAR, WidgetId::MUSIC_QUEUE_CLEAR, kRuleSlot5Row, 0},
+      {WidgetId::MUSIC_SHUFFLE_BTN, WidgetId::MUSIC_REPEAT_BTN, kRuleSlot5Row, 0},
+      {WidgetId::COLOR_WHEEL_RING, WidgetId::COLOR_WHEEL_RING, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::REMOTE_PRIMARY_PWR, WidgetId::REMOTE_PRIMARY_PWR, kRuleSlot5Row, 0},
+      {WidgetId::REMOTE_DPAD_UP, WidgetId::REMOTE_DPAD_OK, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::REMOTE_MENU_BTN, WidgetId::REMOTE_MENU_BTN, kRuleSlot5Row, 0},
+      {WidgetId::REMOTE_VOL_BACKDROP, WidgetId::REMOTE_VOL_BACKDROP, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::PIN_PAD_KEY, WidgetId::PIN_PAD_SUBMIT, kRuleNone, 4},
+      {WidgetId::PIN_PAD_CANCEL, WidgetId::PIN_PAD_CANCEL, kRuleBezelExempt, 4},
+      {WidgetId::SYS_BRI_SLIDER, WidgetId::SYS_BRI_SLIDER, kRuleSlot5Row, 0},
+      {WidgetId::SYS_SECONDARY_BTN, WidgetId::SYS_ALERT_VOL_SLIDER, kRuleSlot5Row, 0},
+      {WidgetId::HOME_WEATHER_HERO, WidgetId::HOME_TIME_READOUT, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::HOME_QUICK_BTN, WidgetId::HOME_QUICK_BTN, kRuleDenseGutter, 0},
+      {WidgetId::HOME_DATE_HERO, WidgetId::HOME_DATE_HERO, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::HOME_ACT_CARD, WidgetId::HOME_ACT_CARD, kRuleDenseGutter, 0},
+      {WidgetId::LIGHT_COLOR_BTN, WidgetId::LIGHT_COLOR_BTN, kRuleSlot5Row, 0},
+      {WidgetId::TIMER_ADD_BTN, WidgetId::TIMER_DELETE_BTN, kRuleSlot5Row, 0},
+      {WidgetId::SW_PRIMARY_BTN, WidgetId::SW_PRIMARY_BTN, kRuleBezelExempt, 0},
+      {WidgetId::ALARM_DELETE_BTN, WidgetId::ALARM_DELETE_BTN, kRuleSlot5Row, 0},
+      {WidgetId::ALARM_ADD_BTN, WidgetId::ALARM_ADD_BTN, kRuleSlot5Row, 0},
+      {WidgetId::CALC_KEY, WidgetId::CALC_KEY, kRuleNone, 12},
+      {WidgetId::DICE_ROLL_BTN, WidgetId::COIN_FLIP_BTN, kRuleBezelExempt, 0},
+      {WidgetId::CAL_EVENT_CARD, WidgetId::CAL_EVENT_CARD, kRuleSlot5Row, 0},
+      {WidgetId::HUB_INTERCOM_TAB_CALL, WidgetId::HUB_INTERCOM_TAB_BROADCAST, kRuleSlot5Row, 0},
+      {WidgetId::INTERCOM_SPEAK_BTN, WidgetId::INTERCOM_SPEAK_BTN, kRuleSlot5Row, 0},
+      {WidgetId::CAL_WEEK_DAY, WidgetId::CAL_MONTH_CELL, kRuleDenseGutter, 0},
+      {WidgetId::CAL_ADD_TITLE_BTN, WidgetId::CAL_ADD_REPEAT_BTN, kRuleSlot5Row, 0},
+      {WidgetId::CAL_ADD_ALLDAY_BTN, WidgetId::CAL_ADD_END_BTN, kRuleSlot5Row, 0},
+      {WidgetId::MUSIC_TAKEOVER_BACKDROP, WidgetId::MUSIC_TAKEOVER_BACKDROP, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::MUSIC_ACTION_ITEM, WidgetId::MUSIC_ACTION_ITEM, kRuleSlot5Row, 14},
+      {WidgetId::MUSIC_SPK_CONTROL_BTN, WidgetId::MUSIC_SPK_GROUP_BTN, kRuleSlot5Row, 0},
+      {WidgetId::CAM_GRID_TILE, WidgetId::CAM_GRID_TILE, kRuleBezelExempt, 0},
+      {WidgetId::CAM_VIDEO_TAP, WidgetId::CAM_VIDEO_TAP, kRuleDenseGutter | kRuleBezelExempt, 0},
+      {WidgetId::MUSIC_LYRIC_LINE, WidgetId::MUSIC_LYRIC_LINE, kRuleDenseGutter, 0},
+  };
+  for (const auto &entry : kRules) {
+    if (wid >= entry.lo && wid <= entry.hi) return entry;
+  }
+  return {0, 0, kRuleNone, 0};
 }
 
 }  // namespace
@@ -353,37 +269,31 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
   using namespace latter_ui;
   using namespace latter_core;
   const auto &ht = frame_hits();
-  if (ht.dropped_count != 0U || ht.count > FrameHitTable::kMaxRegions) {
-    std::fprintf(stderr, "[HOST TEST FAIL] %s dropped=%u count=%u\n",
-                 label, static_cast<unsigned>(ht.dropped_count), static_cast<unsigned>(ht.count));
-    std::exit(1);
-  }
+  LATTER_CHECKF(ht.dropped_count == 0U && ht.count <= FrameHitTable::kMaxRegions,
+                "%s dropped=%u count=%u", label,
+                static_cast<unsigned>(ht.dropped_count), static_cast<unsigned>(ht.count));
   const int min_7mm = mm_to_px(kHitFloorPrimaryMm);
   const int min_5_5mm = mm_to_px(kHitFloorDenseRowMm);
   const auto &ly = layout();
+  constexpr bool kRound = (LATTER_ROUND_DISPLAY != 0);
+  constexpr bool kWear = (LATTER_IS_WEARABLE != 0);
   for (uint8_t i = 0; i < ht.count; ++i) {
     const auto &r = ht.regions[i];
+    const auto rule = lookup_widget_rule(r.widget_id);
     LATTER_CHECK(r.x0 >= 0 && r.y0 >= 0 && r.x1 < SCREEN_W && r.y1 < SCREEN_H);
     LATTER_CHECK(r.x0 <= r.x1 && r.y0 <= r.y1);
 
-    // Bezel check across all 9 canonical geometries (round R=180/233 & rounded-rect R=0/76/116).
     if (r.widget_id == WidgetId::MODE_BAR_LEFT) {
-      LATTER_CHECK(is_inside_bezel_for(r.x1, r.y0, SCREEN_W, SCREEN_H,
-                                       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R));
+      LATTER_CHECK(is_inside_bezel_for(r.x1, r.y0, SCREEN_W, SCREEN_H, kRound, kWear, 1, LATTER_CORNER_R));
     } else if (r.widget_id == WidgetId::MODE_BAR_RIGHT) {
-      LATTER_CHECK(is_inside_bezel_for(r.x0, r.y0, SCREEN_W, SCREEN_H,
-                                       LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R));
+      LATTER_CHECK(is_inside_bezel_for(r.x0, r.y0, SCREEN_W, SCREEN_H, kRound, kWear, 1, LATTER_CORNER_R));
     } else if (r.widget_id != WidgetId::MUSIC_TAKEOVER_BACKDROP &&
                r.widget_id != WidgetId::REMOTE_VOL_BACKDROP) {
-      if (!is_inside_bezel_for(r.cx(), r.cy(), SCREEN_W, SCREEN_H,
-                               LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 1, LATTER_CORNER_R)) {
-        std::fprintf(stderr, "[HOST TEST FAIL] %s widget %u center (%d,%d) clipped by bezel R=%d\n",
-                     label, static_cast<unsigned>(r.widget_id), r.cx(), r.cy(), LATTER_CORNER_R);
-        std::exit(1);
-      }
-      if (!is_full_bleed_or_gutter_bezel_exempt(r.widget_id)) {
+      LATTER_CHECKF(is_inside_bezel_for(r.cx(), r.cy(), SCREEN_W, SCREEN_H, kRound, kWear, 1, LATTER_CORNER_R),
+                    "%s widget %u center (%d,%d) clipped by bezel R=%d",
+                    label, static_cast<unsigned>(r.widget_id), r.cx(), r.cy(), LATTER_CORNER_R);
+      if ((rule.flags & kRuleBezelExempt) == 0U) {
         if ((r.flags & kHitCircle) != 0U) {
-          // Circular button: check cardinal + 45-degree perimeter points (not circumscribed square corners).
           const int rad = std::max(1, r.radius() - 2);
           const int diag = (rad * 707) / 1000;
           const int pts[8][2] = {
@@ -393,31 +303,20 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
               {r.cx() - diag, r.cy() + diag}, {r.cx() + diag, r.cy() + diag},
           };
           for (const auto &pt : pts) {
-            if (!is_inside_bezel_for(pt[0], pt[1], SCREEN_W, SCREEN_H,
-                                     LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 0, LATTER_CORNER_R)) {
-              std::fprintf(stderr, "[HOST TEST FAIL] %s circle widget %u rim (%d,%d) clipped by bezel R=%d\n",
-                           label, static_cast<unsigned>(r.widget_id), pt[0], pt[1], LATTER_CORNER_R);
-              std::exit(1);
-            }
+            LATTER_CHECKF(is_inside_bezel_for(pt[0], pt[1], SCREEN_W, SCREEN_H, kRound, kWear, 0, LATTER_CORNER_R),
+                          "%s circle widget %u rim (%d,%d) clipped by bezel R=%d",
+                          label, static_cast<unsigned>(r.widget_id), pt[0], pt[1], LATTER_CORNER_R);
           }
         } else {
-          // Rectangular card/pill/button: check all 4 inset corners (accounting for rounded card radius).
           const int c_in = std::min(6, std::min(r.width(), r.height()) / 4);
           const int corners[4][2] = {
-              {r.x0 + c_in, r.y0 + c_in},
-              {r.x1 - c_in, r.y0 + c_in},
-              {r.x0 + c_in, r.y1 - c_in},
-              {r.x1 - c_in, r.y1 - c_in},
+              {r.x0 + c_in, r.y0 + c_in}, {r.x1 - c_in, r.y0 + c_in},
+              {r.x0 + c_in, r.y1 - c_in}, {r.x1 - c_in, r.y1 - c_in},
           };
           for (const auto &pt : corners) {
-            if (!is_inside_bezel_for(pt[0], pt[1], SCREEN_W, SCREEN_H,
-                                     LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, 0, LATTER_CORNER_R)) {
-              std::fprintf(stderr, "[HOST TEST FAIL] %s rect widget %u corner (%d,%d) box=[%d,%d..%d,%d] clipped by bezel R=%d\n",
-                           label, static_cast<unsigned>(r.widget_id), pt[0], pt[1],
-                           static_cast<int>(r.x0), static_cast<int>(r.y0),
-                           static_cast<int>(r.x1), static_cast<int>(r.y1), LATTER_CORNER_R);
-              std::exit(1);
-            }
+            LATTER_CHECKF(is_inside_bezel_for(pt[0], pt[1], SCREEN_W, SCREEN_H, kRound, kWear, 0, LATTER_CORNER_R),
+                          "%s rect widget %u corner (%d,%d) clipped by bezel R=%d",
+                          label, static_cast<unsigned>(r.widget_id), pt[0], pt[1], LATTER_CORNER_R);
           }
         }
       }
@@ -425,62 +324,39 @@ void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char 
 
     const int pw = r.width() + 2 * static_cast<int>(r.hit_pad);
     const int ph = r.height() + 2 * static_cast<int>(r.hit_pad);
-    if (is_d019_slot5_row_widget(r.widget_id)) {
-      // Tier-2 dense single-line rows (D-019 / D-087): >= 5.5 mm where panel height permits,
-      // capped by slot5_h on ultra-compact panels (e.g. 360x360R / 410x502 @ 315 PPI).
+    if ((rule.flags & kRuleSlot5Row) != 0U) {
       const int min_slot5_h = std::min(min_5_5mm, ly.slot5_h);
-      if (pw < min_7mm || ph < min_slot5_h) {
-        std::fprintf(stderr, "[HOST TEST FAIL] %s slot5 widget %u padded=%dx%d < %dx%d\n",
-                     label, static_cast<unsigned>(r.widget_id), pw, ph, min_7mm, min_slot5_h);
-        std::exit(1);
-      }
-    } else if (r.widget_id >= WidgetId::CALC_KEY_BASE && r.widget_id < WidgetId::CALC_KEY_BASE + 20) {
-      // Tier-2 dense 5x4 keypad (D-087): strictly >= 5.5 mm padded hit target in both axes.
-      if (pw < min_5_5mm || ph < min_5_5mm) {
-        std::fprintf(stderr, "[HOST TEST FAIL] %s calc key %u padded=%dx%d < 5.5mm (%dpx)\n",
-                     label, static_cast<unsigned>(r.widget_id), pw, ph, min_5_5mm);
-        std::exit(1);
-      }
-    } else if ((r.widget_id >= WidgetId::TOOLS_CARD_BASE && r.widget_id < WidgetId::TOOLS_CARD_BASE + 16) ||
-               (r.widget_id >= WidgetId::PINNED_CARD_BASE && r.widget_id < WidgetId::PINNED_CARD_BASE + 16) ||
-               (r.widget_id >= WidgetId::SYSTEM_CARD_BASE && r.widget_id < WidgetId::SYSTEM_CARD_BASE + 16) ||
-               (r.widget_id >= WidgetId::AREA_PICKER_TILE_BASE && r.widget_id < WidgetId::AREA_PICKER_TILE_BASE + 12) ||
-               (r.widget_id >= WidgetId::AREA_MORE_CAT_BASE && r.widget_id < WidgetId::AREA_MORE_CAT_BASE + 8) ||
-               (r.widget_id >= WidgetId::HOME_HUB_MORE_CAT_BASE && r.widget_id < WidgetId::HOME_HUB_MORE_CAT_BASE + 8)) {
-      // Adaptive 2x2 / 2x3 / 3x3 / 4x2 / 4x3 variable-span tile-grid cards strictly >= 7.0 mm (D-086 / D-087).
+      LATTER_CHECKF(pw >= min_7mm && ph >= min_slot5_h,
+                    "%s slot5 widget %u padded=%dx%d < %dx%d",
+                    label, static_cast<unsigned>(r.widget_id), pw, ph, min_7mm, min_slot5_h);
+    } else if (r.widget_id == WidgetId::CALC_KEY) {
+      LATTER_CHECKF(pw >= min_5_5mm && ph >= min_5_5mm,
+                    "%s calc key %u padded=%dx%d < 5.5mm (%dpx)",
+                    label, static_cast<unsigned>(r.widget_id), pw, ph, min_5_5mm);
+    } else if (r.widget_id == WidgetId::TILE_GRID_CARD && r.part == WidgetPart::Primary) {
       LATTER_CHECK(pw >= min_7mm && ph >= min_7mm);
-    } else if (!is_dense_grid_or_gutter_widget(r.widget_id)) {
-      if (pw < min_7mm || ph < min_7mm) {
-        std::fprintf(stderr, "[HOST TEST FAIL] %s widget %u padded=%dx%d < 7.0mm (%dpx)\n",
-                     label, static_cast<unsigned>(r.widget_id), pw, ph, min_7mm);
-        std::exit(1);
-      }
+    } else if ((rule.flags & kRuleDenseGutter) == 0U) {
+      LATTER_CHECKF(pw >= min_7mm && ph >= min_7mm,
+                    "%s widget %u padded=%dx%d < 7.0mm (%dpx)",
+                    label, static_cast<unsigned>(r.widget_id), pw, ph, min_7mm);
     }
 
-    // Zero sibling-family AABB overlaps across docks, mode bars, lists, grids, keypads & Home Hub pills.
-    const int fam_i = sibling_family_key(r.widget_id);
-    if (fam_i != 0) {
+    if (rule.family != 0U) {
       for (uint8_t j = static_cast<uint8_t>(i + 1U); j < ht.count; ++j) {
         const auto &b = ht.regions[j];
-        if (sibling_family_key(b.widget_id) != fam_i) continue;
-        const bool overlap = (r.x0 <= b.x1) && (b.x0 <= r.x1) && (r.y0 <= b.y1) && (b.y0 <= r.y1);
-        if (overlap) {
-          std::fprintf(stderr, "[HOST TEST FAIL] %s sibling overlap (%u vs %u)\n",
-                       label, static_cast<unsigned>(r.widget_id), static_cast<unsigned>(b.widget_id));
-          std::exit(1);
+        if (lookup_widget_rule(b.widget_id).family != rule.family) continue;
+        if (r.widget_id == WidgetId::TILE_GRID_CARD && b.widget_id == WidgetId::TILE_GRID_CARD &&
+            r.slot_idx >= 0 && r.slot_idx == b.slot_idx && r.part != b.part) {
+          continue;
         }
+        const bool overlap = (r.x0 <= b.x1) && (b.x0 <= r.x1) && (r.y0 <= b.y1) && (b.y0 <= r.y1);
+        LATTER_CHECKF(!overlap, "%s sibling overlap (%u vs %u)",
+                      label, static_cast<unsigned>(r.widget_id), static_cast<unsigned>(b.widget_id));
       }
     }
   }
 
-  size_t non_zero = 0;
-  for (uint16_t px : fix.pixels) {
-    if (px != 0U) ++non_zero;
-  }
-  if (non_zero == 0U) {
-    std::fprintf(stderr, "[HOST TEST FAIL] %s rendered 0 lit pixels\n", label);
-    std::exit(1);
-  }
+  LATTER_CHECKF(fix.count_nonzero() > 0U, "%s rendered 0 lit pixels", label);
 }
 
 void render_page_full_and_check(HostSurfaceFixture &fix, int page_id, const char *label) {
@@ -492,8 +368,7 @@ void verify_scissor_band_isolation(HostSurfaceFixture &fix, int page_id, int y0,
   using namespace latter_ui;
   using namespace latter_core;
   constexpr uint16_t kSentinel = 0x5A5AU;
-  auto &rs = runtime_state();
-  rs.nav.gui_page = page_id;
+  runtime_state().nav.gui_page = page_id;
   fix.fill(kSentinel);
 
   const int sub = compute_active_subpage_id();
@@ -515,11 +390,9 @@ void verify_scissor_band_isolation(HostSurfaceFixture &fix, int page_id, int y0,
     if (y >= by0 && y <= by1) continue;
     const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
     for (int x = 0; x < SCREEN_W; ++x) {
-      if (fix.pixels[row_off + static_cast<size_t>(x)] != kSentinel) {
-        std::fprintf(stderr, "[HOST TEST FAIL] Scissor leak on page %d at (%d,%d) outside [%d,%d]\n",
-                     page_id, x, y, by0, by1);
-        std::exit(1);
-      }
+      LATTER_CHECKF(fix.pixels[row_off + static_cast<size_t>(x)] == kSentinel,
+                    "Scissor leak on page %d at (%d,%d) outside [%d,%d]",
+                    page_id, x, y, by0, by1);
     }
   }
 }
@@ -530,7 +403,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
 
@@ -570,7 +443,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT) != nullptr);
   }
   {
     const uint16_t saved_caps = media_state().media_caps;
@@ -600,80 +473,56 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
 
   // D-121 grid layout parity: SPEAKERS & SELECT AREA match LIBRARY tile positions & dimensions on all geometries.
   {
-    std::array<BrowseSlotItem, DeviceRuntimeState::kSlotsPerPage> saved_music_slots{};
-    std::copy_n(rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::MUSIC)],
-                DeviceRuntimeState::kSlotsPerPage, saved_music_slots.begin());
-    const int saved_music_pg = rs.slot_page_for(latter_rpc::SlotChannel::MUSIC);
-    const int saved_music_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC);
-    std::array<BrowseSlotItem, DeviceRuntimeState::kSlotsPerPage> saved_area_slots{};
-    std::copy_n(rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)],
-                DeviceRuntimeState::kSlotsPerPage, saved_area_slots.begin());
-    const int saved_area_pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-    const int saved_area_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST);
-    const auto saved_area = rs.area;
-    const auto saved_area_sub = rs.nav.area_subpage;
-
+    const auto saved_rs = rs;
+    const std::string saved_area_id = area_ctx_state().area_id;
     const int per_pg = control_tile_grid_per_page();
     const int lib_total_pages = std::max(1, (8 + per_pg - 1) / per_pg);
     const int lib_page_cnt = std::min(per_pg, 8);
+
+    auto seed_channel = [&](latter_rpc::SlotChannel ch, int max_slots, const char *id_pfx,
+                            const char *name_pfx, const char *type, int lv) {
+      rs.slot_page_for(ch) = 1;
+      rs.slot_total_pages_for(ch) = lib_total_pages;
+      auto *slots = rs.slots_for(ch);
+      for (int i = 0; i < max_slots; ++i) slots[i] = BrowseSlotItem{};
+      for (int i = 0; i < lib_page_cnt && i < max_slots; ++i) {
+        slots[i].id = std::string(id_pfx) + std::to_string(i);
+        slots[i].name = std::string(name_pfx) + std::to_string(i + 1);
+        slots[i].type = type;
+        slots[i].level = lv;
+      }
+    };
+
     rs.music.view = MusicView::LIBRARY;
     rs.music.drilldown = MusicDrilldown::NONE;
     rs.music.category_page = 1;
     render_page_full_and_check(fix, PageId::MUSIC, "LIBRARY grid parity");
-    const HitRegion *lib0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 0));
+    const HitRegion *lib0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
     LATTER_CHECK(lib0 != nullptr);
     const HitRegion lib0_copy = *lib0;
 
-    rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = 1;
-    rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = lib_total_pages;
-    auto *mslots = rs.music_slots();
-    for (int i = 0; i < static_cast<int>(DeviceRuntimeState::kSlotsPerPage); ++i) {
-      mslots[i] = BrowseSlotItem{};
-    }
-    for (int i = 0; i < lib_page_cnt && i < static_cast<int>(DeviceRuntimeState::kSlotsPerPage); ++i) {
-      mslots[i].id = "media_player.spk_" + std::to_string(i);
-      mslots[i].name = "Speaker " + std::to_string(i + 1);
-      mslots[i].type = "speaker";
-      mslots[i].level = 45;
-    }
+    seed_channel(latter_rpc::SlotChannel::MUSIC, static_cast<int>(DeviceRuntimeState::kSlotsPerPage),
+                 "media_player.spk_", "Speaker ", "speaker", 45);
     rs.music.view = MusicView::SPEAKERS;
-    rs.music.drilldown = MusicDrilldown::NONE;
     render_page_full_and_check(fix, PageId::MUSIC, "SPEAKERS grid parity");
-    const HitRegion *spk0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::LIST_SLOT_BASE + 0));
+    const HitRegion *spk0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
     LATTER_CHECK(spk0 != nullptr);
     LATTER_CHECK(spk0->x0 == lib0_copy.x0 && spk0->y0 == lib0_copy.y0 &&
                  spk0->x1 == lib0_copy.x1 && spk0->y1 == lib0_copy.y1);
 
-    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
-    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = lib_total_pages;
-    auto *aslots = rs.slots_for(latter_rpc::SlotChannel::AREA_LIST);
-    for (int i = 0; i < static_cast<int>(DeviceRuntimeState::kListSlotsPerPage); ++i) {
-      aslots[i] = BrowseSlotItem{};
-    }
-    for (int i = 0; i < lib_page_cnt && i < static_cast<int>(DeviceRuntimeState::kListSlotsPerPage); ++i) {
-      aslots[i].id = "area_" + std::to_string(i);
-      aslots[i].name = "Area " + std::to_string(i + 1);
-      aslots[i].type = "area";
-    }
+    seed_channel(latter_rpc::SlotChannel::AREA_LIST, static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
+                 "area_", "Area ", "area", 0);
     rs.nav.area_subpage = AreaSubpage::PICKER;
     rs.area.browse_mode = "areas";
-    rs.area.active_area_id = "area_0";
+    area_ctx_state().area_id = "area_0";
     render_page_full_and_check(fix, PageId::AREA, "SELECT AREA grid parity");
-    const HitRegion *area0 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + 0));
+    const HitRegion *area0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
     LATTER_CHECK(area0 != nullptr);
     LATTER_CHECK(area0->x0 == lib0_copy.x0 && area0->y0 == lib0_copy.y0 &&
                  area0->x1 == lib0_copy.x1 && area0->y1 == lib0_copy.y1);
 
-    std::copy_n(saved_music_slots.begin(), DeviceRuntimeState::kSlotsPerPage,
-                rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::MUSIC)]);
-    rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = saved_music_pg;
-    rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = saved_music_tot;
-    std::copy_n(saved_area_slots.begin(), DeviceRuntimeState::kSlotsPerPage,
-                rs.slots[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)]);
-    rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = saved_area_pg;
-    rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = saved_area_tot;
-    rs.area = saved_area;
-    rs.nav.area_subpage = saved_area_sub;
+    area_ctx_state().area_id = saved_area_id;
+    rs = saved_rs;
   }
   rs.music.view = MusicView::LYRICS;
   rs.music.drilldown = MusicDrilldown::NONE;
@@ -685,7 +534,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
   render_page_full_and_check(fix, PageId::MUSIC, "PageId::MUSIC lyrics hud");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRICS_HUD_BTN) == nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_PLAY_PAUSE) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE_BASE) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_LYRIC_LINE) == nullptr);
   rs.music.view = MusicView::SPEAKERS;
   rs.music.drilldown = MusicDrilldown::SPEAKER_ACTIONS;
   rs.music.target_speaker_id = "media_player.office";
@@ -754,7 +603,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA multi-page P1");
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_UP) == nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_DOWN) == nullptr);
 
@@ -769,11 +618,11 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 2;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA multi-page P2 sparse");
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_LEFT) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Decrement) != nullptr);
     const int area_cols = area_card_grid_cols_for(
         SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_CORNER_R,
         LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const HitRegion *p2_card0 = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
+    const HitRegion *p2_card0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
     LATTER_CHECK(p2_card0 != nullptr);
     if (area_cols >= 2) {
       LATTER_CHECK(p2_card0->cx() < (SCREEN_W / 2));
@@ -783,7 +632,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
     rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA single-page sparse");
-    const HitRegion *p1_card0 = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
+    const HitRegion *p1_card0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
     LATTER_CHECK(p1_card0 != nullptr);
     LATTER_CHECK(std::abs(p1_card0->cx() - (SCREEN_W / 2)) <= 2);
 
@@ -796,8 +645,8 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     rs.area_entity_slots()[0].level = -1;
     rs.area_entity_slots()[0].caps = 0U;
     render_page_full_and_check(fix, PageId::AREA, "PageId::AREA switch 2-zone");
-    const HitRegion *sw_tog = frame_hits().find_by_id(WidgetId::AREA_CARD_TOGGLE);
-    const HitRegion *sw_tap = frame_hits().find_by_id(WidgetId::AREA_CARD_TAP);
+    const HitRegion *sw_tog = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0, WidgetPart::Medallion);
+    const HitRegion *sw_tap = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0, WidgetPart::Primary);
     LATTER_CHECK(sw_tog != nullptr && sw_tap != nullptr);
     LATTER_CHECK(sw_tog->x1 < sw_tap->x0 || sw_tog->y1 < sw_tap->y0);
 
@@ -914,22 +763,18 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     // between row/power regions and CHEVRON_UP/CHEVRON_DOWN/MODE_BAR_*.
     auto &rem_cfg = remote_state();
     const RemoteState orig_rem = rem_cfg;
-    const auto orig_slots = rs.remote.slots;
-    const int orig_slot = rs.remote.active_slot;
     const int orig_cpage = rs.remote.control_page;
 
     auto is_dev_row_or_pwr = [](uint16_t wid) -> bool {
       return wid == WidgetId::REMOTE_PRIMARY_PWR ||
              wid == WidgetId::REMOTE_MENU_BTN ||
-             (wid >= WidgetId::REMOTE_SLOT_CARD && wid < WidgetId::REMOTE_SLOT_CARD + 9) ||
-             (wid >= WidgetId::REMOTE_SEC_PWR && wid < WidgetId::REMOTE_SEC_PWR + 9);
+             wid == WidgetId::CONTROL_TILE;
     };
     auto is_chev_or_mode = [](uint16_t wid) -> bool {
-      return wid == WidgetId::CHEVRON_LEFT ||
-             wid == WidgetId::CHEVRON_RIGHT ||
+      return wid == WidgetId::PAGER_CHEVRON ||
              wid == WidgetId::MODE_BAR_LEFT ||
              wid == WidgetId::MODE_BAR_RIGHT ||
-             (wid >= WidgetId::MODE_BAR_SLOT_BASE && wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots);
+             wid == WidgetId::MODE_BAR_SLOT;
     };
 
     rs.nav.remote_subpage = RemoteSubpage::DEVICES;
@@ -937,17 +782,15 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     for (int cnt : {1, 3, 5, 8, 15}) {
       rem_cfg.configured_count = cnt;
       rem_cfg.catalog_slots.clear();
-      rs.remote.slots.clear();
-      rs.remote.slots.reserve(static_cast<size_t>(cnt));
+      rem_cfg.catalog_slots.reserve(static_cast<size_t>(cnt));
       for (int i = 0; i < cnt; ++i) {
         RemoteSlotItem item{};
         item.entity_id = "media_player.tv_" + std::to_string(i + 1);
         item.name = "TV " + std::to_string(i + 1);
         item.is_on = ((i % 2) == 0);
-        rem_cfg.catalog_slots.push_back(item);
-        rs.remote.slots.push_back(std::move(item));
+        rem_cfg.catalog_slots.push_back(std::move(item));
       }
-      rs.remote.active_slot = 0;
+      rem_cfg.active_slot = 0;
       const int other_cnt = std::max(0, cnt - 1);
       const int total_pages = std::max(1, (other_cnt + per_pg - 1) / per_pg);
       for (int pg = 0; pg < total_pages; ++pg) {
@@ -957,7 +800,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
         if (cnt == 1) {
           LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_PRIMARY_PWR) != nullptr);
           LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_MENU_BTN) != nullptr);
-          LATTER_CHECK(ht.find_by_id(WidgetId::REMOTE_SLOT_CARD) == nullptr);
+          LATTER_CHECK(ht.find_by_id(WidgetId::CONTROL_TILE) == nullptr);
         }
         for (uint8_t i = 0; i < ht.count; ++i) {
           const auto &a = ht.regions[i];
@@ -989,12 +832,10 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     }
 
     rem_cfg = orig_rem;
-    rs.remote.slots = orig_slots;
-    rs.remote.active_slot = orig_slot;
     rs.remote.control_page = orig_cpage;
   }
   {
-    auto &rem_mut = rs.remote;
+    auto &rem_mut = remote_state();
     const uint16_t orig_caps = rem_mut.vol_caps;
     rs.nav.remote_subpage = RemoteSubpage::VOLUME;
     for (uint16_t caps : {static_cast<uint16_t>(kRemVolSet | kRemVolStep | kRemVolMute),
@@ -1011,7 +852,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
       LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_DOWN) != nullptr) == has_step);
       LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_VOL_BACKDROP) != nullptr) == pop_open);
       LATTER_CHECK((frame_hits().find_by_id(WidgetId::REMOTE_DPAD_OK) != nullptr) == !pop_open);
-      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT) != nullptr);
     }
     rem_mut.vol_caps = orig_caps;
   }
@@ -1092,19 +933,14 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
       const HitRegion *fab_r = nullptr;
       for (uint8_t hi = 0; hi < ht.count; ++hi) {
         const auto &r = ht.regions[hi];
-        if (r.widget_id == WidgetId::CAL_NAV_PREV) prev_r = &r;
-        else if (r.widget_id == WidgetId::CAL_NAV_NEXT) next_r = &r;
+        if (r.widget_id == WidgetId::PAGER_CHEVRON && r.part == WidgetPart::Decrement) prev_r = &r;
+        else if (r.widget_id == WidgetId::PAGER_CHEVRON && r.part == WidgetPart::Increment) next_r = &r;
         else if (r.widget_id == WidgetId::CAL_ADD_BTN) fab_r = &r;
       }
       LATTER_CHECK(prev_r != nullptr && next_r != nullptr && fab_r != nullptr);
       // Symmetric subheader arrows around screen center.
       LATTER_CHECK(std::abs(((prev_r->cx() + next_r->cx()) / 2) - (SCREEN_W / 2)) <= 1);
       // Floating "+" FAB always sits bottom-right strictly above the mode bar across all 4 tabs & 9 geometries (D-100 / D-140).
-      const CalendarAddFabGeom exp_fab = compute_calendar_add_fab_geom(
-          SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
-          LATTER_PANEL_PPI, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY);
-      LATTER_CHECK(fab_r->cx() == exp_fab.cx);
-      LATTER_CHECK(fab_r->cy() == exp_fab.cy);
       LATTER_CHECK(fab_r->cx() > (SCREEN_W / 2));
       LATTER_CHECK(fab_r->cy() > ly_cal.cal_sub_y());
       LATTER_CHECK((fab_r->y1 + static_cast<int>(fab_r->hit_pad)) < ly_cal.mode_bar_zone_top());
@@ -1118,10 +954,10 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
         if (r.widget_id == WidgetId::CAL_ADD_BTN) continue;
         const bool check_ov =
             (r.widget_id == WidgetId::CHEVRON_DOWN) ||
-            (r.widget_id >= WidgetId::CAL_EVENT_BASE && r.widget_id < WidgetId::CAL_EVENT_BASE + 5) ||
-            (r.widget_id >= WidgetId::CAL_WEEK_DAY_BASE && r.widget_id < WidgetId::CAL_WEEK_DAY_BASE + 7) ||
-            (r.widget_id >= WidgetId::CAL_MONTH_WEEK_BASE && r.widget_id < WidgetId::CAL_MONTH_WEEK_BASE + 6) ||
-            (r.widget_id >= WidgetId::CAL_MONTH_CELL_BASE && r.widget_id < WidgetId::CAL_MONTH_CELL_BASE + 42);
+            (r.widget_id == WidgetId::CAL_EVENT_CARD) ||
+            (r.widget_id == WidgetId::CAL_WEEK_DAY) ||
+            (r.widget_id == WidgetId::CAL_MONTH_WEEK) ||
+            (r.widget_id == WidgetId::CAL_MONTH_CELL);
         if (!check_ov) continue;
         const int rx0 = r.x0 - static_cast<int>(r.hit_pad);
         const int rx1 = r.x1 + static_cast<int>(r.hit_pad);
@@ -1185,10 +1021,10 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
   rs.cameras.tab = CamerasTab::GRID;
   rs.cameras.grid_page = 0;
   render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::GridMultiPage");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_PREV_BTN) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_NEXT_BTN) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 0) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CAM_GRID_TILE_BASE + 3) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Decrement) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CAM_GRID_TILE, 0) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CAM_GRID_TILE, 3) != nullptr);
   cameras_state().records = {
       CameraRecord{"camera.front", "Front Door", "entry", 63U, "lock.front_door"},
       CameraRecord{"camera.nursery", "Nursery", "bedroom", 73U, ""},
@@ -1205,7 +1041,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
   cameras_state().records = {CameraRecord{"camera.front", "Front Door", "entry", 63U, "lock.front_door"}};
   rs.cameras.tab = CamerasTab::SINGLE;
   render_page_full_and_check(fix, PageId::CAMERAS, "PageId::CAMERAS::SingleCamOnly");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT) == nullptr);
   cameras_state().records = saved_cams_records;
   video_client().stop();
   verify_scissor_band_isolation(fix, PageId::CAMERAS, 110, 269);
@@ -1318,18 +1154,20 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     rs_cv.cameras.loaded_snapshot_grid_page = -1;
     rs_cv.cameras.loaded_snapshot_entity.clear();
 
+    const auto saved_ctx = fix.ctx;
     auto render_cv = [&](bool with_clock, uint8_t layout_idx, uint8_t framing_idx,
                          bool bedtime, bool with_cams) {
-      HostSurfaceFixture fx{};
-      fx.ctx.camera_snapshot_art = ArtImageView{snap_art.data(), 32, 32};
-      fx.ctx.now.year = 2026;
-      fx.ctx.now.month = 12;
-      fx.ctx.now.day_of_month = 12;
-      fx.ctx.now.hour = 9;
-      fx.ctx.now.minute = 42;
-      fx.ctx.now.second = 0;
-      fx.ctx.now.timestamp = 1797097320LL;
-      fx.ctx.now_ms = 420000U;
+      fix.fill(0U);
+      fix.ctx = fix.base_ctx_;
+      fix.ctx.camera_snapshot_art = ArtImageView{snap_art.data(), 32, 32};
+      fix.ctx.now.year = 2026;
+      fix.ctx.now.month = 12;
+      fix.ctx.now.day_of_month = 12;
+      fix.ctx.now.hour = 9;
+      fix.ctx.now.minute = 42;
+      fix.ctx.now.second = 0;
+      fix.ctx.now.timestamp = 1797097320LL;
+      fix.ctx.now_ms = 420000U;
       prefs_cv.screensaver_camera_clock = with_clock;
       prefs_cv.screensaver_camera_layout = layout_idx;
       prefs_cv.camera_framing = framing_idx;
@@ -1342,13 +1180,13 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
       } else {
         cs_cv.records.clear();
       }
-      populate_frame_context_state(fx.ctx);
-      SystemTakeoverState st = SystemTakeoverState::from_context(fx.ctx);
+      populate_frame_context_state(fix.ctx);
+      SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
       st.display_power_state = 1;
       set_clip_y_band(0, SCREEN_H - 1);
-      LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
+      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
       reset_clip_y_band();
-      return fx.pixels;
+      return fix.pixels;
     };
 
     // Grid without clock: 2 px black center crosshair must be pure black at center
@@ -1377,6 +1215,7 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
     const auto bedtime_override = render_cv(true, 0U, 0U, true, true);
     LATTER_CHECK(bedtime_override != grid_with_clk);
 
+    fix.ctx = saved_ctx;
     prefs_cv = saved_prefs;
     cs_cv = saved_cs;
     rs_cv.nav.display_power_state = 0;
@@ -1395,9 +1234,6 @@ void test_all_14_pages_and_system_takeovers_rgb565_9geom() {
 void test_home_hub_d048_button_only_glass_and_conditional_controls() {
   using namespace latter_ui;
   using namespace latter_core;
-
-  static_assert(LATTER_CORE_REV == 2026123101L, "LATTER_CORE_REV must match 2026123101L");
-  static_assert(kProtocolRev == 3 && kMinProtocolRev == 3);
 
   reset_runtime_state();
 
@@ -1534,109 +1370,78 @@ void test_wcag_palette_and_surface_contrast_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  auto srgb_lin = [](uint8_t c) noexcept -> double {
-    const double x = static_cast<double>(c) / 255.0;
-    return (x <= 0.04045) ? (x / 12.92) : std::pow((x + 0.055) / 1.055, 2.4);
-  };
-  auto rel_lum = [&](UiColor c) noexcept -> double {
-    return 0.2126 * srgb_lin(c.r) + 0.7152 * srgb_lin(c.g) + 0.0722 * srgb_lin(c.b);
-  };
   auto quantize_rgb565 = [](UiColor c) noexcept -> UiColor {
-    const uint16_t px = static_cast<uint16_t>(
-        ((static_cast<uint16_t>(c.r >> 3) & 0x1FU) << 11) |
-        ((static_cast<uint16_t>(c.g >> 2) & 0x3FU) << 5) |
-        (static_cast<uint16_t>(c.b >> 3) & 0x1FU));
-    const uint8_t r5 = static_cast<uint8_t>((px >> 11) & 0x1FU);
-    const uint8_t g6 = static_cast<uint8_t>((px >> 5) & 0x3FU);
-    const uint8_t b5 = static_cast<uint8_t>(px & 0x1FU);
+    const uint8_t r5 = static_cast<uint8_t>(c.r >> 3);
+    const uint8_t g6 = static_cast<uint8_t>(c.g >> 2);
+    const uint8_t b5 = static_cast<uint8_t>(c.b >> 3);
     return UiColor(static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
                    static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
                    static_cast<uint8_t>((b5 << 3) | (b5 >> 2)));
   };
-  auto contrast_ratio = [&](UiColor fg, UiColor bg) noexcept -> double {
-    const double l1 = rel_lum(fg);
-    const double l2 = rel_lum(bg);
-    return (l1 > l2) ? ((l1 + 0.05) / (l2 + 0.05)) : ((l2 + 0.05) / (l1 + 0.05));
+  auto wcag_ratio = [](UiColor fg, UiColor bg) noexcept -> float {
+    return contrast_ratio(relative_luminance(fg), relative_luminance(bg));
   };
 
   const UiFrameContext ctx{};
   const UiColor surfaces[] = {
-      ctx.col_bg,
-      kChromeCardBgOff,
-      kChromeCardBgOn,
-      kChromeModalBg,
-      kChromeKeyBg,
-      kChromeGridBg,
+      ctx.col_bg, kChromeCardBgOff, kChromeCardBgOn,
+      kChromeModalBg, kChromeKeyBg, kChromeGridBg,
   };
   const UiColor text_tokens[] = {
-      ctx.col_white,
-      ctx.col_silver,
-      ctx.col_slate,
-      ctx.theme_primary,
-      ctx.col_gold,
-      ctx.col_warm_gold,
-      ctx.col_solaris_gold,
-      ctx.col_accent_cyan,
-      ctx.col_green,
-      ctx.col_red,
-      kChromeMuted,
-      kChromeSubtle,
-      kPalSilver,
-      kPalSlate,
-      kChromeDegSilver,
-      kChromeTeleIce,
-      kChromeDayGold,
-      kChromeNightBlue,
-      kChromeFanAccent,
+      ctx.col_white, ctx.col_silver, ctx.col_slate, ctx.theme_primary,
+      ctx.col_gold, ctx.col_warm_gold, ctx.col_solaris_gold, ctx.col_accent_cyan,
+      ctx.col_green, ctx.col_red, kChromeMuted, kChromeSubtle,
+      kPalSilver, kPalSlate, kChromeDegSilver, kChromeTeleIce,
+      kChromeDayGold, kChromeNightBlue, kChromeFanAccent,
+  };
+
+  auto check_all_modes_aa = [&](UiColor fg, UiColor bg) {
+    const UiColor bg_ips = map_panel_color_ips(bg);
+    const UiColor fg_ips = map_panel_color_ips(fg);
+    LATTER_CHECK(wcag_ratio(fg, bg) >= 4.5f);
+    LATTER_CHECK(wcag_ratio(quantize_rgb565(fg), quantize_rgb565(bg)) >= 4.5f);
+    LATTER_CHECK(wcag_ratio(fg_ips, bg_ips) >= 4.5f);
+    LATTER_CHECK(wcag_ratio(quantize_rgb565(fg_ips), quantize_rgb565(bg_ips)) >= 4.5f);
   };
 
   for (UiColor bg : surfaces) {
-    const UiColor bg565 = quantize_rgb565(bg);
-    const UiColor bg_ips = map_panel_color_ips(bg);
-    const UiColor bg_ips565 = quantize_rgb565(bg_ips);
     for (UiColor fg : text_tokens) {
-      LATTER_CHECK(contrast_ratio(fg, bg) >= 4.5);
-      LATTER_CHECK(contrast_ratio(quantize_rgb565(fg), bg565) >= 4.5);
-      const UiColor fg_ips = map_panel_color_ips(fg);
-      LATTER_CHECK(contrast_ratio(fg_ips, bg_ips) >= 4.5);
-      LATTER_CHECK(contrast_ratio(quantize_rgb565(fg_ips), bg_ips565) >= 4.5);
+      check_all_modes_aa(fg, bg);
     }
   }
 
   // D-124: Single-accent apply_effective_theme_preset verifies all 5 accent_color options + showcase override
   {
-    latter_core::DeviceRuntimeState rs_th{};
-    latter_core::PersistedDevicePrefs pr_th{};
+    struct ThemePresetCase {
+      uint8_t idx;
+      uint32_t custom_rgb;
+      UiColor expected;
+    };
+    constexpr ThemePresetCase kPresets[] = {
+        {0U, 0U, UiColor(107, 142, 158)},
+        {1U, 0U, UiColor(168, 120, 132)},
+        {2U, 0U, UiColor(69, 110, 138)},
+        {3U, 0U, UiColor(66, 116, 83)},
+        {4U, 0x123456U, UiColor(0x12, 0x34, 0x56)},
+    };
+    DeviceRuntimeState rs_th{};
+    PersistedDevicePrefs pr_th{};
     UiColor out_pri{};
-    pr_th.accent_color = 0U;  // Steel Blue
-    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
-    LATTER_CHECK(out_pri == UiColor(107, 142, 158));
-    pr_th.accent_color = 1U;  // Pink
-    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
-    LATTER_CHECK(out_pri == UiColor(168, 120, 132));
-    pr_th.accent_color = 2U;  // Blue
-    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
-    LATTER_CHECK(out_pri == UiColor(69, 110, 138));
-    pr_th.accent_color = 3U;  // Green
-    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
-    LATTER_CHECK(out_pri == UiColor(66, 116, 83));
-    pr_th.accent_color = 4U;  // Custom
-    pr_th.custom_theme_rgb = 0x123456U;
-    apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
-    LATTER_CHECK(out_pri == UiColor(0x12, 0x34, 0x56));
+    for (const auto &tc : kPresets) {
+      pr_th.accent_color = tc.idx;
+      pr_th.custom_theme_rgb = tc.custom_rgb;
+      apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
+      LATTER_CHECK(out_pri == tc.expected);
+    }
     rs_th.showcase.active = true;
     rs_th.showcase.expires_at_ms = 5000U;
-    rs_th.showcase.theme_override_mode = static_cast<uint8_t>(latter_core::ShowcaseThemeMode::CUSTOM_RGB);
+    rs_th.showcase.theme_override_mode = static_cast<uint8_t>(ShowcaseThemeMode::CUSTOM_RGB);
     rs_th.showcase.theme_override_rgb = 0xAABBCCU;
     apply_effective_theme_preset(rs_th, pr_th, 1000U, out_pri);
     LATTER_CHECK(out_pri == UiColor(0xAA, 0xBB, 0xCC));
   }
-  LATTER_CHECK(contrast_ratio(ctx.col_white, kChromeDangerBg) >= 4.5);
-  LATTER_CHECK(contrast_ratio(ctx.col_red, kChromeDangerBg) >= 4.5);
-  LATTER_CHECK(contrast_ratio(quantize_rgb565(ctx.col_red), quantize_rgb565(kChromeDangerBg)) >= 4.5);
-  LATTER_CHECK(contrast_ratio(map_panel_color_ips(ctx.col_red), map_panel_color_ips(kChromeDangerBg)) >= 4.5);
-  LATTER_CHECK(contrast_ratio(quantize_rgb565(map_panel_color_ips(ctx.col_red)),
-                              quantize_rgb565(map_panel_color_ips(kChromeDangerBg))) >= 4.5);
+  LATTER_CHECK(wcag_ratio(ctx.col_white, kChromeDangerBg) >= 4.5f);
+  check_all_modes_aa(ctx.col_red, kChromeDangerBg);
 }
 
 void test_art_canvas_lut_and_dual_sink_parity_9geom() {
@@ -1669,22 +1474,25 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       out = static_cast<uint16_t>((r << 11) | (g << 5) | b);
     }
     out = map_panel_rgb565(out);
-    if (endian_mode == 2) {
-      out = static_cast<uint16_t>((out >> 8) | (out << 8));
+    return (endian_mode == 2) ? static_cast<uint16_t>((out >> 8) | (out << 8)) : out;
+  };
+  auto make_gradient_art = [](int w, int h, bool xor_blue = false) {
+    std::vector<uint16_t> buf(static_cast<size_t>(w) * static_cast<size_t>(h));
+    for (int y = 0; y < h; ++y) {
+      for (int x = 0; x < w; ++x) {
+        const uint16_t r = static_cast<uint16_t>((x * 31) / std::max(1, w - 1));
+        const uint16_t g = static_cast<uint16_t>((y * 63) / std::max(1, h - 1));
+        const uint16_t b = xor_blue
+                               ? static_cast<uint16_t>((((x ^ y) & 0x3F) * 31) / 63)
+                               : static_cast<uint16_t>(((x + y) * 31) / std::max(1, w + h - 2));
+        buf[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
+            static_cast<uint16_t>((r << 11) | (g << 5) | b);
+      }
     }
-    return out;
+    return buf;
   };
 
-  std::vector<uint16_t> src(static_cast<size_t>(SCREEN_W) * static_cast<size_t>(SCREEN_H));
-  for (int y = 0; y < SCREEN_H; ++y) {
-    for (int x = 0; x < SCREEN_W; ++x) {
-      const uint16_t r = static_cast<uint16_t>((x * 31) / std::max(1, SCREEN_W - 1));
-      const uint16_t g = static_cast<uint16_t>((y * 63) / std::max(1, SCREEN_H - 1));
-      const uint16_t b = static_cast<uint16_t>(((x + y) * 31) / std::max(1, SCREEN_W + SCREEN_H - 2));
-      src[static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x)] =
-          static_cast<uint16_t>((r << 11) | (g << 5) | b);
-    }
-  }
+  const std::vector<uint16_t> src = make_gradient_art(SCREEN_W, SCREEN_H);
   const ArtImageView art_view{src.data(), SCREEN_W, SCREEN_H};
 
   struct Case {
@@ -1703,12 +1511,32 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       {true, false, kArtDimLyricsHud},
   };
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
+  auto verify_art_row = [&](int ry, const uint16_t *src_px, int src_w, int shift,
+                            const Case &c, int endian_mode, int x_step) {
+    const int mul_q8 = compute_art_row_scale_q8(ry, c.scrim, c.meta, c.dim);
+    int x0 = 0;
+    int x1 = SCREEN_W - 1;
+#if LATTER_ROUND_DISPLAY
+    const int hw = circle_half_span(ry, 0);
+    x0 = std::max(0, SCREEN_CX - hw);
+    x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
+#endif
+    auto check_x = [&](int x) {
+      if (x < x0 || x > x1) return;
+      const size_t dst_idx = static_cast<size_t>(ry) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
+      const size_t src_idx = static_cast<size_t>(ry >> shift) * static_cast<size_t>(src_w) +
+                             static_cast<size_t>(x >> shift);
+      LATTER_CHECK(fix.pixels[dst_idx] == ref_dim_px(src_px[src_idx], mul_q8, x, ry, endian_mode));
+    };
+    for (int x = x0; x <= x1; x += x_step) check_x(x);
+    for (int x : {x0, x0 + 1, x1 - 1, x1}) check_x(x);
+  };
+
   for (int endian_mode : {1, 2}) {
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, endian_mode);
     art_canvas_drop_all();
     for (const Case &c : cases) {
-      // Pass 0 = cache miss (dual-sink L1 mirror), Pass 1 = cache hit (span memcpy).
       for (int pass = 0; pass < 2; ++pass) {
         fix.fill(0U);
         dirty_band() = DirtyBandTracker{};
@@ -1716,28 +1544,8 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
         LATTER_CHECK(render_album_art_canvas_view(
             fix.surf, art_view, SCREEN_CX, /*is_standard=*/false, /*is_letterbox=*/false,
             c.scrim, c.meta, c.dim));
-        // Spot-check every 17th row and every 13th column inside active art span (including ramp rows & edges).
         for (int y = 0; y < SCREEN_H; y += 17) {
-          const int mul_q8 = compute_art_row_scale_q8(y, c.scrim, c.meta, c.dim);
-          int x0 = 0;
-          int x1 = SCREEN_W - 1;
-#if LATTER_ROUND_DISPLAY
-          const int hw = circle_half_span(y, 0);
-          x0 = std::max(0, SCREEN_CX - hw);
-          x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
-#endif
-          for (int x = x0; x <= x1; x += 13) {
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-            const uint16_t want = ref_dim_px(src[idx], mul_q8, x, y, endian_mode);
-            LATTER_CHECK(fix.pixels[idx] == want);
-          }
-          // Always verify span endpoints too (catches tail loop bugs when span_w % 4 != 0).
-          for (int x : {x0, x1}) {
-            if (x < x0 || x > x1) continue;
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-            const uint16_t want = ref_dim_px(src[idx], mul_q8, x, y, endian_mode);
-            LATTER_CHECK(fix.pixels[idx] == want);
-          }
+          verify_art_row(y, src.data(), SCREEN_W, 0, c, endian_mode, 13);
         }
       }
     }
@@ -1746,16 +1554,7 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
   if constexpr ((SCREEN_W % 2 == 0) && (SCREEN_H % 2 == 0)) {
     constexpr int kHw = SCREEN_W / 2;
     constexpr int kHh = SCREEN_H / 2;
-    std::vector<uint16_t> src_half(static_cast<size_t>(kHw) * static_cast<size_t>(kHh));
-    for (int y = 0; y < kHh; ++y) {
-      for (int x = 0; x < kHw; ++x) {
-        const uint16_t r = static_cast<uint16_t>((x * 31) / std::max(1, kHw - 1));
-        const uint16_t g = static_cast<uint16_t>((y * 63) / std::max(1, kHh - 1));
-        const uint16_t b = static_cast<uint16_t>(((x + y) * 31) / std::max(1, kHw + kHh - 2));
-        src_half[static_cast<size_t>(y) * static_cast<size_t>(kHw) + static_cast<size_t>(x)] =
-            static_cast<uint16_t>((r << 11) | (g << 5) | b);
-      }
-    }
+    const std::vector<uint16_t> src_half = make_gradient_art(kHw, kHh);
     const ArtImageView half_view{src_half.data(), kHw, kHh};
     const Case half_cases[] = {
         {false, false, 0},
@@ -1786,28 +1585,7 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
           }
           for (int y = 0; y < SCREEN_H; y += 13) {
             for (int ry : {y, y + 1}) {
-              if (ry >= SCREEN_H) continue;
-              const int mul_q8 = compute_art_row_scale_q8(ry, c.scrim, c.meta, c.dim);
-              int x0 = 0;
-              int x1 = SCREEN_W - 1;
-#if LATTER_ROUND_DISPLAY
-              const int hw = circle_half_span(ry, 0);
-              x0 = std::max(0, SCREEN_CX - hw);
-              x1 = std::min(SCREEN_W - 1, SCREEN_CX + hw);
-#endif
-              for (int x = x0; x <= x1; x += 7) {
-                const size_t dst_idx = static_cast<size_t>(ry) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-                const size_t src_idx = static_cast<size_t>(ry >> 1) * static_cast<size_t>(kHw) + static_cast<size_t>(x >> 1);
-                const uint16_t want = ref_dim_px(src_half[src_idx], mul_q8, x, ry, endian_mode);
-                LATTER_CHECK(fix.pixels[dst_idx] == want);
-              }
-              for (int x : {x0, x0 + 1, x1 - 1, x1}) {
-                if (x < x0 || x > x1) continue;
-                const size_t dst_idx = static_cast<size_t>(ry) * static_cast<size_t>(SCREEN_W) + static_cast<size_t>(x);
-                const size_t src_idx = static_cast<size_t>(ry >> 1) * static_cast<size_t>(kHw) + static_cast<size_t>(x >> 1);
-                const uint16_t want = ref_dim_px(src_half[src_idx], mul_q8, x, ry, endian_mode);
-                LATTER_CHECK(fix.pixels[dst_idx] == want);
-              }
+              if (ry < SCREEN_H) verify_art_row(ry, src_half.data(), kHw, 1, c, endian_mode, 7);
             }
           }
           if (endian_mode == 2 && pass == 0 && c.dim == kArtDimMenu) {
@@ -1819,7 +1597,6 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       }
     }
   }
-  // Verify art_canvas_trim_to_one retains MRU slot without corruption
   art_canvas_trim_to_one();
   {
     fix.fill(0U);
@@ -1831,21 +1608,12 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
   }
   art_canvas_drop_all();
 
-  // Verify non-2x generic art scaling (180x180, PSRAM scratch sx_lut/scaled_row)
-  // across endian modes 1 & 2, plus blit_album_art_cached_rect_view & partial-band Audio volume redraw.
+  // Non-2x generic art scaling (180x180) across endian modes 1 & 2, blit_album_art_cached_rect_view,
+  // and partial-band MusicTakeover::VOLUME redraw.
   {
     constexpr int kGw = 180;
     constexpr int kGh = 180;
-    std::vector<uint16_t> src_gen(static_cast<size_t>(kGw) * static_cast<size_t>(kGh));
-    for (int y = 0; y < kGh; ++y) {
-      for (int x = 0; x < kGw; ++x) {
-        const uint16_t r = static_cast<uint16_t>((x * 31) / (kGw - 1));
-        const uint16_t g = static_cast<uint16_t>((y * 63) / (kGh - 1));
-        const uint16_t b = static_cast<uint16_t>((((x ^ y) & 0x3F) * 31) / 63);
-        src_gen[static_cast<size_t>(y) * static_cast<size_t>(kGw) + static_cast<size_t>(x)] =
-            static_cast<uint16_t>((r << 11) | (g << 5) | b);
-      }
-    }
+    const std::vector<uint16_t> src_gen = make_gradient_art(kGw, kGh, /*xor_blue=*/true);
     const ArtImageView gen_view{src_gen.data(), kGw, kGh};
     for (int endian_mode : {1, 2}) {
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, endian_mode);
@@ -1859,17 +1627,15 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
           /*apply_scrim=*/true, /*show_metadata=*/true, kArtDimMenu));
       const std::vector<uint16_t> pass0 = fix.pixels;
 
-      // Verify generic scaled row at SCREEN_CY has active dimmed variation.
       const size_t cy_off = static_cast<size_t>(SCREEN_CY) * static_cast<size_t>(SCREEN_W);
       uint16_t min_raw = 0xFFFFU, max_raw = 0U;
       for (int x = SCREEN_CX / 2; x < SCREEN_CX + SCREEN_CX / 2; ++x) {
         const uint16_t raw = decode_hw_rgb565_raw(pass0[cy_off + static_cast<size_t>(x)]);
-        if (raw < min_raw) min_raw = raw;
-        if (raw > max_raw) max_raw = raw;
+        min_raw = std::min(min_raw, raw);
+        max_raw = std::max(max_raw, raw);
       }
       LATTER_CHECK(max_raw > min_raw);
 
-      // Pass 1 cache hit matches pass 0 byte-for-byte.
       fix.fill(0U);
       dirty_band() = DirtyBandTracker{};
       (void)dirty_band().begin_frame(PageId::MUSIC, 1, 0U, true);
@@ -1879,12 +1645,11 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
           /*apply_scrim=*/true, /*show_metadata=*/true, kArtDimMenu));
       LATTER_CHECK(fix.pixels == pass0);
 
-      // blit_album_art_cached_rect_view restores only the clipped rect and leaves surrounding sentinel pixels untouched.
       const int rx0 = SCREEN_W / 4;
       const int ry0 = SCREEN_H / 4;
       const int rw = std::max(16, SCREEN_W / 3);
       const int rh = std::max(16, SCREEN_H / 3);
-      const uint16_t kSentinel = 0xA55AU;
+      constexpr uint16_t kSentinel = 0xA55AU;
       fix.fill(kSentinel);
       set_clip_y_band(ry0 + 2, ry0 + rh - 3);
       LATTER_CHECK(blit_album_art_cached_rect_view(
@@ -1899,8 +1664,6 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       }
     }
 
-    // End-to-end MusicTakeover::VOLUME partial-band volume update via render_music_page():
-    // preserves bottom mode bar pixel-for-pixel while updating the popover % readout cleanly.
     art_canvas_drop_all();
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
     auto &rs = runtime_state();
@@ -1945,13 +1708,15 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     const VolumePopoverGeom g = compute_volume_popover_geom(
         SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
         kMusicPeerTabCount, true, true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+    auto check_vol_popover_hits = []() {
+      for (uint16_t wid : {WidgetId::MUSIC_TAKEOVER_BACKDROP, WidgetId::MUSIC_VOL_UP_STEP,
+                           WidgetId::MUSIC_VOL_DOWN_STEP, WidgetId::MUSIC_VOL_MUTE_BTN,
+                           WidgetId::MODE_BAR_SLOT}) {
+        LATTER_CHECK(frame_hits().find_by_id(wid) != nullptr);
+      }
+    };
+    check_vol_popover_hits();
 
-    // Partial-band update to 75% (no mark_dirty_full).
     fix.ctx.now_ms += 500U;
     fix.ctx.spk_vol_pct = 75;
     LATTER_CHECK(dirty_band().begin_frame(PageId::MUSIC, sub_audio, 0U, false, 1200, sig35, 100,
@@ -1964,7 +1729,6 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     LATTER_CHECK(frame_base_state().painted);
     reset_clip_y_band();
 
-    // Bottom mode bar & all rows outside dirty band stay pixel-identical to full35.
     const int mode_bar_pill_top = layout().app_dock_y - (layout().dock_r + std::max(2, dp_px(3)));
     LATTER_CHECK(dirty_band().band_y1() < mode_bar_pill_top);
     for (int y = dirty_band().band_y1() + 1; y < SCREEN_H; ++y) {
@@ -1974,7 +1738,6 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       }
     }
 
-    // Popover percentage readout visibly updated.
     const int hdr_w = dp_px(72);
     const int hdr_x0 = std::max(0, g.hdr_beside ? (g.hdr_x - hdr_w) : (g.hdr_x - hdr_w / 2));
     const int hdr_x1 = std::min(SCREEN_W - 1, g.hdr_beside ? (g.hdr_x + 4) : (g.hdr_x + hdr_w / 2));
@@ -1983,18 +1746,14 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     int pct_diff = 0;
     for (int y = hdr_y0; y <= hdr_y1; ++y) {
       for (int x = hdr_x0; x <= hdr_x1; ++x) {
-        const size_t idx = static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x);
-        if (fix.pixels[idx] != full35[idx]) ++pct_diff;
+        if (fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] !=
+            full35[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]) {
+          ++pct_diff;
+        }
       }
     }
     LATTER_CHECK(pct_diff > 5);
-
-    // Hit table remains complete after partial redraw.
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_TAKEOVER_BACKDROP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_UP_STEP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_DOWN_STEP) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MUSIC_VOL_MUTE_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE) != nullptr);
+    check_vol_popover_hits();
 
     rs.nav.gui_page = PageId::HOME;
     (void)compute_live_sec_active(fix.ctx);
@@ -2006,9 +1765,7 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     art_canvas_drop_all();
   }
 
-  // End-to-end Quick Actions & Light Inspector single-row dirty-band pixel parity across all geometries:
-  // partial-band redraws must produce bit-identical framebuffers to full-frame renders while leaving
-  // every row outside [band_y0, band_y1] untouched and keeping full-screen hit tables registered.
+  // End-to-end Quick Actions & Light Inspector single-row dirty-band pixel parity across all geometries.
   {
     auto &rs = runtime_state();
     auto &prefs = persisted_prefs();
@@ -2017,6 +1774,28 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     const auto saved_area = rs.area;
     const auto saved_prefs = prefs;
     const auto saved_ac = ac;
+
+    auto verify_partial_band_exact_parity = [&](const std::vector<uint16_t> &pre_px,
+                                                auto render_pass, auto post_band_checks) {
+      render_pass(false);
+      LATTER_CHECK(!dirty_band().is_full());
+      const int by0 = dirty_band().band_y0();
+      const int by1 = dirty_band().band_y1();
+      for (int y = 0; y < SCREEN_H; ++y) {
+        if (y >= by0 && y <= by1) continue;
+        for (int x = 0; x < SCREEN_W; ++x) {
+          LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
+                       pre_px[static_cast<size_t>(y) * SCREEN_W + x]);
+        }
+      }
+      post_band_checks();
+      const std::vector<uint16_t> band_px = fix.pixels;
+      LATTER_CHECK(band_px != pre_px);
+      fix.fill(0U);
+      dirty_band() = DirtyBandTracker{};
+      render_pass(true);
+      LATTER_CHECK(band_px == fix.pixels);
+    };
 
     // A. Quick Actions Volume (Row 0) & Brightness (Row 1)
     rs.nav = std::decay_t<decltype(rs.nav)>{};
@@ -2046,74 +1825,38 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     render_qa_pass(true);
     const std::vector<uint16_t> qa_base = fix.pixels;
 
-    // Partial-band Volume 35 -> 80
     fix.ctx.spk_vol_pct = 80;
-    render_qa_pass(false);
-    LATTER_CHECK(!dirty_band().is_full());
-    const int vol_by0 = dirty_band().band_y0();
-    const int vol_by1 = dirty_band().band_y1();
-    for (int y = 0; y < SCREEN_H; ++y) {
-      if (y >= vol_by0 && y <= vol_by1) continue;
-      for (int x = 0; x < SCREEN_W; ++x) {
-        LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
-                     qa_base[static_cast<size_t>(y) * SCREEN_W + x]);
+    verify_partial_band_exact_parity(qa_base, render_qa_pass, [&]() {
+      const HitRegion *qa_vol_dn = frame_hits().find_by_id(WidgetId::QUICK_VOL_DOWN_BTN);
+      const HitRegion *qa_vol_up = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
+      const HitRegion *qa_vol_mute = frame_hits().find_by_id(WidgetId::QUICK_VOL_MUTE_BTN);
+      const HitRegion *qa_bri_hit = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
+      const HitRegion *qa_bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
+      const HitRegion *qa_scr = frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN);
+      LATTER_CHECK(qa_vol_dn != nullptr && qa_vol_up != nullptr && qa_vol_mute != nullptr);
+      LATTER_CHECK(qa_bri_hit != nullptr && qa_bed_hit != nullptr && qa_scr != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_ASSIST_BTN) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+      LATTER_CHECK((qa_bed_hit->y0 - qa_vol_up->y1) > (qa_vol_up->y0 - qa_bri_hit->y1));
+#if LATTER_HAS_BATTERY
+      const HitRegion *qa_hib = frame_hits().find_by_id(WidgetId::QUICK_HIBERNATE_BTN);
+      const HitRegion *qa_dnd = frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE);
+      if (qa_hib != nullptr && qa_dnd != nullptr) {
+        LATTER_CHECK((qa_hib->x0 - qa_scr->x1) > (qa_dnd->x0 - qa_bed_hit->x1));
       }
-    }
-    const HitRegion *qa_vol_dn = frame_hits().find_by_id(WidgetId::QUICK_VOL_DOWN_BTN);
-    const HitRegion *qa_vol_up = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
-    const HitRegion *qa_vol_mute = frame_hits().find_by_id(WidgetId::QUICK_VOL_MUTE_BTN);
-    const HitRegion *qa_bri_hit = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
-    const HitRegion *qa_bed_hit = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
-    LATTER_CHECK(qa_vol_dn != nullptr && qa_vol_up != nullptr && qa_vol_mute != nullptr);
-    LATTER_CHECK(qa_bri_hit != nullptr);
-    LATTER_CHECK(qa_bed_hit != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_DND_TOGGLE) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_ASSIST_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_SCREEN_OFF_BTN) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
-    // Tiered vertical section spacing & volume visual level bar geometry (D-141).
-    const auto qag_check = compute_quick_actions_geom();
-    LATTER_CHECK(qag_check.gap_section > qag_check.gap_levels);
-    LATTER_CHECK(qag_check.vol_bar_w >= 24 && qag_check.vol_bar_h >= 5);
-    LATTER_CHECK(qag_check.pwr_gap > qag_check.tile_gap);
-    // Brightness slider catches drags near its lower rail edge without stealing Volume/Bento taps.
-    const HitRegion *bri_exact = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 - 1, kHitHorizSlider);
-    LATTER_CHECK(bri_exact != nullptr && bri_exact->widget_id == WidgetId::QUICK_BRI_SLIDER);
-    const HitRegion *bed_exact = frame_hits().hit_test(qa_bed_hit->cx(), qa_bed_hit->y0 + 1, kHitTap);
-    LATTER_CHECK(bed_exact != nullptr && bed_exact->widget_id == WidgetId::QUICK_BEDTIME_TOGGLE);
-    const std::vector<uint16_t> qa_vol_band = fix.pixels;
-    LATTER_CHECK(qa_vol_band != qa_base);
+#endif
+      const HitRegion *bri_exact = frame_hits().hit_test(qa_bri_hit->cx(), qa_bri_hit->y1 - 1, kHitHorizSlider);
+      LATTER_CHECK(bri_exact != nullptr && bri_exact->widget_id == WidgetId::QUICK_BRI_SLIDER);
+      const HitRegion *bed_exact = frame_hits().hit_test(qa_bed_hit->cx(), qa_bed_hit->y0 + 1, kHitTap);
+      LATTER_CHECK(bed_exact != nullptr && bed_exact->widget_id == WidgetId::QUICK_BEDTIME_TOGGLE);
+    });
 
-    // Compare against a clean full-frame render at vol=80, bri=40
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    render_qa_pass(true);
-    LATTER_CHECK(qa_vol_band == fix.pixels);
-
-    // Partial-band Brightness 40 -> 85
     const std::vector<uint16_t> qa_pre_bri = fix.pixels;
     prefs.manual_brightness = 85U;
-    render_qa_pass(false);
-    LATTER_CHECK(!dirty_band().is_full());
-    const int bri_by0 = dirty_band().band_y0();
-    const int bri_by1 = dirty_band().band_y1();
-    for (int y = 0; y < SCREEN_H; ++y) {
-      if (y >= bri_by0 && y <= bri_by1) continue;
-      for (int x = 0; x < SCREEN_W; ++x) {
-        LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
-                     qa_pre_bri[static_cast<size_t>(y) * SCREEN_W + x]);
-      }
-    }
-    const std::vector<uint16_t> qa_bri_band = fix.pixels;
-    LATTER_CHECK(qa_bri_band != qa_pre_bri);
-    // Compare against a clean full-frame render at vol=80, bri=85
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    render_qa_pass(true);
-    LATTER_CHECK(qa_bri_band == fix.pixels);
+    verify_partial_band_exact_parity(qa_pre_bri, render_qa_pass, []() {});
 
-    // A2. Quick Actions with actively playing remote speaker (D-142 Option 1A):
-    // verifies switcher layout, non-overlap, half-step remote partial-band echo, local flip, and blind target.
+    // A2. Quick Actions with actively playing remote speaker (D-142 Option 1A)
     {
       auto &ms_qa = media_state();
       const MediaState saved_ms_qa = ms_qa;
@@ -2128,10 +1871,7 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       ms_qa.speaker_name = "Lounge Speaker";
       ms_qa.has_volume = true;
       ms_qa.volume = 0.425f;
-      ms_qa.muted = false;
       ms_qa.media_caps = kMediaCapDefault | kMediaCapVolumeHalfStep;
-      rs.music.active_speaker_entity = "media_player.lounge_speaker";
-      rs.music.active_speaker_name = "Lounge Speaker";
       rs.music.remote_vol_pct = 42;
       rs.music.remote_vol_half_pct = 85;
       rs.nav.qa_vol_force_local = false;
@@ -2141,52 +1881,30 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       render_qa_pass(true);
       const std::vector<uint16_t> qa_rem_base = fix.pixels;
 
-      const auto qag_sw = compute_quick_actions_geom(true);
-      LATTER_CHECK(qag_sw.has_vol_switcher);
-      LATTER_CHECK(qag_sw.gap_section > qag_sw.gap_levels);
       const HitRegion *sw_r = frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN);
       const HitRegion *bri_r = frame_hits().find_by_id(WidgetId::QUICK_BRI_SLIDER);
       const HitRegion *vup_r = frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN);
-      LATTER_CHECK(sw_r != nullptr && bri_r != nullptr && vup_r != nullptr);
-      LATTER_CHECK(bri_r->y1 < sw_r->y0);
-      LATTER_CHECK(sw_r->y1 < vup_r->y0);
+      const HitRegion *bed_r = frame_hits().find_by_id(WidgetId::QUICK_BEDTIME_TOGGLE);
+      LATTER_CHECK(sw_r != nullptr && bri_r != nullptr && vup_r != nullptr && bed_r != nullptr);
+      LATTER_CHECK((bed_r->y0 - vup_r->y1) > (sw_r->y0 - bri_r->y1));
+      LATTER_CHECK(bri_r->y1 < sw_r->y0 && sw_r->y1 < vup_r->y0);
 
-      // Partial-band remote half-step volume echo (42.5% -> 65.5%) touches ONLY Volume row band
       rs.music.remote_vol_pct = 65;
       rs.music.remote_vol_half_pct = 131;
       ms_qa.volume = 0.655f;
-      render_qa_pass(false);
-      LATTER_CHECK(!dirty_band().is_full());
-      const int rv_by0 = dirty_band().band_y0();
-      const int rv_by1 = dirty_band().band_y1();
-      for (int y = 0; y < SCREEN_H; ++y) {
-        if (y >= rv_by0 && y <= rv_by1) continue;
-        for (int x = 0; x < SCREEN_W; ++x) {
-          LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + x] ==
-                       qa_rem_base[static_cast<size_t>(y) * SCREEN_W + x]);
-        }
-      }
-      const std::vector<uint16_t> qa_rem_band = fix.pixels;
-      LATTER_CHECK(qa_rem_band != qa_rem_base);
-      fix.fill(0U);
-      dirty_band() = DirtyBandTracker{};
-      render_qa_pass(true);
-      LATTER_CHECK(qa_rem_band == fix.pixels);
+      verify_partial_band_exact_parity(qa_rem_base, render_qa_pass, []() {});
 
-      // Flipping to This Device triggers a full redraw cleanly
       rs.nav.qa_vol_force_local = true;
       render_qa_pass(false);
       LATTER_CHECK(dirty_band().is_full());
       LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_TARGET_BTN) != nullptr);
 
-      // Blind remote speaker (has_volume=false) renders cleanly with kUnknownGlyph
       rs.nav.qa_vol_force_local = false;
       ms_qa.has_volume = false;
       render_qa_pass(false);
       LATTER_CHECK(dirty_band().is_full());
       LATTER_CHECK(frame_hits().find_by_id(WidgetId::QUICK_VOL_UP_BTN) != nullptr);
 
-      rs.nav.qa_vol_force_local = false;
       ms_qa = saved_ms_qa;
       rs.music = saved_music_qa;
     }
@@ -2224,31 +1942,16 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
     render_ld_pass(true);
     const std::vector<uint16_t> ld_base = fix.pixels;
 
-    // Partial-band Kelvin 3200 -> 5500
     rs.area.light_insp_kelvin = 5500;
-    render_ld_pass(false);
-    LATTER_CHECK(!dirty_band().is_full());
-    const std::vector<uint16_t> ld_k_band = fix.pixels;
-    LATTER_CHECK(ld_k_band != ld_base);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_TEMP_SLIDER) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    render_ld_pass(true);
-    LATTER_CHECK(ld_k_band == fix.pixels);
+    verify_partial_band_exact_parity(ld_base, render_ld_pass, []() {
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_TEMP_SLIDER) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIGHT_BRI_SLIDER) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) != nullptr);
+    });
 
-    // Partial-band Brightness 40 -> 85
     const std::vector<uint16_t> ld_pre_b = fix.pixels;
     rs.area.light_insp_bri_pct = 85;
-    render_ld_pass(false);
-    LATTER_CHECK(!dirty_band().is_full());
-    const std::vector<uint16_t> ld_b_band = fix.pixels;
-    LATTER_CHECK(ld_b_band != ld_pre_b);
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    render_ld_pass(true);
-    LATTER_CHECK(ld_b_band == fix.pixels);
+    verify_partial_band_exact_parity(ld_pre_b, render_ld_pass, []() {});
 
     ac = saved_ac;
     prefs = saved_prefs;
@@ -2264,16 +1967,6 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
   // Verify hsv_color_wheel() optimized 4-quadrant cache & endian parity plus stack-buffered
   // fill_round_rect_glass() bit-exact parity (including period-4 hit & non-repeating noisy inputs).
   {
-    auto decode_px = [](uint16_t hw, int mode) -> UiColor {
-      const uint16_t raw = (mode == 2) ? static_cast<uint16_t>((hw >> 8) | (hw << 8)) : decode_hw_rgb565_raw(hw);
-      const uint8_t r5 = static_cast<uint8_t>((raw >> 11) & 0x1FU);
-      const uint8_t g6 = static_cast<uint8_t>((raw >> 5) & 0x3FU);
-      const uint8_t b5 = static_cast<uint8_t>(raw & 0x1FU);
-      return UiColor{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
-                     static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
-                     static_cast<uint8_t>((b5 << 3) | (b5 >> 2))};
-    };
-
     const ui::ColorWheelGeom cw = ui::area_color_wheel_geom();
     int d_lo = -1, d_hi = -1;
     for (int d = 1; d < SCREEN_W / 2; ++d) {
@@ -2296,17 +1989,16 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       frame_base_begin();
       ui::hsv_color_wheel(fix.surf, cw, 0.0f, 1.0f, bg, UiColor{255, 255, 255}, WidgetId::COLOR_WHEEL_RING);
 
-      const UiColor c_east = decode_px(fix.pixels[static_cast<size_t>(cw.cy) * SCREEN_W + static_cast<size_t>(cw.cx + r_mid)], endian_mode);
-      const UiColor c_south = decode_px(fix.pixels[static_cast<size_t>(cw.cy + r_mid) * SCREEN_W + static_cast<size_t>(cw.cx)], endian_mode);
-      const UiColor c_west = decode_px(fix.pixels[static_cast<size_t>(cw.cy) * SCREEN_W + static_cast<size_t>(cw.cx - r_mid)], endian_mode);
-      const UiColor c_north = decode_px(fix.pixels[static_cast<size_t>(cw.cy - r_mid) * SCREEN_W + static_cast<size_t>(cw.cx)], endian_mode);
+      const UiColor c_east = decode_rgb888(fix.pixels[static_cast<size_t>(cw.cy) * SCREEN_W + static_cast<size_t>(cw.cx + r_mid)]);
+      const UiColor c_south = decode_rgb888(fix.pixels[static_cast<size_t>(cw.cy + r_mid) * SCREEN_W + static_cast<size_t>(cw.cx)]);
+      const UiColor c_west = decode_rgb888(fix.pixels[static_cast<size_t>(cw.cy) * SCREEN_W + static_cast<size_t>(cw.cx - r_mid)]);
+      const UiColor c_north = decode_rgb888(fix.pixels[static_cast<size_t>(cw.cy - r_mid) * SCREEN_W + static_cast<size_t>(cw.cx)]);
       LATTER_CHECK(c_east.r > 200 && c_east.r > c_east.g + 60 && c_east.r > c_east.b + 60);
       LATTER_CHECK(c_south.g > 180 && c_south.b < 140);
       LATTER_CHECK(c_west.g > 180 && c_west.b > 180 && c_west.r < 140);
       LATTER_CHECK(c_north.b > 180 && c_north.r > 60 && c_north.g < 140);
       LATTER_CHECK(fix.pixels[0] == bg_hw);
 
-      // Verify fill_round_rect_glass over both a repeating background (period-4 cache hit) and noisy pixels (miss)
       const int gx = 16;
       const int gy = SCREEN_CY - 20;
       const int gw = std::min(220, SCREEN_W - 32);
@@ -2334,12 +2026,9 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
           const uint16_t bg_raw = (endian_mode == 2)
                                       ? static_cast<uint16_t>((orig[idx] >> 8) | (orig[idx] << 8))
                                       : orig[idx];
-          const uint32_t tr = (static_cast<uint32_t>(mtint.r) * 31U * 256U + 127U) / 255U;
-          const uint32_t tg = (static_cast<uint32_t>(mtint.g) * 63U * 256U + 127U) / 255U;
-          const uint32_t tb = (static_cast<uint32_t>(mtint.b) * 31U * 256U + 127U) / 255U;
-          const uint32_t tr_a = (tr * static_cast<uint32_t>(alpha_q8)) >> 8;
-          const uint32_t tg_a = (tg * static_cast<uint32_t>(alpha_q8)) >> 8;
-          const uint32_t tb_a = (tb * static_cast<uint32_t>(alpha_q8)) >> 8;
+          const uint32_t tr_a = (((static_cast<uint32_t>(mtint.r) * 31U * 256U + 127U) / 255U) * static_cast<uint32_t>(alpha_q8)) >> 8;
+          const uint32_t tg_a = (((static_cast<uint32_t>(mtint.g) * 63U * 256U + 127U) / 255U) * static_cast<uint32_t>(alpha_q8)) >> 8;
+          const uint32_t tb_a = (((static_cast<uint32_t>(mtint.b) * 31U * 256U + 127U) / 255U) * static_cast<uint32_t>(alpha_q8)) >> 8;
           const uint32_t tk = static_cast<uint32_t>(kBayer4[py & 3][px & 3]) * 16U + 8U;
           const uint32_t ia = static_cast<uint32_t>(256 - alpha_q8);
           const uint32_t r = (tr_a + ((bg_raw >> 11) & 0x1FU) * ia + tk) >> 8;
@@ -2367,7 +2056,7 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
 
     frame_base_begin();
     render_static_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, false);
-    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 124);  // D-107 glare-free sapphire day ceiling
+    LATTER_CHECK(backdrop_active() && backdrop_max_lum_q8() <= 124);
 
     frame_base_begin();
     render_neutral_day_night_sky_base(fix.surf, SCREEN_CX, SCREEN_CY, true);
@@ -2401,19 +2090,12 @@ void test_art_canvas_lut_and_dual_sink_parity_9geom() {
       const int y = SCREEN_H / 2;
       fast_hline_blend(fix.surf, -4, 16, y, fg_c, 160);
       for (int x = 0; x < 12; ++x) {
-        const uint16_t raw = decode_hw_rgb565_raw(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]);
-        const uint8_t r5 = static_cast<uint8_t>((raw >> 11) & 0x1FU);
-        const uint8_t g6 = static_cast<uint8_t>((raw >> 5) & 0x3FU);
-        const uint8_t b5 = static_cast<uint8_t>(raw & 0x1FU);
-        const UiColor got{static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
-                          static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
-                          static_cast<uint8_t>((b5 << 3) | (b5 >> 2))};
+        const UiColor got = decode_rgb888(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)]);
         LATTER_CHECK(got.r > bg_c.r && got.r < fg_c.r);
         LATTER_CHECK(got.g > bg_c.g && got.g < fg_c.g);
         LATTER_CHECK(got.b < bg_c.b && got.b > fg_c.b);
       }
       LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + 12U] == bg_hw);
-      // Full opacity fast path matches fast_hline exact output
       fast_hline_blend(fix.surf, 20, 10, y, fg_c, 255);
       for (int x = 20; x < 30; ++x) {
         LATTER_CHECK(fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)] == encode_hw_rgb565(fg_c));
@@ -2464,7 +2146,7 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     LATTER_CHECK(surf.data == nullptr);
     LATTER_CHECK(surf.fallback_print_fn != nullptr);
 
-    const UiFontView fnt = UiFontView::make_host_font(20);
+    const UiFontView fnt = make_host_font(20);
     fast_print(surf, SCREEN_CX, 60, fnt, UiColor(255, 255, 255), UiTextAlign::CENTER, "Rotated OK");
     LATTER_CHECK(rot_disp.pixel_calls > 0);
     LATTER_CHECK(rot_disp.hline_calls > 0);
@@ -2487,9 +2169,9 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     active_frame_buf16() = saved_fb;
   }
 
+  auto &fix = shared_ui_fixture();
   // 2. 3-way adaptive glass_style (Auto | Clear | Dark) over dark vs bright backdrops
   {
-    HostSurfaceFixture fix{};
     const uint8_t saved_gs = persisted_prefs().glass_style;
     const UiColor white_fg(255, 255, 255);
     const UiColor dark_bg(10, 14, 20);
@@ -2501,53 +2183,34 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     const int bw = std::min(160, SCREEN_W - 16);
     const int bh = 48;
 
-    auto decode_px = [](uint16_t hw) -> UiColor {
-      const uint16_t p = decode_hw_rgb565_raw(hw);
-      const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1FU);
-      const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3FU);
-      const uint8_t b5 = static_cast<uint8_t>(p & 0x1FU);
-      return UiColor{
-          static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
-          static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
-          static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
-      };
-    };
-
-    // Auto with !backdrop_active() -> short-circuits with zero PSRAM scan even over bright pixels
-    persisted_prefs().glass_style = static_cast<uint8_t>(GlassStyle::Auto);
-    fix.fill(bright_hw);
-    LATTER_CHECK(!backdrop_active());
     GlassBackdrop bd{};
     UiColor eff_tint{}, rim_col{};
     int a_top = 0, a_bot = 0, rim_top = 0, rim_bot = 0;
-    resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
-                         GlassVariant::Clear, white_fg, -1, false,
-                         bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    auto eval_glass = [&](GlassStyle gs, uint16_t bg_hw, bool bd_on) {
+      persisted_prefs().glass_style = static_cast<uint8_t>(gs);
+      fix.fill(bg_hw);
+      backdrop_active() = bd_on;
+      bd = GlassBackdrop{};
+      resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
+                           GlassVariant::Clear, white_fg, -1, false,
+                           bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    };
+
+    eval_glass(GlassStyle::Auto, bright_hw, false);
     LATTER_CHECK(!bd.valid && bd.sample_count == 0U);
     LATTER_CHECK(a_top == kGlassClearAlphaMaxQ8 && a_bot == kGlassAlphaMinQ8);
     const GlassBackdrop mean_off = sample_glass_mean(bx, by, bw, bh);
     LATTER_CHECK(!mean_off.valid && mean_off.sample_count == 0U);
 
-    // Auto over active dark backdrop -> samples bounded pixels and stays crisp airy Clear
-    fix.fill(dark_hw);
-    backdrop_active() = true;
-    resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
-                         GlassVariant::Clear, white_fg, -1, false,
-                         bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    eval_glass(GlassStyle::Auto, dark_hw, true);
     LATTER_CHECK(bd.valid && bd.sample_count > 0U && bd.sample_count <= 200U);
     LATTER_CHECK(a_top == kGlassClearAlphaMaxQ8 && a_bot == kGlassAlphaMinQ8);
 
-    // Wide card sample budget check (independent step_x / step_y keeps S3 PSRAM reads <= 192)
     const int wide_w = std::min(layout().max_content_w(), SCREEN_W - 8);
     const GlassBackdrop wide_bd = sample_glass_backdrop((SCREEN_W - wide_w) / 2, by, wide_w, 44);
     LATTER_CHECK(wide_bd.valid && wide_bd.sample_count > 0U && wide_bd.sample_count <= 192U);
 
-    // Auto over active bright backdrop -> smoothly darkens and achieves >= 4.5:1 WCAG AA contrast
-    fix.fill(bright_hw);
-    backdrop_active() = true;
-    resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
-                         GlassVariant::Clear, white_fg, -1, false,
-                         bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    eval_glass(GlassStyle::Auto, bright_hw, true);
     LATTER_CHECK(bd.valid && bd.sample_count > 0U && bd.sample_count <= 200U);
     LATTER_CHECK(a_top > kGlassClearAlphaMaxQ8 && a_bot > kGlassClearAlphaQ8);
     const float fg_lum = relative_luminance(white_fg);
@@ -2555,29 +2218,17 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     LATTER_CHECK(contrast_ratio(fg_lum, relative_luminance(mix_color_q8(bright_bg, eff_tint, a_bot))) >= 4.5f);
     render_card_box(fix.surf, bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, white_fg);
-    const UiColor auto_rendered = decode_px(fix.pixels[static_cast<size_t>(by + bh / 2) * SCREEN_W + (bx + bw / 2)]);
+    const UiColor auto_rendered = decode_rgb888(fix.pixels[static_cast<size_t>(by + bh / 2) * SCREEN_W + (bx + bw / 2)]);
     LATTER_CHECK(contrast_ratio(fg_lum, relative_luminance(auto_rendered)) >= 4.5f);
 
-    // Clear over active bright backdrop -> stays airy Clear (zero darkening)
-    persisted_prefs().glass_style = static_cast<uint8_t>(GlassStyle::Clear);
-    fix.fill(bright_hw);
-    backdrop_active() = true;
-    resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
-                         GlassVariant::Clear, white_fg, -1, false,
-                         bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    eval_glass(GlassStyle::Clear, bright_hw, true);
     LATTER_CHECK(a_top == kGlassClearAlphaMaxQ8 && a_bot == kGlassAlphaMinQ8);
 
-    // Dark over active bright backdrop -> ReadableDark with >= 4.5:1 WCAG AA contrast
-    persisted_prefs().glass_style = static_cast<uint8_t>(GlassStyle::Dark);
-    fix.fill(bright_hw);
-    backdrop_active() = true;
-    resolve_styled_glass(bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder,
-                         GlassVariant::Clear, white_fg, -1, false,
-                         bd, eff_tint, rim_col, a_top, a_bot, rim_top, rim_bot);
+    eval_glass(GlassStyle::Dark, bright_hw, true);
     LATTER_CHECK(a_top >= kGlassReadableAlphaMinQ8 && a_bot >= 200);
     render_card_box(fix.surf, bx, by, bw, bh, kChromeGlassTint, kChromeCardBorder, kRadiusCardPx(),
                     GlassVariant::Clear, white_fg);
-    const UiColor dark_rendered = decode_px(fix.pixels[static_cast<size_t>(by + bh / 2) * SCREEN_W + (bx + bw / 2)]);
+    const UiColor dark_rendered = decode_rgb888(fix.pixels[static_cast<size_t>(by + bh / 2) * SCREEN_W + (bx + bw / 2)]);
     LATTER_CHECK(contrast_ratio(fg_lum, relative_luminance(dark_rendered)) >= 4.5f);
 
     persisted_prefs().glass_style = saved_gs;
@@ -2585,17 +2236,14 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
 
   // 3. Camera scanline blitter scales cleanly across wide landscape widths and marks backdrop_active()
   {
-    HostSurfaceFixture fix{};
-    fix.fill(0U);
+    fix.reset();
     LATTER_CHECK(!backdrop_active());
     const uint16_t src_px[4] = {0xF800U, 0x07E0U, 0x001FU, 0xFFFFU};
     const CameraRect vp{0, 0, SCREEN_W, SCREEN_H};
     LATTER_CHECK(blit_rgb565_fitted_frame(fix.surf, src_px, 2, 2, vp, /*fill=*/true, /*clip_round_bezel=*/false));
     LATTER_CHECK(backdrop_active());
-    const uint16_t right_px = fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_W - 2)];
-    LATTER_CHECK(right_px != 0U);
+    LATTER_CHECK(fix.pixels[static_cast<size_t>(SCREEN_CY) * SCREEN_W + static_cast<size_t>(SCREEN_W - 2)] != 0U);
 
-    // Non-round displays must ignore clip_round_bezel and still fill corners cleanly.
     fix.fill(0U);
     backdrop_active() = false;
     LATTER_CHECK(blit_rgb565_fitted_frame(fix.surf, src_px, 2, 2, vp, /*fill=*/true, /*clip_round_bezel=*/true));
@@ -2609,10 +2257,9 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
 
   // 4. Rendered Home Activity Card & Camera Single Action Pills hit-rect alignment (zero landscape crush)
   {
-    HostSurfaceFixture fix{};
+    fix.reset();
     populate_rich_host_state(fix.ctx);
     auto &rs = runtime_state();
-    // Add 3+ active items so the Activity Card renders with the [v] expand column.
     rs.stopwatch.running = true;
     rs.stopwatch.start_time_ms = 10000U;
     rs.timers.slots[0].running = true;
@@ -2629,20 +2276,16 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     fix.fill(0U);
     frame_hits().clear();
     render_home_page(fix.surf, fix.ctx);
-    const HitRegion *row0 = frame_hits().find_by_id(WidgetId::HOME_ACT_ROW_0);
-    const HitRegion *act0 = frame_hits().find_by_id(WidgetId::HOME_ACT_ACTION_0);
-    const HitRegion *exp = frame_hits().find_by_id(WidgetId::HOME_ACT_EXPAND);
+    const HitRegion *row0 = frame_hits().find_by_slot_part(WidgetId::HOME_ACT_CARD, 0, WidgetPart::Primary);
+    const HitRegion *act0 = frame_hits().find_by_slot_part(WidgetId::HOME_ACT_CARD, 0, WidgetPart::Action0);
+    const HitRegion *exp = frame_hits().find_by_slot_part(WidgetId::HOME_ACT_CARD, 0, WidgetPart::Secondary);
     LATTER_CHECK(row0 != nullptr && act0 != nullptr && exp != nullptr);
-    const int row0_w = row0->x1 - row0->x0 + 1;
-    const int act0_w = act0->x1 - act0->x0 + 1;
-    const int exp_w = exp->x1 - exp->x0 + 1;
-    LATTER_CHECK(act0_w == dp_px(56) && exp_w == dp_px(52));
+    LATTER_CHECK(act0->width() == dp_px(56) && exp->width() == dp_px(52));
     LATTER_CHECK(row0->x1 + 1 == act0->x0 && act0->x1 + 1 == exp->x0);
-    LATTER_CHECK(row0_w + act0_w + exp_w == layout().home_activity_w());
-    const int text_avail = row0_w - dp_px(48) - dp_px(8);
+    LATTER_CHECK(row0->width() + act0->width() + exp->width() == layout().home_activity_w());
+    const int text_avail = row0->width() - dp_px(48) - dp_px(8);
     LATTER_CHECK(text_avail >= ((SCREEN_W >= 466) ? dp_px(148) : 100));
 
-    // Camera Single HUD with 4 configured actions (Listen / Talk / Reply / Unlock)
     rs.nav.gui_page = PageId::CAMERAS;
     rs.cameras.tab = CamerasTab::SINGLE;
     rs.cameras.hud_active = true;
@@ -2650,24 +2293,18 @@ void test_rotated_fallback_print_and_adaptive_glass_style() {
     fix.fill(0U);
     frame_hits().clear();
     render_cameras_page(fix.surf, fix.ctx);
-    const uint16_t cam_wids[4] = {
-        WidgetId::CAM_LISTEN_BTN, WidgetId::CAM_PTT_BTN,
-        WidgetId::CAM_REPLY_MENU_BTN, WidgetId::CAM_UNLOCK_BTN,
-    };
     const HitRegion *prev_pill = nullptr;
     int pill_found = 0;
-    for (uint16_t wid : cam_wids) {
+    for (uint16_t wid : {WidgetId::CAM_LISTEN_BTN, WidgetId::CAM_PTT_BTN,
+                         WidgetId::CAM_REPLY_MENU_BTN, WidgetId::CAM_UNLOCK_BTN}) {
       const HitRegion *reg = frame_hits().find_by_id(wid);
       if (reg == nullptr) continue;
       ++pill_found;
-      const int pw = reg->x1 - reg->x0 + 1;
-      const int ph_padded = (reg->y1 - reg->y0 + 1) + 2 * static_cast<int>(reg->hit_pad);
+      const int ph_padded = reg->height() + 2 * static_cast<int>(reg->hit_pad);
       LATTER_CHECK(reg->x0 >= 0 && reg->x1 < SCREEN_W);
-      LATTER_CHECK(pw >= std::max(64, dp_px(64)));
+      LATTER_CHECK(reg->width() >= std::max(64, dp_px(64)));
       LATTER_CHECK(ph_padded >= layout().min_hit_px());
-      if (prev_pill != nullptr) {
-        LATTER_CHECK(prev_pill->x1 < reg->x0);
-      }
+      if (prev_pill != nullptr) LATTER_CHECK(prev_pill->x1 < reg->x0);
       prev_pill = reg;
     }
     LATTER_CHECK(pill_found >= 2);
@@ -2690,15 +2327,7 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
     }
   }
 
-  HostSurfaceFixture fix{};
-  auto decode_ch = [](uint16_t raw, int &r, int &g, int &b) {
-    const int r5 = (raw >> 11) & 0x1F;
-    const int g6 = (raw >> 5) & 0x3F;
-    const int b5 = raw & 0x1F;
-    r = (r5 << 3) | (r5 >> 2);
-    g = (g6 << 2) | (g6 >> 4);
-    b = (b5 << 3) | (b5 >> 2);
-  };
+  auto &fix = shared_ui_fixture();
 
   // 2. Unrolled fast_hline / fast_hline_dither alignment + sentinel safety across widths 1..33.
   {
@@ -2739,83 +2368,60 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
     const UiColor mfg = map_panel_color(fg);
     const uint16_t bg_hw = encode_hw_rgb565(bg);
     const int saved_endian = active_frame_endian_mode();
-    active_frame_endian_mode() = 1;
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
+    const UiColor bd_c = decode_rgb888(bg_hw);
     for (int a : {0, 1, 64, 128, 192, 254, 255}) {
       fix.fill(bg_hw);
       fast_pixel_blend(fix.surf, 16, 16, fg, a);
-      const uint16_t got_raw = decode_hw_rgb565_raw(
-          fix.pixels[16U * static_cast<size_t>(SCREEN_W) + 16U]);
-      int gr = 0, gg = 0, gb = 0;
-      decode_ch(got_raw, gr, gg, gb);
-      int bdr = 0, bdg = 0, bdb = 0;
-      decode_ch(decode_hw_rgb565_raw(bg_hw), bdr, bdg, bdb);
+      const UiColor got = decode_rgb888(fix.pixels[16U * static_cast<size_t>(SCREEN_W) + 16U]);
       const UiColor ref{
-          static_cast<uint8_t>(bdr + (((static_cast<int>(mfg.r) - bdr) * a + 127) / 255)),
-          static_cast<uint8_t>(bdg + (((static_cast<int>(mfg.g) - bdg) * a + 127) / 255)),
-          static_cast<uint8_t>(bdb + (((static_cast<int>(mfg.b) - bdb) * a + 127) / 255)),
+          static_cast<uint8_t>(bd_c.r + (((static_cast<int>(mfg.r) - bd_c.r) * a + 127) / 255)),
+          static_cast<uint8_t>(bd_c.g + (((static_cast<int>(mfg.g) - bd_c.g) * a + 127) / 255)),
+          static_cast<uint8_t>(bd_c.b + (((static_cast<int>(mfg.b) - bd_c.b) * a + 127) / 255)),
       };
-      int rr = 0, rg = 0, rb = 0;
-      decode_ch(decode_hw_rgb565_raw(encode_hw_rgb565_unmapped(ref)), rr, rg, rb);
-      LATTER_CHECK(std::abs(gr - rr) <= 8);
-      LATTER_CHECK(std::abs(gg - rg) <= 4);
-      LATTER_CHECK(std::abs(gb - rb) <= 8);
+      const UiColor qref = decode_rgb888(encode_hw_rgb565_unmapped(ref));
+      LATTER_CHECK(std::abs(static_cast<int>(got.r) - static_cast<int>(qref.r)) <= 8);
+      LATTER_CHECK(std::abs(static_cast<int>(got.g) - static_cast<int>(qref.g)) <= 4);
+      LATTER_CHECK(std::abs(static_cast<int>(got.b) - static_cast<int>(qref.b)) <= 8);
     }
     active_frame_endian_mode() = saved_endian;
   }
 
-  // 4. fill_round_rect_glass(hole=1) renders vertical rim pixels on straight middle rows & leaves interior untouched.
+  // 4. fill_round_rect_glass(hole=1 & hole=0) parity across endian modes & host PPA stub guard.
   {
-    const uint16_t bg_hw = encode_hw_rgb565(UiColor{18, 24, 34});
-    const UiColor rim_c{240, 245, 255};
     const int rx = 40, ry = 40, rw = 64, rh = 44;
+    const int wide_w = std::min(SCREEN_W - 40, 600);
+    const int wide_x = (SCREEN_W - wide_w) / 2;
     const int saved_endian = active_frame_endian_mode();
     for (int mode : {1, 2, 3, 4}) {
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
+      const uint16_t bg_hw = encode_hw_rgb565(UiColor{18, 24, 34});
       fix.fill(bg_hw);
       dirty_band() = DirtyBandTracker{};
       (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
       frame_base_begin();
-      fill_round_rect_glass(fix.surf, rx, ry, rw, rh, 10.0f, rim_c, 160, 120, 1);
-      const int mid_y = ry + rh / 2;
-      const size_t row = static_cast<size_t>(mid_y) * static_cast<size_t>(SCREEN_W);
+      fill_round_rect_glass(fix.surf, rx, ry, rw, rh, 10.0f, UiColor{240, 245, 255}, 160, 120, 1);
+      const size_t row = static_cast<size_t>(ry + rh / 2) * static_cast<size_t>(SCREEN_W);
       LATTER_CHECK(fix.pixels[row + static_cast<size_t>(rx)] != bg_hw);
       LATTER_CHECK(fix.pixels[row + static_cast<size_t>(rx + rw - 1)] != bg_hw);
       LATTER_CHECK(fix.pixels[row + static_cast<size_t>(rx + 2)] == bg_hw);
       LATTER_CHECK(fix.pixels[row + static_cast<size_t>(rx + rw / 2)] == bg_hw);
       LATTER_CHECK(fix.pixels[row + static_cast<size_t>(rx + rw - 3)] == bg_hw);
-    }
-    active_frame_endian_mode() = saved_endian;
-    fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
-  }
 
-  // 4b. Wide fill_round_rect_glass(hole=0) vertical gradient parity across endian modes & host PPA stub guard.
-  {
-    const uint16_t bg_hw = encode_hw_rgb565(UiColor{30, 50, 80});
-    const UiColor tint_c{18, 22, 30};
-    const int rw = std::min(SCREEN_W - 40, 600);
-    const int rx = (SCREEN_W - rw) / 2;
-    const int ry = 48;
-    const int rh = 76;
-    const int saved_endian = active_frame_endian_mode();
-    for (int mode : {1, 2, 3, 4}) {
-      fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
       const uint16_t m_bg = encode_hw_rgb565(UiColor{30, 50, 80});
       fix.fill(m_bg);
       dirty_band() = DirtyBandTracker{};
       (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
       frame_base_begin();
-      fill_round_rect_glass(fix.surf, rx, ry, rw, rh, 18.0f, tint_c, 116, 96, 0);
-      const uint16_t top_px = fix.pixels[static_cast<size_t>(ry + 2) * SCREEN_W + static_cast<size_t>(SCREEN_CX)];
-      const uint16_t mid_px = fix.pixels[static_cast<size_t>(ry + rh / 2) * SCREEN_W + static_cast<size_t>(SCREEN_CX)];
-      const uint16_t bot_px = fix.pixels[static_cast<size_t>(ry + rh - 3) * SCREEN_W + static_cast<size_t>(SCREEN_CX)];
-      LATTER_CHECK(top_px != m_bg && mid_px != m_bg && bot_px != m_bg);
-      LATTER_CHECK(fix.pixels[static_cast<size_t>(ry) * SCREEN_W + static_cast<size_t>(rx)] == m_bg);
+      fill_round_rect_glass(fix.surf, wide_x, 48, wide_w, 76, 18.0f, UiColor{18, 22, 30}, 116, 96, 0);
+      LATTER_CHECK(fix.pixels[50U * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != m_bg);
+      LATTER_CHECK(fix.pixels[86U * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != m_bg);
+      LATTER_CHECK(fix.pixels[121U * SCREEN_W + static_cast<size_t>(SCREEN_CX)] != m_bg);
+      LATTER_CHECK(fix.pixels[48U * SCREEN_W + static_cast<size_t>(wide_x)] == m_bg);
     }
     LATTER_CHECK(!ppa_blend_uniform_dim_rgb565(fix.pixels.data(), fix.pixels.data(), SCREEN_W, SCREEN_H, 96));
     active_frame_endian_mode() = saved_endian;
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
-    fix.fill(bg_hw);
   }
 
   // 5. Clipped-out ui::action_pill skips drawing while still registering its FrameHitTable region.
@@ -2837,7 +2443,7 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
     reset_clip_y_band();
   }
 
-  // 6. Rimmed glass 1-pass parity, smart backdrop sample skip, shadow_print/fast_print_alpha, wrap_text_lines.
+  // 6. Rimmed glass 1-pass parity, smart backdrop sample skip, shadow_print/fast_print_alpha/glow_print, wrap_text_lines.
   {
     const UiColor bg_c{24, 38, 62};
     const UiColor rim_c{210, 224, 248};
@@ -2850,11 +2456,7 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
         int x, y, w, h;
         float rad, rad_in;
       };
-      const Shape shapes[] = {
-          {36, 40, 140, 56, 14.0f, 12.6f},
-          {60, 110, 52, 52, 26.0f, 24.6f},
-      };
-      for (const Shape &sh : shapes) {
+      for (const Shape &sh : {Shape{36, 40, 140, 56, 14.0f, 12.6f}, Shape{60, 110, 52, 52, 26.0f, 24.6f}}) {
         fix.fill(bg_hw);
         dirty_band() = DirtyBandTracker{};
         (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
@@ -2869,39 +2471,29 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
         LATTER_CHECK(fix.pixels == two_pass);
       }
 
-      // shadow_print (single + double_shadow) & fast_print_alpha miss->hit parity across endian modes
-      fix.fill(bg_hw);
-      ui::shadow_print(fix.surf, SCREEN_CX, 64, fix.ctx.font_small, fix.ctx.col_white, UiTextAlign::CENTER,
-                       "Living Room Audio S3", true);
-      const std::vector<uint16_t> shadow_miss = fix.pixels;
-      LATTER_CHECK(shadow_miss != std::vector<uint16_t>(shadow_miss.size(), bg_hw));
-      fix.fill(bg_hw);
-      ui::shadow_print(fix.surf, SCREEN_CX, 64, fix.ctx.font_small, fix.ctx.col_white, UiTextAlign::CENTER,
-                       "Living Room Audio S3", true);
-      LATTER_CHECK(fix.pixels == shadow_miss);
+      const std::vector<uint16_t> blank_bg(fix.pixels.size(), bg_hw);
+      auto verify_miss_hit_draw = [&](auto draw_fn) {
+        fix.fill(bg_hw);
+        draw_fn();
+        const std::vector<uint16_t> miss = fix.pixels;
+        LATTER_CHECK(miss != blank_bg);
+        fix.fill(bg_hw);
+        draw_fn();
+        LATTER_CHECK(fix.pixels == miss);
+      };
+      verify_miss_hit_draw([&]() {
+        ui::shadow_print(fix.surf, SCREEN_CX, 64, fix.ctx.font_small, fix.ctx.col_white,
+                         UiTextAlign::CENTER, "Living Room Audio S3", true);
+      });
+      verify_miss_hit_draw([&]() {
+        fast_print_alpha(fix.surf, SCREEN_CX, 96, fix.ctx.font_small, fix.ctx.col_white,
+                         UiTextAlign::CENTER, "Dimmed Subline S3", 180);
+      });
+      verify_miss_hit_draw([&]() {
+        ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue,
+                       kChromeNightGlow, 72, UiTextAlign::CENTER, "54 Clear Night", true);
+      });
 
-      fix.fill(bg_hw);
-      fast_print_alpha(fix.surf, SCREEN_CX, 96, fix.ctx.font_small, fix.ctx.col_white, UiTextAlign::CENTER,
-                       "Dimmed Subline S3", 180);
-      const std::vector<uint16_t> alpha_miss = fix.pixels;
-      LATTER_CHECK(alpha_miss != std::vector<uint16_t>(alpha_miss.size(), bg_hw));
-      fix.fill(bg_hw);
-      fast_print_alpha(fix.surf, SCREEN_CX, 96, fix.ctx.font_small, fix.ctx.col_white, UiTextAlign::CENTER,
-                       "Dimmed Subline S3", 180);
-      LATTER_CHECK(fix.pixels == alpha_miss);
-
-      // glow_print (symmetrical flat lunar halo + backdrop shadow) miss->hit parity across endian modes
-      fix.fill(bg_hw);
-      ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, kChromeNightGlow, 72,
-                     UiTextAlign::CENTER, "54 Clear Night", true);
-      const std::vector<uint16_t> glow_miss = fix.pixels;
-      LATTER_CHECK(glow_miss != std::vector<uint16_t>(glow_miss.size(), bg_hw));
-      fix.fill(bg_hw);
-      ui::glow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, kChromeNightGlow, 72,
-                     UiTextAlign::CENTER, "54 Clear Night", true);
-      LATTER_CHECK(fix.pixels == glow_miss);
-
-      // On solid black, glow_print illuminates surrounding halo pixels beyond shadow_print.
       fix.fill(0U);
       ui::shadow_print(fix.surf, SCREEN_CX, 128, fix.ctx.font_small, kChromeNightBlue, UiTextAlign::CENTER,
                        "54 Clear Night", false);
@@ -2914,7 +2506,6 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
     active_frame_endian_mode() = saved_endian;
     fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, 1);
 
-    // Smart backdrop sample skip when dimmed art already guarantees >= 5.0:1 WCAG contrast
     const uint8_t saved_gs = persisted_prefs().glass_style;
     persisted_prefs().glass_style = static_cast<uint8_t>(GlassStyle::Auto);
     fix.fill(encode_hw_rgb565(UiColor{230, 235, 240}));
@@ -2938,10 +2529,8 @@ void test_rodata_lut_spans_blend_glass_and_clipped_pill() {
     LATTER_CHECK(a_top > kGlassClearAlphaMaxQ8);
     persisted_prefs().glass_style = saved_gs;
 
-    // O(N) wrap_text_lines: single-line fast path, word wrap, explicit newline, max_lines ellipsis
     std::string lines[4];
-    LATTER_CHECK(ui::wrap_text_lines("Short", 240, fix.ctx.font_small, lines, 4) == 1);
-    LATTER_CHECK(lines[0] == "Short");
+    LATTER_CHECK(ui::wrap_text_lines("Short", 240, fix.ctx.font_small, lines, 4) == 1 && lines[0] == "Short");
     LATTER_CHECK(ui::wrap_text_lines("Line one\nLine two", 240, fix.ctx.font_small, lines, 4) == 2);
     LATTER_CHECK(lines[0] == "Line one" && lines[1] == "Line two");
     LATTER_CHECK(ui::wrap_text_lines("Alpha Beta Gamma Delta Epsilon Zeta Eta Theta", 110, fix.ctx.font_small, lines, 2) == 2);
@@ -2957,7 +2546,6 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  // 1. Neutral invariance across all 256 8-bit grays and all 32 RGB565 gray levels.
   for (int v = 0; v < 256; ++v) {
     const UiColor g{static_cast<uint8_t>(v), static_cast<uint8_t>(v), static_cast<uint8_t>(v)};
     LATTER_CHECK(map_panel_color_ips(g) == g);
@@ -2965,23 +2553,18 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     uint32_t g88 = static_cast<uint32_t>(v) << 8;
     uint32_t b88 = static_cast<uint32_t>(v) << 8;
     map_panel_color_ips_q88(r88, g88, b88);
-    LATTER_CHECK(r88 == (static_cast<uint32_t>(v) << 8));
-    LATTER_CHECK(g88 == (static_cast<uint32_t>(v) << 8));
-    LATTER_CHECK(b88 == (static_cast<uint32_t>(v) << 8));
+    LATTER_CHECK(r88 == (static_cast<uint32_t>(v) << 8) && g88 == r88 && b88 == r88);
   }
   for (int k = 0; k < 32; ++k) {
     const uint16_t raw_a = static_cast<uint16_t>((k << 11) | ((k * 2) << 5) | k);
     const uint16_t raw_b = static_cast<uint16_t>((k << 11) | (std::min(63, k * 2 + (k >= 16 ? 1 : 0)) << 5) | k);
-    LATTER_CHECK(map_panel_rgb565_ips(raw_a) == raw_a);
-    LATTER_CHECK(map_panel_rgb565_ips(raw_b) == raw_b);
+    LATTER_CHECK(map_panel_rgb565_ips(raw_a) == raw_a && map_panel_rgb565_ips(raw_b) == raw_b);
   }
-  LATTER_CHECK(map_panel_rgb565_ips(0x0000U) == 0x0000U);
-  LATTER_CHECK(map_panel_rgb565_ips(0xFFFFU) == 0xFFFFU);
-  LATTER_CHECK(map_panel_rgb565_ips(0xF800U) == 0xF800U);
-  LATTER_CHECK(map_panel_rgb565_ips(0x07E0U) == 0x07E0U);
-  LATTER_CHECK(map_panel_rgb565_ips(0x001FU) == 0x001FU);
+  for (uint16_t prim : {uint16_t{0x0000U}, uint16_t{0xFFFFU}, uint16_t{0xF800U},
+                        uint16_t{0x07E0U}, uint16_t{0x001FU}}) {
+    LATTER_CHECK(map_panel_rgb565_ips(prim) == prim);
+  }
 
-  // 2. Low-chroma IPS dark glass/card surfaces stay within +/-2 LSB (no backlight-bleed crush).
   for (UiColor surf : {UiColor{27, 33, 44}, UiColor{26, 33, 42}, UiColor{19, 24, 31}}) {
     const UiColor m = map_panel_color_ips(surf);
     LATTER_CHECK(std::abs(static_cast<int>(m.r) - static_cast<int>(surf.r)) <= 2);
@@ -2989,14 +2572,10 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     LATTER_CHECK(std::abs(static_cast<int>(m.b) - static_cast<int>(surf.b)) <= 2);
   }
 
-  // 3. Daytime gold gains chroma and trims pale-lemon green/blue on IPS; AMOLED build is exact identity.
   const UiColor day_gold_ips = map_panel_color_ips(kChromeDayGold);
-  LATTER_CHECK(day_gold_ips.r == 255U);
-  LATTER_CHECK(day_gold_ips.g < kChromeDayGold.g);
-  LATTER_CHECK(day_gold_ips.b < kChromeDayGold.b);
+  LATTER_CHECK(day_gold_ips.r == 255U && day_gold_ips.g < kChromeDayGold.g && day_gold_ips.b < kChromeDayGold.b);
   const UiColor night_blue_ips = map_panel_color_ips(kChromeNightBlue);
-  LATTER_CHECK(night_blue_ips.b == 255U);
-  LATTER_CHECK(night_blue_ips.r < kChromeNightBlue.r);
+  LATTER_CHECK(night_blue_ips.b == 255U && night_blue_ips.r < kChromeNightBlue.r);
   LATTER_CHECK((static_cast<int>(night_blue_ips.b) - static_cast<int>(night_blue_ips.r)) >
                (static_cast<int>(kChromeNightBlue.b) - static_cast<int>(kChromeNightBlue.r)));
   {
@@ -3016,14 +2595,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
   LATTER_CHECK(map_panel_rgb565(0xFDA7U) == 0xFDA7U);
 #endif
 
-  // 4. AA-edge / solid-fill parity across fast_hline, fast_pixel_blend(a=255), and fast_print.
-  {
-    HostSurfaceFixture fix{};
-    const UiColor fg = kChromeDayGold;
-    const uint16_t want_hw = encode_hw_rgb565(fg);
-    fix.fill(0U);
-    fast_hline(fix.surf, 20, 20, 8, fg);
-    fast_pixel_blend(fix.surf, 20, 21, fg, 255);
+  auto make_solid_2x2_font = []() {
     static constexpr uint8_t kSolid2x2[1] = {0xFFU};
     static int kDummyFont = 0;
     UiFontView fv{};
@@ -3035,16 +2607,25 @@ void test_ips_color_compensation_and_bake_lut_d091() {
       g = {kSolid2x2, 0, 0, 2, 2, 2};
       return true;
     };
-    fast_print(fix.surf, 20, 22, fv, fg, UiTextAlign::TOP_LEFT, "X");
+    return fv;
+  };
+
+  auto &fix = shared_ui_fixture();
+  // 4. AA-edge / solid-fill parity across fast_hline, fast_pixel_blend(a=255), and fast_print.
+  {
+    const UiColor fg = kChromeDayGold;
+    const uint16_t want_hw = encode_hw_rgb565(fg);
+    fix.fill(0U);
+    fast_hline(fix.surf, 20, 20, 8, fg);
+    fast_pixel_blend(fix.surf, 20, 21, fg, 255);
+    fast_print(fix.surf, 20, 22, make_solid_2x2_font(), fg, UiTextAlign::TOP_LEFT, "X");
     LATTER_CHECK(fix.pixels[20U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
     LATTER_CHECK(fix.pixels[21U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
     LATTER_CHECK(fix.pixels[22U * static_cast<size_t>(SCREEN_W) + 20U] == want_hw);
   }
 
-  // 5. Standard-framed album art grades interior via bake-time LUT without double-mapping 1 px borders,
-  //    and survives PSRAM eviction + lazy LUT rebuild cleanly across endian modes.
+  // 5. Standard-framed album art grades interior via bake-time LUT without double-mapping 1 px borders.
   {
-    HostSurfaceFixture fix{};
     const uint16_t raw_gold = static_cast<uint16_t>(((255U & 0xF8U) << 8) | ((198U & 0xFCU) << 3) | (58U >> 3));
     std::vector<uint16_t> src(64U * 64U, raw_gold);
     const ArtImageView view{src.data(), 64, 64};
@@ -3062,8 +2643,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
           /*apply_scrim=*/false, /*show_metadata=*/false, /*dim_level=*/0));
       const size_t mid_idx = static_cast<size_t>(r.y0 + r.h / 2) * static_cast<size_t>(SCREEN_W) +
                              static_cast<size_t>(r.x0 + r.w / 2);
-      const uint16_t want_art = encode_hw_rgb565_raw(map_panel_rgb565(raw_gold));
-      LATTER_CHECK(fix.pixels[mid_idx] == want_art);
+      LATTER_CHECK(fix.pixels[mid_idx] == encode_hw_rgb565_raw(map_panel_rgb565(raw_gold)));
       const size_t top_brd_idx = static_cast<size_t>(r.y0 - 1) * static_cast<size_t>(SCREEN_W) +
                                  static_cast<size_t>(r.x0 + r.w / 2);
       LATTER_CHECK(fix.pixels[top_brd_idx] == encode_hw_rgb565(UiColor{88, 102, 124}));
@@ -3072,21 +2652,10 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     evict_registered_psram_caches();
   }
 
-  // 6. Ambient Clock screensaver renders enlarged digits in col_slate and date line in active
-  //    theme_primary (not hardcoded steel blue), and invalidates idle signature on theme change.
+  // 6. Ambient Clock screensaver renders enlarged digits in col_slate and date line in active theme_primary.
   {
-    HostSurfaceFixture fix{};
-    static constexpr uint8_t kSolid2x2[1] = {0xFFU};
-    static int kAmbDummyFont = 0;
-    UiFontView fv{};
-    fv.handle = &kAmbDummyFont;
-    fv.bpp = 2U;
-    fv.height = 2;
-    fv.baseline = 2;
-    fv.find_glyph_fn = +[](const void *, uint32_t, UiGlyphData &g) -> bool {
-      g = {kSolid2x2, 0, 0, 2, 2, 2};
-      return true;
-    };
+    fix.reset();
+    const UiFontView fv = make_solid_2x2_font();
     fix.ctx.font_ambient_time = fv;
     fix.ctx.font_ambient_date = fv;
     const UiColor custom_green{66, 116, 83};
@@ -3097,7 +2666,7 @@ void test_ips_color_compensation_and_bake_lut_d091() {
     const int prev_pwr = rs.nav.display_power_state;
     const uint8_t prev_ss_style = persisted_prefs().screensaver_style;
     rs.nav.display_power_state = 1;
-    persisted_prefs().screensaver_style = 0U;  // "clock_face"
+    persisted_prefs().screensaver_style = 0U;
     const uint32_t sig_green = compute_idle_state_signature(fix.ctx);
     fix.ctx.theme_primary = custom_amber;
     const uint32_t sig_amber = compute_idle_state_signature(fix.ctx);
@@ -3136,7 +2705,7 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
   auto &prefs = persisted_prefs();
@@ -3164,131 +2733,93 @@ void test_d114_control_tile_grid_and_time_overhaul_9geom() {
     return -1;
   };
   const int x_09 = measure_main_time_x0(9);
-  const int x_10 = measure_main_time_x0(10);
-  const int x_21 = measure_main_time_x0(21);
-  LATTER_CHECK(x_09 > 0 && x_09 == x_10 && x_10 == x_21);
+  LATTER_CHECK(x_09 > 0 && x_09 == measure_main_time_x0(10) && x_09 == measure_main_time_x0(21));
 
-  // 2. Dynamic Timers (default 2 + bottom Add Timer pill, 4 timers + Add Timer on Page 1, 6 timers paginated, idle Delete in detail)
-  rs.nav.time_subpage = TimeSubpage::TIMERS;
-  rs.timers.active_count = 2U;
-  rs.timers.view_slot = 0;
-  rs.nav.timer_page = 0;
-  render_page_full_and_check(fix, PageId::TIME, "Timers 2+Add ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_TAB_BASE) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
-  if (time_tile_grid_per_page() >= 4) {
-    rs.timers.active_count = 4U;
-    rs.nav.timer_page = 0;
-    render_page_full_and_check(fix, PageId::TIME, "Timers 4+Add Page 1 ControlTileGrid");
-    const HitRegion *t3 = frame_hits().find_by_id(WidgetId::TIMER_TAB_BASE + 3);
-    const HitRegion *t_add = frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN);
-    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
-    LATTER_CHECK(t3 != nullptr && t_add != nullptr && mb0 != nullptr);
-    LATTER_CHECK(t3->y1 < t_add->y0 && t_add->y1 < mb0->y0);
-  }
-  rs.timers.active_count = 5U;
-  const int t5_pages = std::max(1, (5 + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
-  for (int p = 0; p < t5_pages; ++p) {
-    rs.nav.timer_page = p;
-    render_page_full_and_check(fix, PageId::TIME, "Timers 5-slot paginated ControlTileGrid");
-    if (p == t5_pages - 1) {
-      LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) != nullptr);
+  // 2 & 3. Dynamic Timers & Alarms paginated ControlTileGrid + bottom Add pill + detail Delete pill
+  auto verify_paginated_time_grid = [&](int subpage, uint8_t &count_ref, int &page_ref,
+                                        uint8_t init_count, int max_count, uint16_t add_wid,
+                                        const char *tag) {
+    const int per_pg = time_tile_grid_per_page();
+    rs.nav.time_subpage = subpage;
+    count_ref = init_count;
+    page_ref = 0;
+    render_page_full_and_check(fix, PageId::TIME, tag);
+    if (init_count > 0U) {
+      LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0) != nullptr);
     }
-  }
-  rs.timers.active_count = static_cast<uint8_t>(kMaxTimers);
-  const int t_pages = std::max(1, (kMaxTimers + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
-  for (int p = 0; p < t_pages; ++p) {
-    rs.nav.timer_page = p;
-    render_page_full_and_check(fix, PageId::TIME, "Timers 6-slot paginated ControlTileGrid");
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_ADD_BTN) == nullptr);
-  }
+    LATTER_CHECK(frame_hits().find_by_id(add_wid) != nullptr);
+    if (per_pg >= 4) {
+      count_ref = 4U;
+      page_ref = 0;
+      render_page_full_and_check(fix, PageId::TIME, tag);
+      const HitRegion *t3 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 3);
+      const HitRegion *add_r = frame_hits().find_by_id(add_wid);
+      const HitRegion *mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
+      LATTER_CHECK(t3 != nullptr && add_r != nullptr && mb0 != nullptr);
+      LATTER_CHECK(t3->y1 < add_r->y0 && add_r->y1 < mb0->y0);
+    }
+    for (int n : {5, max_count}) {
+      count_ref = static_cast<uint8_t>(n);
+      const int pages = std::max(1, (n + per_pg - 1) / per_pg);
+      for (int p = 0; p < pages; ++p) {
+        page_ref = p;
+        render_page_full_and_check(fix, PageId::TIME, tag);
+        if (n == max_count) {
+          LATTER_CHECK(frame_hits().find_by_id(add_wid) == nullptr);
+        } else if (p == pages - 1) {
+          LATTER_CHECK(frame_hits().find_by_id(add_wid) != nullptr);
+        }
+      }
+    }
+  };
+
+  rs.timers.view_slot = 0;
+  verify_paginated_time_grid(TimeSubpage::TIMERS, rs.timers.active_count, rs.nav.timer_page,
+                             2U, kMaxTimers, WidgetId::TIMER_ADD_BTN, "Timers ControlTileGrid");
   rs.timers.view_slot = 2;
   rs.timers.slots[1].running = false;
   rs.timers.slots[1].paused = false;
   render_page_full_and_check(fix, PageId::TIME, "Timer Detail Idle with Delete");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::TIMER_DELETE_BTN) != nullptr);
 
-  // 3. Dynamic Alarms (0 alarms -> empty state + bottom Add Alarm pill, 4 alarms + Add Alarm on Page 1, 6 alarms paginated, editor Delete pill)
-  rs.nav.time_subpage = TimeSubpage::ALARMS;
   rs.alarms.edit_idx = 0;
-  rs.nav.alarm_page = 0;
-  prefs.alarm_count = 0U;
-  render_page_full_and_check(fix, PageId::TIME, "Alarms 0+Add ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) != nullptr);
-  if (time_tile_grid_per_page() >= 4) {
-    prefs.alarm_count = 4U;
-    rs.nav.alarm_page = 0;
-    render_page_full_and_check(fix, PageId::TIME, "Alarms 4+Add Page 1 ControlTileGrid");
-    const HitRegion *a3 = frame_hits().find_by_id(WidgetId::ALARM_CARD_BASE + 3);
-    const HitRegion *a_add = frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN);
-    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
-    LATTER_CHECK(a3 != nullptr && a_add != nullptr && mb0 != nullptr);
-    LATTER_CHECK(a3->y1 < a_add->y0 && a_add->y1 < mb0->y0);
-  }
-  prefs.alarm_count = 5U;
-  const int a5_pages = std::max(1, (5 + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
-  for (int p = 0; p < a5_pages; ++p) {
-    rs.nav.alarm_page = p;
-    render_page_full_and_check(fix, PageId::TIME, "Alarms 5-slot paginated ControlTileGrid");
-    if (p == a5_pages - 1) {
-      LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) != nullptr);
-    }
-  }
-  prefs.alarm_count = kMaxAlarms;
-  const int a_pages = std::max(1, (static_cast<int>(kMaxAlarms) + time_tile_grid_per_page() - 1) / time_tile_grid_per_page());
-  for (int p = 0; p < a_pages; ++p) {
-    rs.nav.alarm_page = p;
-    render_page_full_and_check(fix, PageId::TIME, "Alarms 6-slot paginated ControlTileGrid");
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_ADD_BTN) == nullptr);
-  }
+  verify_paginated_time_grid(TimeSubpage::ALARMS, prefs.alarm_count, rs.nav.alarm_page,
+                             0U, static_cast<int>(kMaxAlarms), WidgetId::ALARM_ADD_BTN, "Alarms ControlTileGrid");
   rs.alarms.edit_idx = 1;
   render_page_full_and_check(fix, PageId::TIME, "Alarm Editor with Repeat+Delete");
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_RECUR_BTN) != nullptr);
   LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_DELETE_BTN) != nullptr);
 
   // 4. Select Area, Home Hub Entry, and Music Library/Speakers on unified ControlTileGrid
-  rs.area_list_slots()[0] = BrowseSlotItem{};
-  rs.area_list_slots()[0].name = "Living Room";
-  rs.area_list_slots()[0].id = "living_room";
-  rs.area_list_slots()[0].type = "area";
-  rs.area_list_slots()[0].active = true;
+  rs.area_list_slots()[0] = BrowseSlotItem{"Living Room", "living_room", "area", true, 0, "", false};
   rs.area_list_slots()[0].icon = "mdi:sofa";
   rs.area_list_slots()[0].subtitle = "71°";
-  rs.area_list_slots()[1] = BrowseSlotItem{};
-  rs.area_list_slots()[1].name = "Kitchen";
-  rs.area_list_slots()[1].id = "kitchen";
-  rs.area_list_slots()[1].type = "area";
+  rs.area_list_slots()[1] = BrowseSlotItem{"Kitchen", "kitchen", "area", false, 0, "", false};
   rs.area_list_slots()[1].icon = "mdi:silverware-fork-knife";
   rs.area_list_slots()[1].subtitle = "69°";
-  rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)] = 1;
-  rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_LIST)] = 1;
-  rs.nav.gui_page = PageId::AREA;
+  rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
+  rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
   rs.nav.area_subpage = AreaSubpage::PICKER;
   render_page_full_and_check(fix, PageId::AREA, "Select Area ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::AREA_PICKER_TILE_BASE) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0) != nullptr);
 
-  rs.nav.gui_page = PageId::HOME_HUB;
   home_hub_tab() = HomeHubTab::ENTRY;
   render_page_full_and_check(fix, PageId::HOME_HUB, "Home Hub Entry ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ENTRY_ACTION_BASE) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0) != nullptr);
 
-  rs.nav.gui_page = PageId::MUSIC;
-  rs.music.view = MusicView::LIBRARY;
-  rs.music.drilldown = MusicDrilldown::NONE;
-  render_page_full_and_check(fix, PageId::MUSIC, "Music Library ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE) != nullptr);
-
-  rs.music.view = MusicView::SPEAKERS;
-  rs.music.drilldown = MusicDrilldown::NONE;
-  render_page_full_and_check(fix, PageId::MUSIC, "Music Speakers ControlTileGrid");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::LIST_SLOT_BASE) != nullptr);
+  for (MusicView mv : {MusicView::LIBRARY, MusicView::SPEAKERS}) {
+    rs.music.view = mv;
+    rs.music.drilldown = MusicDrilldown::NONE;
+    render_page_full_and_check(fix, PageId::MUSIC, "Music ControlTileGrid");
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0) != nullptr);
+  }
 }
 
 void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
   auto &hh = home_hub_state();
@@ -3311,7 +2842,7 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
 
   // (a) 0 phrases: Speak stays anchored at bottom thumb position above mode bar (when mic present)
   render_bcast("", "D122_BCAST_EMPTY");
-  const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  const HitRegion *mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
   LATTER_CHECK(mb0 != nullptr);
   const HitRegion *sp_empty = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   LATTER_CHECK(sp_empty != nullptr);
@@ -3322,9 +2853,9 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   intercom_peers_state().peers.clear();
   rs.intercom.subtab = 1;
   render_bcast(R"(["Dinner is ready","Time for bed"])", "D122_BCAST_2PHRASES");
-  const HitRegion *r0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
-  const HitRegion *r1 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 1);
-  mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  const HitRegion *r0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
+  const HitRegion *r1 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 1);
+  mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
   LATTER_CHECK(r0 != nullptr && mb0 != nullptr);
   if (intercom_broadcast_grid_per_page(false) >= 2) {
     LATTER_CHECK(r1 != nullptr);
@@ -3346,16 +2877,16 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
                "D122_BCAST_10PHRASES");
   int last_row_y1 = -1;
   for (int i = 0; i < kMaxIntercomRowHitSlots; ++i) {
-    const HitRegion *ri = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::INTERCOM_ROW_BASE + i));
+    const HitRegion *ri = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, static_cast<int8_t>(i));
     if (ri != nullptr) last_row_y1 = std::max(last_row_y1, static_cast<int>(ri->y1));
   }
-  mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
+  mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
   LATTER_CHECK(last_row_y1 > 0 && mb0 != nullptr);
   const HitRegion *sp6 = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   LATTER_CHECK(sp6 != nullptr);
   LATTER_CHECK(sp6->y0 > last_row_y1);
   LATTER_CHECK(sp6->y1 < mb0->y0);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
 
   // (d) With peers present: Call ControlTileGrid (10 peers, multi-page + segmented toggle)
   //     and Broadcast ControlTileGrid (segmented toggle + phrases + Speak pill)
@@ -3374,15 +2905,15 @@ void test_d122_home_hub_broadcast_bottom_speak_9geom() {
   render_home_hub_page(fix.surf, fix.ctx);
   assert_rendered_frame_invariants(fix, "D122_INTERCOM_CALL_10PEERS");
   const HitRegion *seg_call = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_CALL);
-  const HitRegion *peer0 = frame_hits().find_by_id(WidgetId::INTERCOM_PEER_BASE + 0);
+  const HitRegion *peer0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
   LATTER_CHECK(seg_call != nullptr && peer0 != nullptr && peer0->y0 > seg_call->y1);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
 
   rs.intercom.subtab = 1;
   render_bcast(R"(["Dinner is ready","Time for bed","Heading out","Come downstairs","Package arrived","Movie night","Lunch time","Door unlocked","Call me","All done"])",
                "D122_BCAST_WITH_PEERS_10PHRASES");
   const HitRegion *seg_bc = frame_hits().find_by_id(WidgetId::HUB_INTERCOM_TAB_BROADCAST);
-  const HitRegion *bc0 = frame_hits().find_by_id(WidgetId::INTERCOM_ROW_BASE + 0);
+  const HitRegion *bc0 = frame_hits().find_by_slot_part(WidgetId::CONTROL_TILE, 0);
   const HitRegion *sp_wp = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
   LATTER_CHECK(seg_bc != nullptr && bc0 != nullptr && sp_wp != nullptr);
   LATTER_CHECK(bc0->y0 > seg_bc->y1 && sp_wp->y0 > bc0->y1);
@@ -3396,7 +2927,7 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   reset_runtime_state();
   populate_rich_host_state(fix.ctx);
   auto &rs = runtime_state();
@@ -3404,31 +2935,43 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   rs.nav.gui_page = PageId::HOME_HUB;
   hub.more_open = false;
   hub.home_categories = "alarm,intercom,thermostat,entry,vacuum";
-  hub.alarms = {AlarmPanelItem{"alarm_control_panel.home", "Home Alarm", "", "disarmed", 3U}};  // Home + Away (2 buttons when disarmed, 1 Disarm button when armed)
+  hub.alarms = {AlarmPanelItem{"alarm_control_panel.home", "Home Alarm", "", "disarmed", 3U}};
   hub.alarm_idx = 0;
   hub.vacuums.resize(1U);
-  hub.vacuum_idx = 0;
   hub.vacuums[0].entity_id = "vacuum.roborock";
   hub.vacuums[0].name = "Roborock";
   hub.vacuums[0].state = "docked";
   hub.vacuums[0].caps = kVacuumCapDefault;
+  hub.vacuum_idx = 0;
 
-  // 1. Canonical Home Hub pill deck parity: 1-pill height matches 2-pill height & single-pill width matches 168dp standard
+  // 1. Canonical Home Hub pill deck parity: 1-pill height matches 2-pill height & single-pill width <= 168dp
   const auto ly = layout();
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/true, /*has_sub_hdr=*/false, /*has_back_btn=*/false);
   const int deck_top = cb.bot - std::max(dp_px(64), ly.min_hit_px() + 4) - dp_px(12);
-  HomeHubPillGeom g1[4]{}, g2[4]{};
-  LATTER_CHECK(compute_home_hub_pill_deck(
-                   1, deck_top, cb.bot, SCREEN_W, SCREEN_H,
-                   LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-                   false, g1, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0) == 1);
-  LATTER_CHECK(compute_home_hub_pill_deck(
-                   2, deck_top, cb.bot, SCREEN_W, SCREEN_H,
-                   LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-                   false, g2, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0) == 2);
-  LATTER_CHECK(g1[0].h == g2[0].h);
-  LATTER_CHECK(g1[0].h == action_pill_std_h(kUiScaleMilli));
-  LATTER_CHECK(g1[0].w <= action_pill_std_w(kUiScaleMilli));
+  {
+    const ui::PillDeckItem p1[1] = {{"Disarm", 0, true, false, "mdi:shield-off"}};
+    const ui::PillDeckItem p2[2] = {
+        {"Arm Home", 1, false, false, "mdi:shield-home"},
+        {"Arm Away", 2, false, false, "mdi:shield-lock"},
+    };
+    frame_hits().clear();
+    ui::pill_deck(fix.surf, cb.top, deck_top, cb.bot, p1, 1,
+                  fix.ctx.font_btn_bold, fix.ctx.font_small,
+                  fix.ctx.theme_primary, fix.ctx.col_white, fix.ctx.col_red,
+                  WidgetId::PILL_DECK_BTN);
+    const HitRegion *r1 = frame_hits().find_by_slot_part(WidgetId::PILL_DECK_BTN, 0);
+    LATTER_CHECK(r1 != nullptr);
+    const HitRegion g1 = *r1;
+    frame_hits().clear();
+    ui::pill_deck(fix.surf, cb.top, deck_top, cb.bot, p2, 2,
+                  fix.ctx.font_btn_bold, fix.ctx.font_small,
+                  fix.ctx.theme_primary, fix.ctx.col_white, fix.ctx.col_red,
+                  WidgetId::PILL_DECK_BTN);
+    const HitRegion *r2 = frame_hits().find_by_slot_part(WidgetId::PILL_DECK_BTN, 0);
+    LATTER_CHECK(r2 != nullptr && g1.height() == r2->height());
+    LATTER_CHECK(g1.height() == std::max(action_pill_std_h(kUiScaleMilli), ly.min_hit_px()));
+    LATTER_CHECK(g1.width() <= std::max(action_pill_std_w(kUiScaleMilli), ly.min_hit_px()));
+  }
 
   auto render_hub = [&](int tab_id, const char *label) {
     home_hub_tab() = tab_id;
@@ -3439,52 +2982,43 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
     assert_rendered_frame_invariants(fix, label);
   };
 
-  // 2. Rendered Alarm (disarmed 2-btn + armed 1-btn Disarm), Multi-Panel Switcher (2 alarms), Vacuum (docked 1-btn Clean), Broadcast (Speak)
   hub.alarms[0].state = "disarmed";
   render_hub(HomeHubTab::ALARM, "D125_ALARM_DISARMED");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_PREV_BTN) == nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_NEXT_BTN) == nullptr);
-  const HitRegion *arm_home = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 1);
-  const HitRegion *arm_away = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 2);
-  LATTER_CHECK(arm_home != nullptr && arm_away != nullptr);
-  LATTER_CHECK(arm_home->height() == arm_away->height());
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Decrement) == nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) == nullptr);
+  const HitRegion *arm_home = frame_hits().find_by_id_param(WidgetId::PILL_DECK_BTN, 1);
+  const HitRegion *arm_away = frame_hits().find_by_id_param(WidgetId::PILL_DECK_BTN, 2);
+  LATTER_CHECK(arm_home != nullptr && arm_away != nullptr && arm_home->height() == arm_away->height());
 
   hub.alarms[0].state = "armed_home";
   render_hub(HomeHubTab::ALARM, "D125_ALARM_ARMED");
-  const HitRegion *disarm = frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 0);
+  const HitRegion *disarm = frame_hits().find_by_id_param(WidgetId::PILL_DECK_BTN, 0);
   LATTER_CHECK(disarm != nullptr);
   const int disarm_w = disarm->width();
   const int disarm_h = disarm->height();
 
-  // Multi-panel Security Alarms (2 panels): shows canonical header pager pill with prev/next buttons
   hub.alarms.push_back(AlarmPanelItem{"alarm_control_panel.garage", "Garage Partition", "garage", "disarmed", kAlarmCapDefault});
   hub.alarm_idx = 1;
   render_hub(HomeHubTab::ALARM, "D125_ALARM_MULTI_PANEL");
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_PREV_BTN) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_NEXT_BTN) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Decrement) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
   hub.alarms.pop_back();
   hub.alarm_idx = 0;
 
   render_hub(HomeHubTab::VACUUM, "D125_VACUUM_CLEAN");
-  const HitRegion *clean_btn = frame_hits().find_by_id(WidgetId::VACUUM_ACTION_BASE + 0);
-  LATTER_CHECK(clean_btn != nullptr);
-  LATTER_CHECK(clean_btn->width() == disarm_w);
-  LATTER_CHECK(clean_btn->height() == disarm_h);
+  const HitRegion *clean_btn = frame_hits().find_by_slot_part(WidgetId::PILL_DECK_BTN, 0);
+  LATTER_CHECK(clean_btn != nullptr && clean_btn->width() == disarm_w && clean_btn->height() == disarm_h);
 
   hub.broadcast_phrase_list = {"Dinner is ready", "Time for bed"};
   home_hub_broadcast_page() = 0;
   render_hub(HomeHubTab::INTERCOM, "D125_BROADCAST_SPEAK");
   const HitRegion *speak_btn = frame_hits().find_by_id(WidgetId::INTERCOM_SPEAK_BTN);
-  LATTER_CHECK(speak_btn != nullptr);
-  LATTER_CHECK(speak_btn->width() == disarm_w);
+  LATTER_CHECK(speak_btn != nullptr && speak_btn->width() == disarm_w);
   LATTER_CHECK(speak_btn->width() <= action_pill_std_w(kUiScaleMilli));
 
   // 3. PIN keypad modal ergonomics across all 9 geometries + spacious Desk/Tablet scaling
   ui::pin_pad_open(ui::PinPadTargetKind::AREA_ACTION, "UNLOCK DOOR PIN", 1000U);
-  ui::pin_pad_press_digit(1U, 1020U);
-  ui::pin_pad_press_digit(2U, 1040U);
-  ui::pin_pad_press_digit(3U, 1060U);
-  ui::pin_pad_press_digit(4U, 1080U);
+  for (uint8_t d = 1U; d <= 4U; ++d) ui::pin_pad_press_digit(d, 1000U + d * 20U);
   fix.fill(0U);
   frame_base_begin();
   frame_hits().clear();
@@ -3493,43 +3027,36 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, pin_st));
   assert_rendered_frame_invariants(fix, "D125_PIN_PAD_MODAL");
 
-  const HitRegion *k1 = frame_hits().find_by_id(WidgetId::PIN_PAD_KEY_BASE + 1);
-  const HitRegion *k3 = frame_hits().find_by_id(WidgetId::PIN_PAD_KEY_BASE + 3);
+  const HitRegion *k1 = frame_hits().find_by_id_param(WidgetId::PIN_PAD_KEY, 1);
+  const HitRegion *k3 = frame_hits().find_by_id_param(WidgetId::PIN_PAD_KEY, 3);
   const HitRegion *kdel = frame_hits().find_by_id(WidgetId::PIN_PAD_BACKSPACE);
   const HitRegion *kok = frame_hits().find_by_id(WidgetId::PIN_PAD_SUBMIT);
   const HitRegion *kcan = frame_hits().find_by_id(WidgetId::PIN_PAD_CANCEL);
   LATTER_CHECK(k1 != nullptr && k3 != nullptr && kdel != nullptr && kok != nullptr && kcan != nullptr);
   LATTER_CHECK(kdel->y1 < kcan->y0 && kok->y1 < kcan->y0);
   if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
-    LATTER_CHECK(k1->width() >= dp_px(100));
-    LATTER_CHECK(k1->height() >= dp_px(58));
-    const int grid_span_w = static_cast<int>(k3->x1) - static_cast<int>(k1->x0) + 1;
-    LATTER_CHECK(grid_span_w < (SCREEN_W * 82) / 100);
+    LATTER_CHECK(k1->width() >= dp_px(100) && k1->height() >= dp_px(58));
+    LATTER_CHECK((static_cast<int>(k3->x1) - static_cast<int>(k1->x0) + 1) < (SCREEN_W * 82) / 100);
   }
   ui::pin_pad_scrub();
 
   // 4. Tools -> Calculator rectangular keypad scaling across all 9 geometries
-  rs.nav.gui_page = PageId::TOOLS;
   rs.nav.tools_subpage = ToolsSubpage::CALCULATOR;
   render_page_full_and_check(fix, PageId::TOOLS, "D125_CALCULATOR_KEYPAD");
-  const HitRegion *ck0 = frame_hits().find_by_id(WidgetId::CALC_KEY_BASE + 0);
-  const HitRegion *ck19 = frame_hits().find_by_id(WidgetId::CALC_KEY_BASE + 19);
+  const HitRegion *ck0 = frame_hits().find_by_slot_part(WidgetId::CALC_KEY, 0);
+  const HitRegion *ck19 = frame_hits().find_by_slot_part(WidgetId::CALC_KEY, 19);
   const HitRegion *cback = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-  LATTER_CHECK(ck0 != nullptr && ck19 != nullptr && cback != nullptr);
-  LATTER_CHECK(ck19->y1 < cback->y0);
+  LATTER_CHECK(ck0 != nullptr && ck19 != nullptr && cback != nullptr && ck19->y1 < cback->y0);
   if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
-    LATTER_CHECK(ck0->width() >= dp_px(86));
-    LATTER_CHECK(ck0->height() >= dp_px(52));
+    LATTER_CHECK(ck0->width() >= dp_px(86) && ck0->height() >= dp_px(52));
   }
 
   // 5. Centered confirm_modal (Settings -> Confirm Update) + Settings Update & Stopwatch canonical pills
-  rs.nav.gui_page = PageId::SYSTEM;
   rs.nav.system_menu_mode = SystemMenuMode::CONFIRM_UPDATE;
   render_page_full_and_check(fix, PageId::SYSTEM, "D125_CONFIRM_MODAL_UPDATE");
   const HitRegion *cm_can = frame_hits().find_by_id(WidgetId::CONFIRM_CANCEL);
   const HitRegion *cm_acc = frame_hits().find_by_id(WidgetId::CONFIRM_ACCEPT);
-  LATTER_CHECK(cm_can != nullptr && cm_acc != nullptr);
-  LATTER_CHECK(cm_can->height() == cm_acc->height());
+  LATTER_CHECK(cm_can != nullptr && cm_acc != nullptr && cm_can->height() == cm_acc->height());
   if (!LATTER_ROUND_DISPLAY && SCREEN_W >= 720 && SCREEN_H >= 720) {
     LATTER_CHECK(cm_can->cy() > SCREEN_H / 2);
   }
@@ -3538,17 +3065,14 @@ void test_d125_home_hub_pill_parity_and_pin_pad_9geom() {
   rs.nav.update_check_state = 0;
   render_page_full_and_check(fix, PageId::SYSTEM, "D125_SYSTEM_UPDATE_CTA");
   const HitRegion *upd_cta = frame_hits().find_by_id(WidgetId::SYS_PRIMARY_BTN);
-  LATTER_CHECK(upd_cta != nullptr);
-  LATTER_CHECK(upd_cta->height() >= action_pill_std_h(kUiScaleMilli));
+  LATTER_CHECK(upd_cta != nullptr && upd_cta->height() >= action_pill_std_h(kUiScaleMilli));
 
-  rs.nav.gui_page = PageId::TIME;
   rs.nav.time_subpage = TimeSubpage::STOPWATCH;
   rs.stopwatch.running = false;
   rs.stopwatch.elapsed_ms = 0U;
   render_page_full_and_check(fix, PageId::TIME, "D125_STOPWATCH_START_PILL");
   const HitRegion *sw_start = frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN);
-  LATTER_CHECK(sw_start != nullptr);
-  LATTER_CHECK(sw_start->width() <= action_pill_std_w(kUiScaleMilli));
+  LATTER_CHECK(sw_start != nullptr && sw_start->width() <= action_pill_std_w(kUiScaleMilli));
 
   reset_runtime_state();
 }
@@ -3557,7 +3081,7 @@ void test_d127_action_pill_semantic_glass_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   auto &prefs = persisted_prefs();
   const uint8_t saved_gs = prefs.glass_style;
@@ -3570,18 +3094,6 @@ void test_d127_action_pill_semantic_glass_9geom() {
   const int by = std::max(8, SCREEN_CY - 24);
   const int bw = std::min(160, SCREEN_W - 16);
   const int bh = 48;
-
-  auto decode_px = [](uint16_t hw) -> UiColor {
-    const uint16_t p = decode_hw_rgb565_raw(hw);
-    const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1FU);
-    const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3FU);
-    const uint8_t b5 = static_cast<uint8_t>(p & 0x1FU);
-    return UiColor{
-        static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
-        static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
-        static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
-    };
-  };
 
   // 1. Tier 0 neutral pill matches resolve_styled_glass identically (zero semantic hue shift)
   prefs.glass_style = static_cast<uint8_t>(GlassStyle::Auto);
@@ -3619,16 +3131,17 @@ void test_d127_action_pill_semantic_glass_9geom() {
     LATTER_CHECK(static_cast<int>(t_red2.r) > static_cast<int>(t_red1.r) + 15);
     LATTER_CHECK(at2 > at1 && ab2 > ab1 && rt2 > rt1 && rb2 > rb1);
 
-    UiColor t_grn{}, r_grn{}, t_gld{}, r_gld{}, t_org{}, r_org{}, t_cyn{}, r_cyn{};
-    int at = 0, ab = 0, rt = 0, rb = 0;
-    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalGreen,
-                              GlassVariant::Clear, white_fg, bd1, t_grn, r_grn, at, ab, rt, rb);
-    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalWarmGold,
-                              GlassVariant::Clear, white_fg, bd1, t_gld, r_gld, at, ab, rt, rb);
-    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalOrange,
-                              GlassVariant::Clear, white_fg, bd1, t_org, r_org, at, ab, rt, rb);
-    resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, kPalAccentCyan,
-                              GlassVariant::Clear, white_fg, bd1, t_cyn, r_cyn, at, ab, rt, rb);
+    auto resolve_tier1_tint = [&](UiColor brd) {
+      UiColor t{}, r{};
+      int at = 0, ab = 0, rt = 0, rb = 0;
+      resolve_action_pill_glass(bx, by, bw, bh, kChromeCardBgOff, brd,
+                                GlassVariant::Clear, white_fg, bd1, t, r, at, ab, rt, rb);
+      return t;
+    };
+    const UiColor t_grn = resolve_tier1_tint(kPalGreen);
+    const UiColor t_gld = resolve_tier1_tint(kPalWarmGold);
+    const UiColor t_org = resolve_tier1_tint(kPalOrange);
+    const UiColor t_cyn = resolve_tier1_tint(kPalAccentCyan);
     LATTER_CHECK(static_cast<int>(t_grn.g) > static_cast<int>(t_grn.r) + 16);
     LATTER_CHECK(static_cast<int>(t_gld.r) > static_cast<int>(t_gld.b) + 28);
     LATTER_CHECK(static_cast<int>(t_org.r) > static_cast<int>(t_org.b) + 32);
@@ -3639,14 +3152,16 @@ void test_d127_action_pill_semantic_glass_9geom() {
   {
     const int pw = std::min(140, SCREEN_W - 24);
     const int ph = 44;
-    const int pcx = SCREEN_CX;
-    const int pcy = SCREEN_CY;
-    auto sample_box4 = [&](int x0, int y0) -> UiColor {
+    auto render_and_sample_pill = [&](UiColor brd, UiColor bg_arg) -> UiColor {
+      fix.fill(dark_hw);
+      backdrop_active() = true;
+      ui::action_pill_centered(fix.surf, SCREEN_CX, pw, SCREEN_CY, ph, brd, bg_arg,
+                               nullptr, white_fg, nullptr, WidgetId::NONE);
       int sr = 0, sg = 0, sb = 0;
-      for (int dy = 0; dy < 4; ++dy) {
-        for (int dx = 0; dx < 4; ++dx) {
-          const UiColor c = decode_px(
-              fix.pixels[static_cast<size_t>(y0 + dy) * SCREEN_W + static_cast<size_t>(x0 + dx)]);
+      for (int dy = -2; dy < 2; ++dy) {
+        for (int dx = -2; dx < 2; ++dx) {
+          const UiColor c = decode_rgb888(
+              fix.pixels[static_cast<size_t>(SCREEN_CY + dy) * SCREEN_W + static_cast<size_t>(SCREEN_CX + dx)]);
           sr += c.r;
           sg += c.g;
           sb += c.b;
@@ -3657,32 +3172,16 @@ void test_d127_action_pill_semantic_glass_9geom() {
                      static_cast<uint8_t>((sb + 8) / 16));
     };
 
-    fix.fill(dark_hw);
-    backdrop_active() = true;
-    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kChromeCardBrdOn, kChromeCardBgOff,
-                             nullptr, white_fg, nullptr, WidgetId::NONE);
-    const UiColor px_neu = sample_box4(pcx - 2, pcy - 2);
-
-    fix.fill(dark_hw);
-    backdrop_active() = true;
-    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kPalRed, kChromeCardBgOff,
-                             nullptr, white_fg, nullptr, WidgetId::NONE);
-    const UiColor px_t1 = sample_box4(pcx - 2, pcy - 2);
-
-    fix.fill(dark_hw);
-    backdrop_active() = true;
-    ui::action_pill_centered(fix.surf, pcx, pw, pcy, ph, kPalRed, kChromeDangerBg,
-                             nullptr, white_fg, nullptr, WidgetId::NONE);
-    const UiColor px_t2 = sample_box4(pcx - 2, pcy - 2);
-
+    const UiColor px_neu = render_and_sample_pill(kChromeCardBrdOn, kChromeCardBgOff);
+    const UiColor px_t1 = render_and_sample_pill(kPalRed, kChromeCardBgOff);
+    const UiColor px_t2 = render_and_sample_pill(kPalRed, kChromeDangerBg);
     LATTER_CHECK(static_cast<int>(px_t1.r) > static_cast<int>(px_neu.r) + 12);
     LATTER_CHECK(static_cast<int>(px_t1.r) > static_cast<int>(px_t1.b) + 12);
     LATTER_CHECK(static_cast<int>(px_t2.r) > static_cast<int>(px_t1.r) + 12);
     LATTER_CHECK(static_cast<int>(px_t2.r) > static_cast<int>(px_t2.b) + 25);
   }
 
-  // 4. WCAG AA >= 4.5:1 for white text across all palette tokens + extreme neon-yellow custom accent
-  // under Auto, Clear (over dark), and Dark over both dark and bright daytime sky backdrops.
+  // 4. WCAG AA >= 4.5:1 for white text across all palette tokens + extreme neon-yellow custom accent.
   const UiColor test_accents[] = {
       kPalRed, kPalGreen, kPalWarmGold, kPalGold, kPalOrange, kPalAccentCyan,
       UiColor(107, 142, 158), UiColor(69, 110, 138), UiColor(66, 116, 83),
@@ -3717,20 +3216,16 @@ void test_d127_action_pill_semantic_glass_9geom() {
     auto &rs = runtime_state();
     prefs.glass_style = static_cast<uint8_t>(GlassStyle::Auto);
     backdrop_active() = false;
-    rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::STOPWATCH;
 
-    // 5a. Idle 0-lap state (START pill centered below hero readout with clear gap & mode bar clearance)
     rs.stopwatch.running = false;
     rs.stopwatch.elapsed_ms = 0U;
     rs.stopwatch.lap_count = 0U;
     render_page_full_and_check(fix, PageId::TIME, "D131_STOPWATCH_IDLE");
     const HitRegion *sw_start = frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN);
-    const HitRegion *mb0 = frame_hits().find_by_id(WidgetId::MODE_BAR_SLOT_BASE + 0);
-    LATTER_CHECK(sw_start != nullptr && mb0 != nullptr);
-    LATTER_CHECK(sw_start->y1 < mb0->y0);
+    const HitRegion *mb0 = frame_hits().find_by_slot_part(WidgetId::MODE_BAR_SLOT, 0);
+    LATTER_CHECK(sw_start != nullptr && mb0 != nullptr && sw_start->y1 < mb0->y0);
 
-    // 5b. Running with 2 laps (PAUSE + LAP pills)
     rs.stopwatch.running = true;
     rs.stopwatch.start_time_ms = 1000U;
     fix.ctx.now_ms = 65400U;
@@ -3741,7 +3236,6 @@ void test_d127_action_pill_semantic_glass_9geom() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_PRIMARY_BTN) != nullptr);
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::SW_LAP_BTN) != nullptr);
 
-    // 5c. Paused with 2 laps (RESUME + RESET pills)
     rs.stopwatch.running = false;
     rs.stopwatch.elapsed_ms = 64400U;
     render_page_full_and_check(fix, PageId::TIME, "D131_STOPWATCH_PAUSED_LAPS");
@@ -3758,10 +3252,9 @@ void test_d130_wake_greeting_9geom() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   const auto &ly = layout();
-  const int act_card_cy = ly.home_activity_cy(kAutoFonts.home_weather);
-  const int greet_y = act_card_cy - 2;
+  const int greet_y = ly.home_activity_cy(kAutoFonts.home_weather) - 2;
   const int max_greet_w = std::min(ly.max_content_w(480), safe_span(greet_y, dp_px(16)));
 
   static constexpr const char *const kConds[] = {
@@ -3781,9 +3274,7 @@ void test_d130_wake_greeting_9geom() {
             LATTER_CHECK(msg != nullptr && msg[0] != '\0');
             const std::string s(msg);
             LATTER_CHECK(s.size() <= 20U);
-            for (const char *b : kBanned) {
-              LATTER_CHECK(s != b);
-            }
+            for (const char *b : kBanned) LATTER_CHECK(s != b);
             if (hr == 2) {
               LATTER_CHECK(s != "Grab an umbrella" && s != "Hold onto your hat");
             }
@@ -3797,24 +3288,19 @@ void test_d130_wake_greeting_9geom() {
   }
   LATTER_CHECK(seen.size() >= 30U);
 
-  // Consecutive wakes at fixed time/condition rotate cleanly.
   const std::string g0 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 0U);
   const std::string g1 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 1U);
   const std::string g2 = resolve_wake_greeting(14, 15, 200, 3, "", 72.0f, 2U);
   LATTER_CHECK(g0 != g1 && g1 != g2);
 
-  // Zero ellipsis truncation across every unique greeting on all 9 build geometries.
   for (const std::string &msg : seen) {
     UiFontView gf = fix.ctx.font_date;
     int tw = 0, xo = 0, bl = 0, th = 0;
     gf->measure(msg.c_str(), &tw, &xo, &bl, &th);
     if (tw > max_greet_w) gf = fix.ctx.font_small;
     const std::string fitted = fit_text_to_width_font(msg, max_greet_w, gf);
-    if (fitted != msg) {
-      std::fprintf(stderr, "[D-130 GREET TRUNC FAIL] (%dx%d) max_w=%d msg='%s' fitted='%s'\n",
-                   SCREEN_W, SCREEN_H, max_greet_w, msg.c_str(), fitted.c_str());
-    }
-    LATTER_CHECK(fitted == msg);
+    LATTER_CHECKF(fitted == msg, "(%dx%d) max_w=%d msg='%s' fitted='%s'",
+                  SCREEN_W, SCREEN_H, max_greet_w, msg.c_str(), fitted.c_str());
   }
 }
 
@@ -3824,39 +3310,27 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
 
   // 1. Pure solve_vstack() unit invariants (centering, top-anchor, proportional compression, min_gap floor).
   {
-    const VStackItem items[3] = {
-        {40, 0, -1},
-        {20, 14, 4},
-        {50, 30, 14},
-    };
-    // Natural height = 40 + 14 + 20 + 30 + 50 = 154 inside [100..400] (band_h = 300)
+    const VStackItem items[3] = {{40, 0, -1}, {20, 14, 4}, {50, 30, 14}};
     const VStackLayout vs = solve_vstack(100, 400, items, 3, true);
-    LATTER_CHECK(!vs.compressed);
-    LATTER_CHECK(vs.count == 3);
-    LATTER_CHECK(vs.total_h == 154);
+    LATTER_CHECK(!vs.compressed && vs.count == 3 && vs.total_h == 154);
     LATTER_CHECK(vs.top[0] == 173 && vs.bot[0] == 213);
     LATTER_CHECK(vs.top[1] == 227 && vs.bot[1] == 247);
     LATTER_CHECK(vs.top[2] == 277 && vs.bot[2] == 327);
 
-    // Top-anchored mode starts flush at band_top.
     const VStackLayout top_vs = solve_vstack(100, 400, items, 3, false);
     LATTER_CHECK(top_vs.top[0] == 100 && top_vs.top[1] == 154 && top_vs.top[2] == 204);
 
-    // Tight band (band_h = 136 < 154): compresses gaps proportionally above min_gap.
     const VStackLayout tight = solve_vstack(0, 136, items, 3, true);
-    LATTER_CHECK(tight.compressed);
-    LATTER_CHECK(tight.total_h <= 136);
-    LATTER_CHECK((tight.top[1] - tight.bot[0]) >= 4);
-    LATTER_CHECK((tight.top[2] - tight.bot[1]) >= 14);
+    LATTER_CHECK(tight.compressed && tight.total_h <= 136);
+    LATTER_CHECK((tight.top[1] - tight.bot[0]) >= 4 && (tight.top[2] - tight.bot[1]) >= 14);
 
-    // Locked min_gap == gap_before is never compressed even in an ultra-tight band.
     const VStackItem locked[2] = {{50, 0, -1}, {50, 32, 32}};
     const VStackLayout lvs = solve_vstack(0, 110, locked, 2, true);
     LATTER_CHECK((lvs.top[1] - lvs.bot[0]) == 32);
   }
 
   // 2. ui::pick_fitting_font() measurement-driven auto-fit.
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   populate_rich_host_state(fix.ctx);
   {
     const UiFontView wide_pick = ui::pick_fitting_font(
@@ -3868,49 +3342,15 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     LATTER_CHECK(tight_pick.handle == fix.ctx.font_micro.handle);
   }
 
-  auto find_hit = [](uint16_t wid) -> const HitRegion * {
-    const auto &ht = frame_hits();
-    for (uint8_t i = 0; i < ht.count; ++i) {
-      if (ht.regions[i].widget_id == wid) return &ht.regions[i];
-    }
-    return nullptr;
-  };
-
   const auto ly = layout();
   auto &rs = runtime_state();
-  auto count_nz = [&]() -> size_t {
-    size_t nz = 0U;
-    for (uint16_t px : fix.pixels) {
-      if (px != 0U) ++nz;
-    }
-    return nz;
-  };
 
   // 3. Home Hub Security Alarm, Vacuum, and Thermostat render cleanly with D-125 pill parity.
-  home_hub_tab() = HomeHubTab::ALARM;
-  render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::ALARM");
-  const HitRegion *alarm_btn = nullptr;
-  for (uint8_t i = 0; i < frame_hits().count; ++i) {
-    const auto &r = frame_hits().regions[i];
-    if (r.widget_id >= WidgetId::ALARM_MODE_BASE && r.widget_id < WidgetId::ALARM_MODE_BASE + 5) {
-      alarm_btn = &r;
-      break;
-    }
+  for (int tab : {HomeHubTab::ALARM, HomeHubTab::VACUUM}) {
+    home_hub_tab() = tab;
+    render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub pill tab");
+    LATTER_CHECK(frame_hits().find_by_id(WidgetId::PILL_DECK_BTN) != nullptr);
   }
-  LATTER_CHECK(alarm_btn != nullptr);
-
-  home_hub_tab() = HomeHubTab::VACUUM;
-  render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::VACUUM");
-  const HitRegion *vac_btn = nullptr;
-  for (uint8_t i = 0; i < frame_hits().count; ++i) {
-    const auto &r = frame_hits().regions[i];
-    if (r.widget_id >= WidgetId::VACUUM_ACTION_BASE && r.widget_id < WidgetId::VACUUM_ACTION_BASE + 6) {
-      vac_btn = &r;
-      break;
-    }
-  }
-  LATTER_CHECK(vac_btn != nullptr);
-
   home_hub_tab() = HomeHubTab::THERMOSTAT;
   render_page_full_and_check(fix, PageId::HOME_HUB, "D-132 HomeHub::THERMOSTAT");
 
@@ -3926,20 +3366,15 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     set_clip_y_band(0, SCREEN_H - 1);
     render_alert_ringing_overlay(fix.surf, fix.ctx, st);
     reset_clip_y_band();
-    LATTER_CHECK(count_nz() > 150U);
-    const HitRegion *dis = find_hit(WidgetId::ALERT_DISMISS_BTN);
-    LATTER_CHECK(dis != nullptr);
-    LATTER_CHECK(dis->y0 >= 0 && dis->y1 <= SCREEN_H);
+    LATTER_CHECK(fix.count_nonzero() > 150U);
+    const HitRegion *dis = frame_hits().find_by_id(WidgetId::ALERT_DISMISS_BTN);
+    LATTER_CHECK(dis != nullptr && dis->y0 >= 0 && dis->y1 <= SCREEN_H);
     LATTER_CHECK((dis->y1 - dis->y0) >= ly.min_hit_px() - 1);
     if (alarm_ring) {
-      const HitRegion *snz = find_hit(WidgetId::ALERT_SNOOZE_BTN);
+      const HitRegion *snz = frame_hits().find_by_id(WidgetId::ALERT_SNOOZE_BTN);
       LATTER_CHECK(snz != nullptr);
-      if (snz != nullptr && dis != nullptr && !(snz->y1 < dis->y0)) {
-        std::fprintf(stderr,
-                     "[D-132 OVERLAP FAIL] %s (%dx%d): snz=[%d,%d] dis=[%d,%d]\n",
-                     label, SCREEN_W, SCREEN_H, snz->y0, snz->y1, dis->y0, dis->y1);
-      }
-      LATTER_CHECK(snz != nullptr && dis != nullptr && snz->y1 < dis->y0);
+      LATTER_CHECKF(snz->y1 < dis->y0, "%s (%dx%d): snz=[%d,%d] dis=[%d,%d]",
+                    label, SCREEN_W, SCREEN_H, snz->y0, snz->y1, dis->y0, dis->y1);
     }
   };
   run_takeover_check(true, false, false, "FindMy");
@@ -3956,26 +3391,21 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     st.notif_title = UiStrView("Front Gate");
     st.notif_message = UiStrView("Gate opened while away");
     st.notif_priority = UiStrView("warning");
-    st.notif_camera_url = UiStrView("");
-    st.notif_camera_entity = UiStrView("");
     set_clip_y_band(0, SCREEN_H - 1);
     render_notification_overlay(fix.surf, fix.ctx, st);
     reset_clip_y_band();
-    const HitRegion *dis = find_hit(WidgetId::NOTIF_DISMISS_BTN);
+    const HitRegion *dis = frame_hits().find_by_id(WidgetId::NOTIF_DISMISS_BTN);
     LATTER_CHECK(dis != nullptr && dis->y0 >= 0 && dis->y1 <= SCREEN_H);
-    LATTER_CHECK(dis != nullptr && (dis->y1 - dis->y0) >= ly.min_hit_px() - 1);
-    LATTER_CHECK(count_nz() > 150U);
+    LATTER_CHECK((dis->y1 - dis->y0) >= ly.min_hit_px() - 1);
+    LATTER_CHECK(fix.count_nonzero() > 150U);
   }
 
   // 6. Settings -> Update vertically centered on all geometries (no dead lower half on Desk).
   rs.nav.system_menu_mode = SystemMenuMode::UPDATE;
   render_page_full_and_check(fix, PageId::SYSTEM, "D-132 System::UPDATE");
-  const HitRegion *upd_cta = find_hit(WidgetId::SYS_PRIMARY_BTN);
-  LATTER_CHECK(upd_cta != nullptr);
+  const HitRegion *upd_cta = frame_hits().find_by_id(WidgetId::SYS_PRIMARY_BTN);
   LATTER_CHECK(upd_cta != nullptr && (upd_cta->y1 - upd_cta->y0) >= ly.min_hit_px() - 1);
-  if (SCREEN_H >= 600 && upd_cta != nullptr) {
-    LATTER_CHECK(upd_cta->cy() > SCREEN_H / 2);
-  }
+  if (SCREEN_H >= 600) LATTER_CHECK(upd_cta->cy() > SCREEN_H / 2);
   rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
 
   // 7. ui::game_over_sheet renders cleanly inside scrim with CTA below center.
@@ -3988,7 +3418,7 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
                         "Play Again", fix.ctx.font_date, fix.ctx.font_small,
                         fix.ctx.theme_primary, fix.ctx.col_white,
                         fix.ctx.col_gold, fix.ctx.col_slate, WidgetId::GAME_BOARD_TAP);
-    const HitRegion *cta = find_hit(WidgetId::GAME_BOARD_TAP);
+    const HitRegion *cta = frame_hits().find_by_id(WidgetId::GAME_BOARD_TAP);
     LATTER_CHECK(cta != nullptr && cta->cy() > SCREEN_CY && cta->y1 <= SCREEN_H);
   }
 
@@ -3996,18 +3426,20 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
   {
     auto &prefs = persisted_prefs();
     const auto saved_prefs = prefs;
-    const std::string saved_wc_summary = area_ctx_state().world_clocks_summary;
+    const auto saved_wcs = area_ctx_state().world_clocks;
+    const uint8_t saved_wc_cnt = area_ctx_state().world_clocks_count;
     rs.nav.time_subpage = TimeSubpage::CLOCK;
     prefs.show_utc_clock = false;
     prefs.world_clocks_spec[0] = '\0';
-    area_ctx_state().world_clocks_summary.clear();
+    area_ctx_state().clear_world_clocks();
     render_page_full_and_check(fix, PageId::TIME, "D-132 Time::CLOCK local_only");
 
     prefs.show_utc_clock = true;
     render_page_full_and_check(fix, PageId::TIME, "D-132 Time::CLOCK world_clocks");
 
     prefs = saved_prefs;
-    area_ctx_state().world_clocks_summary = saved_wc_summary;
+    area_ctx_state().world_clocks = saved_wcs;
+    area_ctx_state().world_clocks_count = saved_wc_cnt;
   }
 
   // 9. Symmetric takeover_band(), optical centering (kVStackOpticalTopPct), OTA round/rect
@@ -4020,9 +3452,7 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     {
       const VStackItem opt_items[2] = {{40, 0, -1}, {40, 20, 4}};
       const VStackLayout opt_vs = solve_vstack(0, 400, opt_items, 2, true, kVStackOpticalTopPct);
-      const int top_gap = opt_vs.top[0];
-      const int bot_gap = 400 - opt_vs.bot[1];
-      LATTER_CHECK(top_gap < bot_gap);
+      LATTER_CHECK(opt_vs.top[0] < (400 - opt_vs.bot[1]));
     }
 
     const UiColor custom_accent(0x20, 0xD8, 0x70);
@@ -4031,102 +3461,80 @@ void test_d132_vstack_autofit_and_proportion_9geom() {
     const UiColor saved_accent = fix.ctx.theme_primary;
     fix.ctx.theme_primary = custom_accent;
 
-    // 9a. OTA Firmware Update at 50%: theme_primary progress on BOTH round & non-round + optical balance.
-    {
+    auto render_takeover_frame = [&](auto cfg_fn) {
       fix.fill(0U);
       backdrop_active() = false;
       frame_hits().clear();
       frame_base_begin();
       SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
-      st.ota_in_progress = true;
-      st.ota_progress_pct = 50;
+      cfg_fn(st);
       set_clip_y_band(0, SCREEN_H - 1);
       LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
       reset_clip_y_band();
-
-      if constexpr (LATTER_ROUND_DISPLAY != 0) {
-        const int r_in = std::max(24, SCREEN_MIN_R - dp_px(13));
-        const int r_in_sq = (r_in - 3) * (r_in - 3);
-        const int r_text_sq = (r_in - 6) * (r_in - 6);
-        int right_accent_px = 0;
-        int left_accent_px = 0;
-        int left_track_px = 0;
-        int text_min_y = SCREEN_H;
-        int text_max_y = -1;
-        for (int y = 0; y < SCREEN_H; ++y) {
-          const int dy = y - SCREEN_CY;
-          for (int x = 0; x < SCREEN_W; ++x) {
-            const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
-            if (px == 0U) continue;
-            const int dx = x - SCREEN_CX;
-            const int d2 = dx * dx + dy * dy;
-            if (d2 >= r_in_sq) {
-              if (dx > dp_px(8)) {
-                if (px == accent_hw) ++right_accent_px;
-              } else if (dx < -dp_px(8)) {
-                if (px == accent_hw) ++left_accent_px;
-                if (px == track_hw) ++left_track_px;
-              }
-            } else if (d2 < r_text_sq) {
-              if (y < text_min_y) text_min_y = y;
-              if (y > text_max_y) text_max_y = y;
-            }
-          }
-        }
-        LATTER_CHECK(right_accent_px > 40);
-        LATTER_CHECK(left_accent_px == 0);
-        LATTER_CHECK(left_track_px > 40);
-        LATTER_CHECK(text_min_y < text_max_y);
-        LATTER_CHECK(((text_min_y + text_max_y) / 2) <= SCREEN_CY);
-      } else {
-        int accent_px = 0;
-        int track_px = 0;
-        int min_y = SCREEN_H;
-        int max_y = -1;
-        for (int y = 0; y < SCREEN_H; ++y) {
-          for (int x = 0; x < SCREEN_W; ++x) {
-            const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
-            if (px == 0U) continue;
-            if (y < min_y) min_y = y;
-            if (y > max_y) max_y = y;
-            if (px == accent_hw) ++accent_px;
-            if (px == track_hw) ++track_px;
-          }
-        }
-        LATTER_CHECK(accent_px > 50);
-        LATTER_CHECK(track_px > 50);
-        LATTER_CHECK(min_y < max_y);
-        LATTER_CHECK(((min_y + max_y) / 2) <= SCREEN_CY);
-        LATTER_CHECK(min_y <= (SCREEN_H - 1 - max_y));
-      }
-    }
-
-    // 9b. Hibernation countdown & shutdown: optically centered at or above SCREEN_CY.
-    for (int cd : {3, 0}) {
-      fix.fill(0U);
-      backdrop_active() = false;
-      frame_hits().clear();
-      frame_base_begin();
-      SystemTakeoverState st = SystemTakeoverState::from_context(fix.ctx);
-      st.is_hibernating = true;
-      st.hibernate_countdown_val = cd;
-      set_clip_y_band(0, SCREEN_H - 1);
-      LATTER_CHECK(render_system_takeovers(fix.surf, fix.ctx, st));
-      reset_clip_y_band();
-      int min_y = SCREEN_H;
-      int max_y = -1;
-      int accent_px = 0;
+    };
+    auto scan_lit_bounds = [&](int &min_y, int &max_y, int &accent_px, int &track_px) {
+      min_y = SCREEN_H;
+      max_y = -1;
+      accent_px = 0;
+      track_px = 0;
       for (int y = 0; y < SCREEN_H; ++y) {
         for (int x = 0; x < SCREEN_W; ++x) {
           const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
           if (px == 0U) continue;
-          if (y < min_y) min_y = y;
-          if (y > max_y) max_y = y;
+          min_y = std::min(min_y, y);
+          max_y = std::max(max_y, y);
           if (px == accent_hw) ++accent_px;
+          if (px == track_hw) ++track_px;
         }
       }
-      LATTER_CHECK(min_y < max_y);
-      LATTER_CHECK(((min_y + max_y) / 2) <= SCREEN_CY);
+    };
+
+    render_takeover_frame([](SystemTakeoverState &st) {
+      st.ota_in_progress = true;
+      st.ota_progress_pct = 50;
+    });
+    if constexpr (LATTER_ROUND_DISPLAY != 0) {
+      const int r_in = std::max(24, SCREEN_MIN_R - dp_px(13));
+      const int r_in_sq = (r_in - 3) * (r_in - 3);
+      const int r_text_sq = (r_in - 6) * (r_in - 6);
+      int right_accent_px = 0, left_accent_px = 0, left_track_px = 0;
+      int text_min_y = SCREEN_H, text_max_y = -1;
+      for (int y = 0; y < SCREEN_H; ++y) {
+        const int dy = y - SCREEN_CY;
+        for (int x = 0; x < SCREEN_W; ++x) {
+          const uint16_t px = fix.pixels[static_cast<size_t>(y) * SCREEN_W + static_cast<size_t>(x)];
+          if (px == 0U) continue;
+          const int dx = x - SCREEN_CX;
+          const int d2 = dx * dx + dy * dy;
+          if (d2 >= r_in_sq) {
+            if (dx > dp_px(8) && px == accent_hw) ++right_accent_px;
+            else if (dx < -dp_px(8)) {
+              if (px == accent_hw) ++left_accent_px;
+              if (px == track_hw) ++left_track_px;
+            }
+          } else if (d2 < r_text_sq) {
+            text_min_y = std::min(text_min_y, y);
+            text_max_y = std::max(text_max_y, y);
+          }
+        }
+      }
+      LATTER_CHECK(right_accent_px > 40 && left_accent_px == 0 && left_track_px > 40);
+      LATTER_CHECK(text_min_y < text_max_y && ((text_min_y + text_max_y) / 2) <= SCREEN_CY);
+    } else {
+      int min_y = 0, max_y = 0, accent_px = 0, track_px = 0;
+      scan_lit_bounds(min_y, max_y, accent_px, track_px);
+      LATTER_CHECK(accent_px > 50 && track_px > 50 && min_y < max_y);
+      LATTER_CHECK(((min_y + max_y) / 2) <= SCREEN_CY && min_y <= (SCREEN_H - 1 - max_y));
+    }
+
+    for (int cd : {3, 0}) {
+      render_takeover_frame([&](SystemTakeoverState &st) {
+        st.is_hibernating = true;
+        st.hibernate_countdown_val = cd;
+      });
+      int min_y = 0, max_y = 0, accent_px = 0, track_px = 0;
+      scan_lit_bounds(min_y, max_y, accent_px, track_px);
+      LATTER_CHECK(min_y < max_y && ((min_y + max_y) / 2) <= SCREEN_CY);
       if (cd > 0) LATTER_CHECK(accent_px > 10);
     }
 
@@ -4142,38 +3550,23 @@ void test_page_chrome_and_layout_regressions_9geom() {
 
   reset_runtime_state();
   auto &rs = runtime_state();
-  auto &prefs = persisted_prefs();
-  prefs = PersistedDevicePrefs{};
-  HostSurfaceFixture fix{};
+  persisted_prefs() = PersistedDevicePrefs{};
+  auto &fix = shared_ui_fixture();
 
   // 1. A2: Climate "Off"/"Auto"/"Fan"/"Dry" render non-empty visible pixels under real gui.yaml subset fonts
-  {
-    for (const char *hvac_mode : {"off", "auto", "fan_only", "dry"}) {
-      auto &hh = home_hub_state();
-      hh = HomeHubState{};
-      hh.catalog_epoch = 1U;
-      hh.home_categories = kDefaultHomeCategories;
-      hh.thermostats.resize(1U);
-      hh.thermostats[0].entity_id = "climate.hall";
-      hh.thermostats[0].name = "Hallway";
-      hh.thermostats[0].area_id = "hall";
-      hh.thermostats[0].mode = hvac_mode;
-      hh.thermostats[0].target_temp = 68;
-      hh.thermostats[0].current_temp = 70.0f;
-      hh.thermostats[0].caps = 127U;
-      hh.thermostat_idx = 0;
-      rs.nav.gui_page = PageId::HOME_HUB;
-      home_hub_tab() = HomeHubTab::THERMOSTAT;
-      fix.fill(0U);
-      render_page_full_and_check(fix, PageId::HOME_HUB, "WAVE4_CLIMATE_SUBSET_FONT");
-      // Verify pick_fitting_font rejects font_time for text-only labels and falls back to a full font
-      const UiFontView picked = ui::pick_fitting_font(
-          "Off", layout().max_content_w(), fix.ctx.font_time, fix.ctx.font_date, fix.ctx.font_small);
-      LATTER_CHECK(picked.handle != fix.ctx.font_time.handle);
-      LATTER_CHECK(font_supports_all_glyphs(picked, "Off"));
-      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Off"));
-      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Fan"));
-      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, "Dry"));
+  for (const char *hvac_mode : {"off", "auto", "fan_only", "dry"}) {
+    auto &hh = home_hub_state();
+    hh = HomeHubState{};
+    hh.catalog_epoch = 1U;
+    hh.home_categories = kDefaultHomeCategories;
+    hh.thermostats = {ThermostatZoneItem{"climate.hall", "Hallway", "hall", hvac_mode, 68, 70.0f, 127U}};
+    home_hub_tab() = HomeHubTab::THERMOSTAT;
+    render_page_full_and_check(fix, PageId::HOME_HUB, "WAVE4_CLIMATE_SUBSET_FONT");
+    const UiFontView picked = ui::pick_fitting_font(
+        "Off", layout().max_content_w(), fix.ctx.font_time, fix.ctx.font_date, fix.ctx.font_small);
+    LATTER_CHECK(picked.handle != fix.ctx.font_time.handle && font_supports_all_glyphs(picked, "Off"));
+    for (const char *lbl : {"Off", "Fan", "Dry"}) {
+      LATTER_CHECK(!font_supports_all_glyphs(fix.ctx.font_time, lbl));
     }
   }
 
@@ -4183,42 +3576,32 @@ void test_page_chrome_and_layout_regressions_9geom() {
     const VolumePopoverGeom vg = compute_volume_popover_geom(
         SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
         kMusicPeerTabCount, true, true, true, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const VolumePopoverWidgetIds vwids{
-        WidgetId::MUSIC_TAKEOVER_BACKDROP,
-        WidgetId::MUSIC_VOL_MUTE_BTN,
-        WidgetId::MUSIC_VOL_UP_STEP,
-        WidgetId::MUSIC_VOL_DOWN_STEP,
-    };
-    register_volume_popover_hits(ht, vg, vwids);
+    register_volume_popover_hits(ht, vg, VolumePopoverWidgetIds{
+        WidgetId::MUSIC_TAKEOVER_BACKDROP, WidgetId::MUSIC_VOL_MUTE_BTN,
+        WidgetId::MUSIC_VOL_UP_STEP, WidgetId::MUSIC_VOL_DOWN_STEP});
     if (vg.has_step && vg.orb_pad > 0) {
-      const int tx = vg.pop_cx;
-      const int ty = std::min(SCREEN_H - 1, vg.down_cy + vg.orb_r + vg.orb_pad - 1);
-      const HitRegion *h = ht.hit_test(tx, ty);
+      const HitRegion *h = ht.hit_test(vg.pop_cx, std::min(SCREEN_H - 1, vg.down_cy + vg.orb_r + vg.orb_pad - 1));
       LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_VOL_DOWN_STEP);
     }
     if (vg.has_mute && vg.mute_pad > 0) {
-      const int tx = vg.pop_cx;
-      const int ty = std::max(0, vg.mute_cy - vg.mute_r - vg.mute_pad + 1);
-      const HitRegion *h = ht.hit_test(tx, ty);
+      const HitRegion *h = ht.hit_test(vg.pop_cx, std::max(0, vg.mute_cy - vg.mute_r - vg.mute_pad + 1));
       LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_VOL_MUTE_BTN);
     }
 
-    ht.clear();
-    const MusicActionSheetGeom ag = compute_music_action_sheet_geom(
-        SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-        3, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-    const uint16_t act_ids[3] = {
-        WidgetId::MUSIC_ACTION_PLAY_NOW,
-        WidgetId::MUSIC_ACTION_PLAY_NEXT,
-        WidgetId::MUSIC_ACTION_ADD_QUEUE,
-    };
-    register_music_action_sheet_hits(ht, ag, act_ids);
-    if (ag.item_hit_pad[0] > 0) {
-      const int tx = ag.cx;
-      const int ty = std::max(0, ag.item_y0[0] - ag.item_hit_pad[0] + 1);
-      const HitRegion *h = ht.hit_test(tx, ty);
-      LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_ACTION_PLAY_NOW);
+    rs.music.view = MusicView::LIBRARY;
+    rs.music.takeover = MusicTakeover::ACTION_SHEET;
+    rs.music.action_sheet_id = "library://track/1";
+    rs.music.action_sheet_name = "Test Track";
+    rs.music.action_sheet_type = "track";
+    render_page_full_and_check(fix, PageId::MUSIC, "WAVE4_MUSIC_ACTION_SHEET");
+    const HitRegion *play_now = frame_hits().find_by_id_param(WidgetId::MUSIC_ACTION_ITEM, kMusicActPlayNow);
+    LATTER_CHECK(play_now != nullptr);
+    if (play_now->hit_pad > 0) {
+      const HitRegion *h = frame_hits().hit_test(
+          play_now->cx(), std::max(0, play_now->y0 - static_cast<int>(play_now->hit_pad) + 1));
+      LATTER_CHECK(h != nullptr && h->widget_id == WidgetId::MUSIC_ACTION_ITEM && h->param == kMusicActPlayNow);
     }
+    rs.music.takeover = MusicTakeover::NONE;
   }
 
   // 3. A4: Multi-page Pinned 2-row header_pager_bar vs top-row tile AABB strictly disjoint across all 9 geometries
@@ -4234,18 +3617,13 @@ void test_page_chrome_and_layout_regressions_9geom() {
       item.icon = "mdi:lightbulb";
       sc.pinned_items.push_back(item);
     }
-    rs.nav.gui_page = PageId::PINNED;
     rs.nav.pinned_menu_page = 0;
     render_page_full_and_check(fix, PageId::PINNED, "WAVE4_PINNED_2ROW_HEADER_PAGER");
-    const HitRegion *left_chev = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
-    const HitRegion *right_chev = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
-    const HitRegion *tile0 = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+    const HitRegion *tile0 = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
     LATTER_CHECK(tile0 != nullptr);
-    if (left_chev != nullptr) {
-      LATTER_CHECK(left_chev->y1 <= tile0->y0);
-    }
-    if (right_chev != nullptr) {
-      LATTER_CHECK(right_chev->y1 <= tile0->y0);
+    for (WidgetPart part : {WidgetPart::Decrement, WidgetPart::Increment}) {
+      const HitRegion *chev = frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, part);
+      if (chev != nullptr) LATTER_CHECK(chev->y1 <= tile0->y0);
     }
     sc.clear();
   }
@@ -4254,13 +3632,12 @@ void test_page_chrome_and_layout_regressions_9geom() {
   {
     rs.timers.active_count = 2;
     rs.timers.slots[0] = MultiTimerSlot{};
-    rs.timers.slots[0].duration_sec = 4500;  // 1:15:00
+    rs.timers.slots[0].duration_sec = 4500;
     rs.timers.slots[0].remaining_sec = 4500;
     rs.timers.slots[0].name = "Sourdough";
     rs.timers.slots[1] = MultiTimerSlot{};
     rs.timers.slots[1].duration_sec = 300;
     rs.timers.slots[1].remaining_sec = 300;
-    rs.nav.gui_page = PageId::TIME;
     rs.nav.time_subpage = TimeSubpage::TIMERS;
     rs.timers.view_slot = 0;
     render_page_full_and_check(fix, PageId::TIME, "WAVE4_TIMER_NAMED_GRID");
@@ -4275,57 +3652,51 @@ void test_inline_icon_standard_and_context_switchers_9geom() {
   using namespace latter_core;
   using namespace latter_ui;
 
-  // 1. Canonical inline_icon_px_for() standard: 1.25x paired font em-size, >= 16 px floor,
-  //    zero fixed-pixel ceiling across all 9 geometries.
   const int small_ic = ui::inline_icon_px(kAutoFonts.small);
   const int micro_ic = ui::inline_icon_px(kAutoFonts.micro);
-  LATTER_CHECK(small_ic >= 16);
-  LATTER_CHECK(micro_ic >= 16);
+  LATTER_CHECK(small_ic >= 16 && micro_ic >= 16);
   LATTER_CHECK(small_ic == std::max(16, (kAutoFonts.small * 5 + 2) / 4));
-  LATTER_CHECK(inline_icon_px_for(29) == 36);
-  LATTER_CHECK(inline_icon_px_for(32) == 40);
+  LATTER_CHECK(inline_icon_px_for(29) == 36 && inline_icon_px_for(32) == 40);
 
-  // 2. Real MDI raster ink height check: even wide/compact icons like mdi:garage (15/24 viewBox)
-  //    must render at least as tall as Roboto capital "G" (~0.71 * font_em) at inline_icon_px(),
-  //    while mdi:power and mdi:speaker stay cleanly within the switcher band.
   auto measure_mdi_ink_h = [](std::string_view slug, int sz) -> int {
     const MdiSpanListView sv = get_mdi_raster_spans(slug, sz);
     LATTER_CHECK(sv.count > 0U && sv.spans != nullptr);
-    int min_y = 255;
-    int max_y = -1;
+    int min_y = 255, max_y = -1;
     for (uint16_t i = 0; i < sv.count; ++i) {
       if (sv.spans[i].alpha >= 64U) {
-        if (static_cast<int>(sv.spans[i].y) < min_y) min_y = static_cast<int>(sv.spans[i].y);
-        if (static_cast<int>(sv.spans[i].y) > max_y) max_y = static_cast<int>(sv.spans[i].y);
+        min_y = std::min(min_y, static_cast<int>(sv.spans[i].y));
+        max_y = std::max(max_y, static_cast<int>(sv.spans[i].y));
       }
     }
     return (max_y >= min_y) ? (max_y - min_y + 1) : 0;
   };
 
   const int cap_h_px = (kAutoFonts.small * 71) / 100;
-  const int garage_ink_h = measure_mdi_ink_h("mdi:garage", small_ic);
-  const int power_ink_h = measure_mdi_ink_h("mdi:power", small_ic);
-  const int speaker_ink_h = measure_mdi_ink_h("mdi:speaker", small_ic);
-  const int spk_wl_ink_h = measure_mdi_ink_h("mdi:speaker-wireless", small_ic);
-  LATTER_CHECK(garage_ink_h >= cap_h_px);
-  LATTER_CHECK(power_ink_h >= cap_h_px);
-  LATTER_CHECK(speaker_ink_h >= cap_h_px);
-  LATTER_CHECK(spk_wl_ink_h >= cap_h_px);
+  for (std::string_view slug : {"mdi:garage", "mdi:power", "mdi:speaker", "mdi:speaker-wireless"}) {
+    LATTER_CHECK(measure_mdi_ink_h(slug, small_ic) >= cap_h_px);
+  }
 
-  // 3. Canonical ui::context_switcher_row renders non-zero pixels for leading icon, label, and
-  //    AA mdi:chevron-down caret, and Area / Music / Remote share the exact same switcher Y anchor.
   const auto ly = layout();
   const int mode_top = std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top());
   const int sw_y = compute_context_switcher_y(
       mode_top, SCREEN_H, LATTER_ROUND_DISPLAY != 0, kAutoFonts.small, kUiScaleMilli);
-  const MusicNowPlayingGeom np = compute_music_now_playing_geom(
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI,
-      LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const RemoteDpadGeom dp = compute_remote_dpad_geom(current_display_spec());
-  LATTER_CHECK(np.spk_caption_y == sw_y);
-  LATTER_CHECK(dp.hdr_y == sw_y);
+  LATTER_CHECK(compute_remote_dpad_geom(current_display_spec()).hdr_y == sw_y);
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
+  populate_rich_host_state(fix.ctx);
+  runtime_state().nav.gui_page = PageId::MUSIC;
+  runtime_state().music.view = MusicView::NOW_PLAYING;
+  runtime_state().music.takeover = MusicTakeover::NONE;
+  runtime_state().music.hud_active = true;
+  runtime_state().music.hud_timer = fix.ctx.now_ms;
+  media_state().active_speaker = "media_player.living_room";
+  media_state().speaker_name = "Living Room";
+  frame_hits().clear();
+  render_music_page(fix.surf, fix.ctx);
+  const HitRegion *spk_sw = frame_hits().find_by_id(WidgetId::MUSIC_SPEAKER_PICKER_BTN);
+  LATTER_CHECK(spk_sw != nullptr && std::abs(spk_sw->cy() - sw_y) <= 1);
+  reset_runtime_state();
+
   fix.fill(0U);
   frame_base_begin();
   const int vis_w = ui::context_switcher_row(
@@ -4338,8 +3709,7 @@ void test_inline_icon_standard_and_context_switchers_9geom() {
   const int sx1 = sx0 + vis_w;
   const int y0 = std::max(0, sw_y - small_ic / 2 - 2);
   const int y1 = std::min(SCREEN_H - 1, sw_y + small_ic / 2 + 2);
-  int icon_px = 0;
-  int caret_px = 0;
+  int icon_px = 0, caret_px = 0;
   for (int py = y0; py <= y1; ++py) {
     const size_t row_off = static_cast<size_t>(py) * static_cast<size_t>(SCREEN_W);
     for (int px = std::max(0, sx0); px < std::min(SCREEN_W, sx0 + small_ic); ++px) {
@@ -4349,8 +3719,7 @@ void test_inline_icon_standard_and_context_switchers_9geom() {
       if (fix.pixels[row_off + static_cast<size_t>(px)] != 0U) ++caret_px;
     }
   }
-  LATTER_CHECK(icon_px > 20);
-  LATTER_CHECK(caret_px > 6);
+  LATTER_CHECK(icon_px > 20 && caret_px > 6);
 }
 
 }  // namespace

@@ -78,7 +78,7 @@ api:
 
     - action: latter_factory_reset
       then:
-        - lambda: 'latter_core::latter_runtime().factory_reset_device();'
+        - lambda: 'latter_core::latter_runtime_component().factory_reset_device();'
 
     - action: latter_set_beacon_uuid
       id: latter_set_beacon_uuid_action
@@ -212,7 +212,7 @@ button:
     icon: "mdi:restart"
     entity_category: config
     on_press:
-      - lambda: 'latter_core::latter_runtime().restart_device();'
+      - lambda: 'latter_core::latter_runtime_component().restart_device();'
 
 binary_sensor:
   - id: !extend boot_button

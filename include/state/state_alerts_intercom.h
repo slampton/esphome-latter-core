@@ -61,7 +61,7 @@ struct AlertQueueEntry {
   AlertPriority priority_level = AlertPriority::Normal;
   uint32_t duration_ms = 10000U;
   bool chime = true;
-  std::string camera_url = "";
+  PsramString camera_url = "";
   std::string camera_entity = "";
 
   bool is_critical() const noexcept {
@@ -77,9 +77,9 @@ struct AlertBannerState {
   std::string message = "";
   std::string priority = "normal";
   AlertPriority priority_level = AlertPriority::Normal;
-  std::string camera_url = "";
+  PsramString camera_url = "";
   std::string camera_entity = "";
-  std::string loaded_camera_url = "";
+  PsramString loaded_camera_url = "";
   uint32_t start_ms = 0;
   uint32_t duration_ms = 10000U;
   int last_seen_alert_id = -1;
@@ -295,7 +295,7 @@ struct IntercomCallState {
   std::string duplex{};        // "" | full | ptt | listen
   bool muted = false;
   bool talking = false;
-  std::string ws_url{};
+  PsramString ws_url{};
   uint32_t local_active_since_ms = 0;
 
   bool is_idle() const noexcept { return state.empty() || state == "idle"; }
@@ -343,7 +343,7 @@ struct CamerasRuntimeState {
   bool has_imu_orient = false;
   bool last_imu_landscape = false;
   bool doorbell_live_popup_active = false;
-  std::string inflight_snapshot_url{};
+  PsramString inflight_snapshot_url{};
   std::string inflight_snapshot_entity{};
   bool inflight_snapshot_fill = false;
   bool inflight_snapshot_rot90 = false;
@@ -389,6 +389,84 @@ struct CameraRecord {
   bool unlock_is_lock() const noexcept { return unlock_entity.starts_with("lock."); }
 };
 
+struct ScreensaverCameraTargets {
+  static constexpr size_t kMaxGridTargets = 8U;
+  PsramString single{};
+  std::array<PsramString, kMaxGridTargets> grid{};
+  uint8_t grid_count = 0;
+  uint64_t wire_hash = kFnv1a64Offset;
+
+  void clear() noexcept {
+    single.clear();
+    for (auto &g : grid) g.clear();
+    grid_count = 0;
+    wire_hash = kFnv1a64Offset;
+  }
+  bool empty() const noexcept { return single.empty() && grid_count == 0U; }
+};
+
+inline bool parse_screensaver_camera_targets(std::string_view raw,
+                                             ScreensaverCameraTargets &out) {
+  out.clear();
+  const std::string_view trimmed = trim_ascii_ws(raw);
+  if (trimmed.empty()) return true;
+  JsonCursor cur(trimmed);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) {
+    out.clear();
+    return false;
+  }
+  std::string_view key;
+  std::string key_scratch;
+  while (cur.next_key(obj, key, key_scratch)) {
+    bool ok = true;
+    if (key == "single") {
+      PsramString s;
+      ok = cur.read_string_or_null(s);
+      if (ok) out.single.assign(trim_ascii_ws(s.view()));
+    } else if (key == "grid") {
+      if (cur.peek_type() == JsonType::Array) {
+        JsonArrayIter arr{};
+        ok = cur.enter_array(arr);
+        while (ok && cur.next_elem(arr)) {
+          PsramString item;
+          if (!cur.read_string_or_null(item)) {
+            ok = false;
+            break;
+          }
+          const std::string_view seg = trim_ascii_ws(item.view());
+          if (!seg.empty() && out.grid_count < ScreensaverCameraTargets::kMaxGridTargets) {
+            bool dup = false;
+            for (uint8_t i = 0; i < out.grid_count; ++i) {
+              if (out.grid[i] == seg) {
+                dup = true;
+                break;
+              }
+            }
+            if (!dup) out.grid[out.grid_count++].assign(seg);
+          }
+        }
+      } else if (cur.peek_type() == JsonType::Null) {
+        ok = cur.read_null();
+      } else {
+        ok = false;
+      }
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) {
+      out.clear();
+      return false;
+    }
+  }
+  if (!cur.ok()) {
+    out.clear();
+    return false;
+  }
+  out.wire_hash = fnv1a_64(trimmed);
+  return true;
+}
+
 struct CamerasState {
   uint32_t catalog_epoch = 0;
   uint32_t catalog_rev = 0;
@@ -400,20 +478,24 @@ struct CamerasState {
   uint32_t stage_rev = 0;
   uint16_t stage_next_chunk = 0;
   uint16_t stage_chunk_count = 0;
-  std::string stage_snapshot_url = "";
-  std::string stage_stream_url = "";
-  std::string stage_grid_url = "";
-  std::string stage_screensaver_cameras = "";
+  PsramString stage_snapshot_url = "";
+  PsramString stage_stream_url = "";
+  PsramString stage_grid_url = "";
+  ScreensaverCameraTargets stage_screensaver_cameras{};
   PsramVector<CameraRecord> stage_records{};
   PsramVector<PsramString> stage_reply_phrases{};
 
-  std::string camera_snapshot_url = "";
-  std::string camera_stream_url = "";
-  std::string camera_grid_url = "";
-  std::string screensaver_cameras = "";
+  PsramString camera_snapshot_url = "";
+  PsramString camera_stream_url = "";
+  PsramString camera_grid_url = "";
+  ScreensaverCameraTargets screensaver_cameras{};
   PsramVector<CameraRecord> records{};
   PsramVector<PsramString> reply_phrases{};
   bool cold_has_cameras = false;  // Cold-boot structural hint from HibernateSnapshot until live cameras_catalog arrives
+
+  void set_screensaver_cameras_json(std::string_view raw) {
+    (void)parse_screensaver_camera_targets(raw, screensaver_cameras);
+  }
 
   void clear_catalog_staging() {
     stage_epoch = 0U;
@@ -509,21 +591,6 @@ inline int count_configured_cameras(const CamerasState &cs = cameras_state()) no
   if (!cs.records.empty()) return static_cast<int>(cs.records.size());
   return (!cs.camera_stream_url.empty() || !cs.camera_snapshot_url.empty()) ? 1 : 0;
 }
-
-inline int resolved_doorbell_reply_phrases(const CamerasState &cs, std::vector<std::string> &out) {
-  out.clear();
-  out.reserve(cs.reply_phrases.empty() ? 3U : cs.reply_phrases.size());
-  for (const auto &p : cs.reply_phrases) {
-    out.push_back(p.str());
-  }
-  if (out.empty()) {
-    out.emplace_back("Be right there.");
-    out.emplace_back("Leave it at the door.");
-    out.emplace_back("Not interested, thanks.");
-  }
-  return static_cast<int>(out.size());
-}
-
 
 inline bool can_start_online_art_fetch(bool has_existing_buffer = false) noexcept {
 #if defined(ESP_PLATFORM)
@@ -869,7 +936,7 @@ struct ScreensaverCameraSelection {
 template <typename VecT>
 inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
     const VecT &cams_vec,
-    std::string_view screensaver_cameras_wire,
+    const ScreensaverCameraTargets &targets,
     uint8_t layout_idx) {
   ScreensaverCameraSelection out{};
   const int cam_cnt = static_cast<int>(cams_vec.size());
@@ -879,72 +946,17 @@ inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
   }
 
   const bool want_grid = (layout_idx == static_cast<uint8_t>(ScreensaverCameraLayout::Grid));
-  std::string single_raw;
-  const std::string_view wire_trimmed = trim_ascii_ws(screensaver_cameras_wire);
-  if (!wire_trimmed.empty()) {
-    JsonCursor cur(wire_trimmed);
-    JsonObjectIter obj{};
-    bool parse_ok = cur.enter_object(obj);
-    if (parse_ok) {
-      std::string_view key;
-      std::string key_scratch;
-      while (cur.next_key(obj, key, key_scratch)) {
-        bool ok = true;
-        if (key == "single") {
-          ok = cur.read_string_or_null(single_raw);
-        } else if (key == "grid") {
-          if (cur.peek_type() == JsonType::Array) {
-            JsonArrayIter arr{};
-            ok = cur.enter_array(arr);
-            while (ok && cur.next_elem(arr)) {
-              std::string item;
-              if (!cur.read_string_or_null(item)) {
-                ok = false;
-                break;
-              }
-              if (want_grid && out.count < 4) {
-                const std::string_view seg = trim_ascii_ws(item);
-                if (!seg.empty() && find_camera_index_by_entity(cams, cam_cnt, seg) >= 0) {
-                  bool dup = false;
-                  for (int i = 0; i < out.count; ++i) {
-                    if (out.entity_ids[i] == seg) {
-                      dup = true;
-                      break;
-                    }
-                  }
-                  if (!dup) {
-                    out.entity_ids[out.count++] = std::string(seg);
-                  }
-                }
-              }
-            }
-          } else if (cur.peek_type() == JsonType::Null) {
-            ok = cur.read_null();
-          } else {
-            ok = false;
-          }
-        } else {
-          ok = cur.skip_value();
-        }
-        if (!ok) {
-          parse_ok = false;
-          break;
-        }
-      }
-      if (!cur.ok()) parse_ok = false;
-    }
-    if (!parse_ok) {
-      single_raw.clear();
-      out.count = 0;
-    }
-  }
-  const std::string_view single_spec = trim_ascii_ws(single_raw);
-
   if (want_grid) {
+    for (uint8_t i = 0; i < targets.grid_count && out.count < 4; ++i) {
+      const std::string_view seg = targets.grid[i].view();
+      if (!seg.empty() && find_camera_index_by_entity(cams, cam_cnt, seg) >= 0) {
+        out.entity_ids[out.count++] = std::string(seg);
+      }
+    }
     if (out.count == 0) {
       const int lim = std::min(4, cam_cnt);
       for (int i = 0; i < lim; ++i) {
-        out.entity_ids[out.count++] = cams[i].entity_id;
+        out.entity_ids[out.count++] = cams[i].entity_id.str();
       }
     }
     out.is_grid = (out.count > 1);
@@ -953,8 +965,8 @@ inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
 
   // Single layout: explicit pick -> pinned camera -> first visible camera
   int chosen = -1;
-  if (!single_spec.empty()) {
-    chosen = find_camera_index_by_entity(cams, cam_cnt, single_spec);
+  if (!targets.single.empty()) {
+    chosen = find_camera_index_by_entity(cams, cam_cnt, targets.single.view());
   }
   if (chosen < 0) {
     chosen = find_pinned_camera_index(cams, cam_cnt);
@@ -964,8 +976,18 @@ inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
   }
   out.is_grid = false;
   out.count = 1;
-  out.entity_ids[0] = cams[chosen].entity_id;
+  out.entity_ids[0] = cams[chosen].entity_id.str();
   return out;
+}
+
+template <typename VecT>
+inline ScreensaverCameraSelection resolve_screensaver_camera_targets(
+    const VecT &cams_vec,
+    std::string_view screensaver_cameras_wire,
+    uint8_t layout_idx) {
+  ScreensaverCameraTargets parsed{};
+  (void)parse_screensaver_camera_targets(screensaver_cameras_wire, parsed);
+  return resolve_screensaver_camera_targets(cams_vec, parsed, layout_idx);
 }
 
 

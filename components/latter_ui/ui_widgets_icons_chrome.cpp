@@ -72,82 +72,123 @@ void draw_tabular_digits(Rgb565Surface &it, int x_left, int cy,
   }
 }
 
-const char *route_icon_slug(RouteId route) noexcept {
+namespace {
+
+struct RouteIconPair {
+  const char *slug;
+  const char *fallback;
+};
+
+constexpr RouteIconPair resolve_route_icon_pair(RouteId route) noexcept {
   switch (route) {
-    case RouteId::APP_AREA:            return "mdi:sofa";
-    case RouteId::APP_PINNED:          return "mdi:pin";
-    case RouteId::APP_MUSIC:           return "mdi:music";
-    case RouteId::MUSIC_LIBRARY:       return "mdi:music-box";
-    case RouteId::MUSIC_SPEAKERS:      return "mdi:speaker-multiple";
-    case RouteId::MUSIC_FAVORITES:     return "mdi:heart";
-    case RouteId::MUSIC_PLAYLISTS:     return "mdi:playlist-music";
-    case RouteId::MUSIC_QUEUE:         return "mdi:playlist-play";
-    case RouteId::MUSIC_ALBUM_TRACKS:  return "mdi:album";
-    case RouteId::MUSIC_LYRICS:        return "mdi:script-text";
-    case RouteId::MUSIC_INFO:          return "mdi:information";
-    case RouteId::APP_HOME_HUB:        return "mdi:home";
-    case RouteId::HOME_HUB_ALARM:      return "mdi:shield-home";
-    case RouteId::APP_CAMERAS:         return "mdi:cctv";
-    case RouteId::CAMERAS_GRID:        return "mdi:view-grid";
-    case RouteId::CAMERAS_SINGLE:      return "mdi:video";
-    case RouteId::CAMERAS_CAROUSEL:    return "mdi:view-carousel";
-    case RouteId::CAMERAS_PINNED:      return "mdi:pin";
-    case RouteId::HOME_HUB_INTERCOM:   return "mdi:bullhorn";
-    case RouteId::HOME_HUB_THERMOSTAT: return "mdi:thermostat";
-    case RouteId::AREA_CLIMATE:        return "mdi:thermometer";
-    case RouteId::HOME_HUB_ENTRY:      return "mdi:lock";
-    case RouteId::HOME_HUB_VACUUM:     return "mdi:robot-vacuum";
-    case RouteId::AREA_PICKER:         return "mdi:floor-plan";
-    case RouteId::AREA_PINNED:         return "mdi:pin";
-    case RouteId::AREA_SCENE:          return "mdi:shimmer";
-    case RouteId::AREA_LIGHT:          return "mdi:lightbulb";
-    case RouteId::AREA_COVER:          return "mdi:blinds-horizontal";
-    case RouteId::AREA_FAN:            return "mdi:fan";
-    case RouteId::AREA_SWITCH:         return "mdi:toggle-switch";
-    case RouteId::AREA_MEDIA:          return "mdi:television-speaker";
-    case RouteId::APP_REMOTE:          return "mdi:remote-tv";
-    case RouteId::REMOTE_DEVICES:      return "mdi:remote";
+    case RouteId::APP_AREA:            return {"mdi:sofa", "mdi:sofa"};
+    case RouteId::APP_PINNED:          return {"mdi:pin", "mdi:pin"};
+    case RouteId::APP_MUSIC:           return {"mdi:music", "mdi:music"};
+    case RouteId::MUSIC_LIBRARY:       return {"mdi:music-box", "mdi:music"};
+    case RouteId::MUSIC_SPEAKERS:      return {"mdi:speaker-multiple", "mdi:music"};
+    case RouteId::MUSIC_FAVORITES:     return {"mdi:heart", "mdi:music"};
+    case RouteId::MUSIC_PLAYLISTS:     return {"mdi:playlist-music", "mdi:music"};
+    case RouteId::MUSIC_QUEUE:         return {"mdi:playlist-play", "mdi:music"};
+    case RouteId::MUSIC_ALBUM_TRACKS:  return {"mdi:album", "mdi:music"};
+    case RouteId::MUSIC_LYRICS:        return {"mdi:script-text", "mdi:music"};
+    case RouteId::MUSIC_INFO:          return {"mdi:information", "mdi:music"};
+    case RouteId::APP_HOME_HUB:        return {"mdi:home", "mdi:home"};
+    case RouteId::HOME_HUB_ALARM:      return {"mdi:shield-home", "mdi:home"};
+    case RouteId::HOME_HUB_INTERCOM:   return {"mdi:bullhorn", "mdi:home"};
+    case RouteId::HOME_HUB_THERMOSTAT: return {"mdi:thermostat", "mdi:thermometer"};
+    case RouteId::HOME_HUB_ENTRY:      return {"mdi:lock", "mdi:home"};
+    case RouteId::HOME_HUB_VACUUM:     return {"mdi:robot-vacuum", "mdi:home"};
+    case RouteId::APP_CAMERAS:         return {"mdi:cctv", "mdi:video"};
+    case RouteId::CAMERAS_GRID:        return {"mdi:view-grid", "mdi:cctv"};
+    case RouteId::CAMERAS_SINGLE:      return {"mdi:video", "mdi:cctv"};
+    case RouteId::CAMERAS_CAROUSEL:    return {"mdi:view-carousel", "mdi:cctv"};
+    case RouteId::CAMERAS_PINNED:      return {"mdi:pin", "mdi:cctv"};
+    case RouteId::AREA_CLIMATE:        return {"mdi:thermometer", "mdi:thermostat"};
+    case RouteId::AREA_PICKER:         return {"mdi:floor-plan", "mdi:map-marker"};
+    case RouteId::AREA_PINNED:         return {"mdi:pin", "mdi:pin"};
+    case RouteId::AREA_SCENE:          return {"mdi:shimmer", "mdi:sofa"};
+    case RouteId::AREA_LIGHT:          return {"mdi:lightbulb", "mdi:sofa"};
+    case RouteId::AREA_COVER:          return {"mdi:blinds-horizontal", "mdi:sofa"};
+    case RouteId::AREA_FAN:            return {"mdi:fan", "mdi:sofa"};
+    case RouteId::AREA_SWITCH:         return {"mdi:toggle-switch", "mdi:sofa"};
+    case RouteId::AREA_MEDIA:          return {"mdi:television-speaker", "mdi:speaker"};
+    case RouteId::APP_REMOTE:          return {"mdi:remote-tv", "mdi:remote"};
+    case RouteId::REMOTE_DEVICES:      return {"mdi:remote", "mdi:remote-tv"};
     case RouteId::APP_WEATHER:
-    case RouteId::WEATHER_CURRENT:     return "mdi:weather-partly-cloudy";
-    case RouteId::WEATHER_FORECAST:    return "mdi:calendar-week";
-    case RouteId::WEATHER_SUN:         return "mdi:white-balance-sunny";
-    case RouteId::WEATHER_MOON:        return "mdi:moon-waning-crescent";
+    case RouteId::WEATHER_CURRENT:     return {"mdi:weather-partly-cloudy", "mdi:cloud"};
+    case RouteId::WEATHER_FORECAST:    return {"mdi:calendar-week", "mdi:cloud"};
+    case RouteId::WEATHER_SUN:         return {"mdi:white-balance-sunny", "mdi:weather-sunny"};
+    case RouteId::WEATHER_MOON:        return {"mdi:moon-waning-crescent", "mdi:weather-night"};
     case RouteId::APP_TIME:
     case RouteId::APP_CLOCK:
-    case RouteId::TIME_CLOCK:          return "mdi:clock";
-    case RouteId::TIME_TIMERS:         return "mdi:timer-sand";
-    case RouteId::TIME_ALARMS:         return "mdi:alarm";
+    case RouteId::TIME_CLOCK:          return {"mdi:clock", "mdi:clock"};
+    case RouteId::TIME_TIMERS:         return {"mdi:timer-sand", "mdi:clock"};
+    case RouteId::TIME_ALARMS:         return {"mdi:alarm", "mdi:clock"};
     case RouteId::TIME_STOPWATCH:
-    case RouteId::TOOLS_STOPWATCH:     return "mdi:timer";
-    case RouteId::APP_TOOLS:           return "mdi:view-grid";
-    case RouteId::TOOLS_LEVEL:         return "mdi:spirit-level";
-    case RouteId::TOOLS_FLASHLIGHT:    return "mdi:flashlight";
-    case RouteId::TOOLS_CALCULATOR:    return "mdi:calculator-variant";
-    case RouteId::APP_CALENDAR:        return "mdi:calendar";
-    case RouteId::CALENDAR_OVERVIEW:   return "mdi:calendar-text";
-    case RouteId::CALENDAR_DAY:        return "mdi:calendar-today";
-    case RouteId::CALENDAR_WEEK:       return "mdi:calendar-week";
-    case RouteId::CALENDAR_MONTH:      return "mdi:calendar-month";
-    case RouteId::TOOLS_DICE:          return "mdi:dice-5";
-    case RouteId::TOOLS_COIN_FLIP:     return "mdi:alpha-c-circle";
-    case RouteId::APP_GAMES:           return "mdi:controller";
-    case RouteId::GAMES_MARBLES:       return "mdi:billiards";
-    case RouteId::GAMES_ARCHERY:       return "mdi:bullseye-arrow";
-    case RouteId::GAMES_BRICKS:        return "mdi:wall";
-    case RouteId::GAMES_BLOCKS:        return "mdi:toy-brick";
-    case RouteId::GAMES_DROP_FOUR:     return "mdi:dots-grid";
-    case RouteId::SETTINGS_DISPLAY:    return "mdi:brightness-6";
-    case RouteId::SETTINGS_INTERFACE:  return "mdi:apps";
-    case RouteId::SETTINGS_AUDIO:      return "mdi:volume-high";
-    case RouteId::SETTINGS_POWER:      return "mdi:power-sleep";
-    case RouteId::SETTINGS_PRESENCE:   return "mdi:bluetooth-connect";
-    case RouteId::SETTINGS_SYSTEM:     return "mdi:cog";
-    case RouteId::SETTINGS_UPDATE:     return "mdi:cellphone-arrow-down";
-    case RouteId::SETTINGS_INFO:       return "mdi:information";
+    case RouteId::TOOLS_STOPWATCH:     return {"mdi:timer", "mdi:clock"};
+    case RouteId::APP_TOOLS:           return {"mdi:view-grid", "mdi:apps"};
+    case RouteId::TOOLS_LEVEL:         return {"mdi:spirit-level", "mdi:compass"};
+    case RouteId::TOOLS_FLASHLIGHT:    return {"mdi:flashlight", "mdi:lightbulb"};
+    case RouteId::TOOLS_CALCULATOR:    return {"mdi:calculator-variant", "mdi:calculator"};
+    case RouteId::TOOLS_DICE:          return {"mdi:dice-5", "mdi:dice-multiple"};
+    case RouteId::TOOLS_COIN_FLIP:     return {"mdi:alpha-c-circle", "mdi:circle-double"};
+    case RouteId::APP_CALENDAR:        return {"mdi:calendar", "mdi:calendar"};
+    case RouteId::CALENDAR_OVERVIEW:   return {"mdi:calendar-text", "mdi:calendar"};
+    case RouteId::CALENDAR_DAY:        return {"mdi:calendar-today", "mdi:calendar"};
+    case RouteId::CALENDAR_WEEK:       return {"mdi:calendar-week", "mdi:calendar"};
+    case RouteId::CALENDAR_MONTH:      return {"mdi:calendar-month", "mdi:calendar"};
+    case RouteId::APP_GAMES:           return {"mdi:controller", "mdi:gamepad-variant"};
+    case RouteId::GAMES_MARBLES:       return {"mdi:billiards", "mdi:circle-multiple"};
+    case RouteId::GAMES_ARCHERY:       return {"mdi:bullseye-arrow", "mdi:target"};
+    case RouteId::GAMES_BRICKS:        return {"mdi:wall", "mdi:view-grid"};
+    case RouteId::GAMES_BLOCKS:        return {"mdi:toy-brick", "mdi:view-grid"};
+    case RouteId::GAMES_DROP_FOUR:     return {"mdi:dots-grid", "mdi:circle-multiple"};
+    case RouteId::SETTINGS_DISPLAY:    return {"mdi:brightness-6", "mdi:cog"};
+    case RouteId::SETTINGS_INTERFACE:  return {"mdi:apps", "mdi:cog"};
+    case RouteId::SETTINGS_AUDIO:      return {"mdi:volume-high", "mdi:cog"};
+    case RouteId::SETTINGS_POWER:      return {"mdi:power-sleep", "mdi:cog"};
+    case RouteId::SETTINGS_PRESENCE:   return {"mdi:bluetooth-connect", "mdi:cog"};
+    case RouteId::SETTINGS_UPDATE:     return {"mdi:cellphone-arrow-down", "mdi:cog"};
+    case RouteId::SETTINGS_INFO:       return {"mdi:information", "mdi:cog"};
+    case RouteId::SETTINGS_SYSTEM:
     case RouteId::SETTINGS_ROOT:
     case RouteId::NONE:
-    default:                           return "mdi:cog";
+    default:                           return {"mdi:cog", "mdi:cog"};
   }
+}
+
+template <typename SpanFn>
+inline void for_each_annulus_x_span(float cx, float cy, float r_in, float r_out,
+                                    int min_x, int max_x, int min_y, int max_y,
+                                    float max_dy_limit, SpanFn &&fn) {
+  const float r_out2 = r_out * r_out;
+  const float r_in2 = r_in * r_in;
+  for (int py = min_y; py <= max_y; ++py) {
+    const float dy = (static_cast<float>(py) + 0.5f) - cy;
+    if (dy > max_dy_limit) continue;
+    const float dy2 = dy * dy;
+    if (dy2 >= r_out2) continue;
+    const float x_out = std::sqrt(r_out2 - dy2);
+    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
+    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
+    if (lx0 > rx1) continue;
+    if (r_in > 0.0f && dy2 < r_in2) {
+      const float x_in = std::sqrt(r_in2 - dy2);
+      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
+      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
+      if (lx0 <= lx1) fn(py, dy, dy2, lx0, lx1);
+      const int right_start = std::max(lx1 + 1, rx0);
+      if (right_start <= rx1) fn(py, dy, dy2, right_start, rx1);
+    } else {
+      fn(py, dy, dy2, lx0, rx1);
+    }
+  }
+}
+
+}  // namespace
+
+const char *route_icon_slug(RouteId route) noexcept {
+  return resolve_route_icon_pair(route).slug;
 }
 
 void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
@@ -157,73 +198,8 @@ void draw_route_icon(Rgb565Surface &it, RouteId route, int cx, int cy, int r,
     render_mdi_icon(it, resolve_area_dock_icon(area_ctx_state()), cx, cy, mdi_px, col, shadow, "mdi:sofa");
     return;
   }
-  const char *slug = route_icon_slug(route);
-  const char *fb = "mdi:cog";
-  switch (route) {
-    case RouteId::APP_PINNED:          fb = "mdi:pin"; break;
-    case RouteId::APP_MUSIC:
-    case RouteId::MUSIC_LIBRARY:
-    case RouteId::MUSIC_SPEAKERS:
-    case RouteId::MUSIC_FAVORITES:
-    case RouteId::MUSIC_PLAYLISTS:
-    case RouteId::MUSIC_QUEUE:
-    case RouteId::MUSIC_ALBUM_TRACKS:
-    case RouteId::MUSIC_LYRICS:
-    case RouteId::MUSIC_INFO:          fb = "mdi:music"; break;
-    case RouteId::APP_HOME_HUB:
-    case RouteId::HOME_HUB_ALARM:
-    case RouteId::HOME_HUB_INTERCOM:
-    case RouteId::HOME_HUB_ENTRY:
-    case RouteId::HOME_HUB_VACUUM:     fb = "mdi:home"; break;
-    case RouteId::APP_CAMERAS:         fb = "mdi:video"; break;
-    case RouteId::CAMERAS_GRID:
-    case RouteId::CAMERAS_SINGLE:
-    case RouteId::CAMERAS_CAROUSEL:
-    case RouteId::CAMERAS_PINNED:      fb = "mdi:cctv"; break;
-    case RouteId::HOME_HUB_THERMOSTAT: fb = "mdi:thermometer"; break;
-    case RouteId::AREA_CLIMATE:        fb = "mdi:thermostat"; break;
-    case RouteId::AREA_PICKER:         fb = "mdi:map-marker"; break;
-    case RouteId::AREA_PINNED:         fb = "mdi:pin"; break;
-    case RouteId::AREA_SCENE:
-    case RouteId::AREA_LIGHT:
-    case RouteId::AREA_COVER:
-    case RouteId::AREA_FAN:
-    case RouteId::AREA_SWITCH:         fb = "mdi:sofa"; break;
-    case RouteId::AREA_MEDIA:          fb = "mdi:speaker"; break;
-    case RouteId::APP_TOOLS:           fb = "mdi:apps"; break;
-    case RouteId::APP_REMOTE:          fb = "mdi:remote"; break;
-    case RouteId::REMOTE_DEVICES:      fb = "mdi:remote-tv"; break;
-    case RouteId::APP_WEATHER:
-    case RouteId::WEATHER_CURRENT:
-    case RouteId::WEATHER_FORECAST:    fb = "mdi:cloud"; break;
-    case RouteId::WEATHER_SUN:         fb = "mdi:weather-sunny"; break;
-    case RouteId::WEATHER_MOON:        fb = "mdi:weather-night"; break;
-    case RouteId::APP_TIME:
-    case RouteId::APP_CLOCK:
-    case RouteId::TIME_CLOCK:
-    case RouteId::TIME_TIMERS:
-    case RouteId::TIME_ALARMS:
-    case RouteId::TIME_STOPWATCH:
-    case RouteId::TOOLS_STOPWATCH:     fb = "mdi:clock"; break;
-    case RouteId::TOOLS_LEVEL:         fb = "mdi:compass"; break;
-    case RouteId::TOOLS_FLASHLIGHT:    fb = "mdi:lightbulb"; break;
-    case RouteId::TOOLS_CALCULATOR:    fb = "mdi:calculator"; break;
-    case RouteId::APP_CALENDAR:
-    case RouteId::CALENDAR_OVERVIEW:
-    case RouteId::CALENDAR_DAY:
-    case RouteId::CALENDAR_WEEK:
-    case RouteId::CALENDAR_MONTH:      fb = "mdi:calendar"; break;
-    case RouteId::TOOLS_DICE:          fb = "mdi:dice-multiple"; break;
-    case RouteId::TOOLS_COIN_FLIP:     fb = "mdi:circle-double"; break;
-    case RouteId::APP_GAMES:           fb = "mdi:gamepad-variant"; break;
-    case RouteId::GAMES_MARBLES:       fb = "mdi:circle-multiple"; break;
-    case RouteId::GAMES_ARCHERY:       fb = "mdi:target"; break;
-    case RouteId::GAMES_BRICKS:        fb = "mdi:view-grid"; break;
-    case RouteId::GAMES_BLOCKS:        fb = "mdi:view-grid"; break;
-    case RouteId::GAMES_DROP_FOUR:     fb = "mdi:circle-multiple"; break;
-    default:                           fb = "mdi:cog"; break;
-  }
-  render_mdi_icon(it, slug, cx, cy, mdi_px, col, shadow, fb);
+  const auto pair = resolve_route_icon_pair(route);
+  render_mdi_icon(it, pair.slug, cx, cy, mdi_px, col, shadow, pair.fallback);
 }
 
 }  // namespace ui
@@ -336,14 +312,14 @@ void render_vertical_page_pips(Rgb565Surface &it, bool show_up, bool show_down,
     const int up_y0 = std::min(vp_top, std::max(0, split_y - min_hit_h));
     const int up_h = std::max(min_hit_h, split_y - up_y0);
     frame_hits().add_rect(hit_x0, up_y0, hit_w, std::min(bottom_limit_y - up_y0, up_h),
-                          WidgetId::CHEVRON_UP, kHitTap);
+                          WidgetId::CHEVRON_UP, kHitTap | kHitRapid, -1, 0, -1, WidgetPart::Decrement);
   }
   if (show_down) {
     render_scroll_chevron(it, chev_x, dn_y, false, col_active, kChromeShadow, backdrop_active());
     const int dn_avail = std::max(0, max_dn_y1 - split_y);
     if (dn_avail > 0) {
       frame_hits().add_rect(hit_x0, split_y, hit_w, dn_avail,
-                            WidgetId::CHEVRON_DOWN, kHitTap);
+                            WidgetId::CHEVRON_DOWN, kHitTap | kHitRapid, 1, 0, -1, WidgetPart::Increment);
     }
   }
 }
@@ -412,10 +388,12 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
       flags |= kHitLongPress;
     }
     frame_hits().add_circle(win_xs[i], by, dr,
-                            static_cast<uint16_t>(WidgetId::MODE_BAR_SLOT_BASE + i),
+                            WidgetId::MODE_BAR_SLOT,
                             flags,
                             static_cast<int16_t>(g_idx),
-                            mode_pad);
+                            mode_pad,
+                            static_cast<int8_t>(i),
+                            WidgetPart::Primary);
   }
 
   const int chev_off = dr + std::max(9, dp_px(12));
@@ -431,7 +409,8 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
       const int hit_x0 = LATTER_ROUND_DISPLAY ? std::max(0, lx - dr / 2 - dp_px(6)) : 0;
       const int hit_w = std::max(8, (left_cx - dr) - hit_x0);
       frame_hits().add_rect(hit_x0, by - dr - dp_px(12), hit_w,
-                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_LEFT, kHitTap);
+                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_LEFT,
+                            kHitTap | kHitRapid, -1, 0, -1, WidgetPart::Decrement);
     }
   }
   if (has_right_arrow) {
@@ -445,7 +424,8 @@ void render_in_app_mode_bar_track(Rgb565Surface &it, int cx, const int *win_xs,
       const int max_rx1 = LATTER_ROUND_DISPLAY ? std::min(SCREEN_W, rx + dr / 2 + dp_px(6)) : SCREEN_W;
       const int hit_w = std::max(8, max_rx1 - rx0);
       frame_hits().add_rect(rx0, by - dr - dp_px(12), hit_w,
-                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_RIGHT, kHitTap);
+                            2 * (dr + dp_px(12)), WidgetId::MODE_BAR_RIGHT,
+                            kHitTap | kHitRapid, 1, 0, -1, WidgetPart::Increment);
     }
   }
 
@@ -662,8 +642,7 @@ void mode_bar(Rgb565Surface &it, int cx,
 
     const bool slot_held =
         gest.active &&
-        gest.long_press_wid >= WidgetId::MODE_BAR_SLOT_BASE &&
-        gest.long_press_wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots &&
+        gest.long_press_wid == WidgetId::MODE_BAR_SLOT &&
         gest.long_press_param == g_idx &&
         (gest.long_press_armed || gest.long_press_fired);
     if (slot_held) {
@@ -698,8 +677,7 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
   const int font_hh = std::max(10, font.get_height() / 2);
   if (!show_arrows) {
     const int max_w = std::min(ly.max_content_w(), std::max(80, ly.safe_span(cy, dp_px(16))));
-    const std::string fit = fit_text_to_width_font(title, max_w, font);
-    shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
+    shadow_print_fit(it, cx, cy, font, col_white, UiTextAlign::CENTER, title, max_w);
     return cy + font_hh;
   }
 
@@ -708,6 +686,17 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
   const int min_r = (ly.min_hit_px() + 1) / 2;
   const int hit_pad = std::max(dp_px(6), min_r - btn_r);
   const int ir = dock_icon_r(btn_r);
+  auto draw_pager_orb = [&](int bx, int by, const char *mdi, bool en,
+                            uint16_t wid, int16_t param, WidgetPart part) {
+    render_glass_circle(it, bx, by, btn_r, chrome_card_bg_off(),
+                        en ? chrome_card_brd_on() : chrome_card_brd_off());
+    render_mdi_icon(it, mdi, bx, by, std::max(12, 2 * ir),
+                    en ? col_white : kChromePipInactive, en, "mdi:chevron-right");
+    if (en && wid != WidgetId::NONE) {
+      frame_hits().add_circle(bx, by, btn_r, wid,
+                              kHitTap | kHitCircle | kHitRapid, param, hit_pad, -1, part);
+    }
+  };
 
   // Adaptive curved-chord header pager (D-108 Q12): on narrow/curved top chords where the
   // title span between pager arrows would be < 180 dp (Pocket/Wrist/Mini), render the full
@@ -717,32 +706,15 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                            (single_line_title_span < dp_px(180));
   if (use_two_row) {
     const int title_w = std::min(ly.max_content_w(), std::max(80, ly.safe_span(cy, dp_px(14))));
-    const std::string fit = fit_text_to_width_font(title, title_w, font);
-    shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
+    shadow_print_fit(it, cx, cy, font, col_white, UiTextAlign::CENTER, title, title_w);
 
     const int sub_y = std::max(ly.sub_hdr_y + dp_px(6), cy + font_hh + btn_r + dp_px(6));
     const int sub_safe = std::min(ly.max_content_w(), ly.band_safe_span(sub_y, 2 * btn_r, dp_px(14)));
     const int span_w = std::min(sub_safe, dp_px(210));
-    const int lx = cx - span_w / 2 + btn_r;
-    const int rx = cx + span_w / 2 - btn_r;
-
-    render_glass_circle(it, lx, sub_y, btn_r, chrome_card_bg_off(),
-                        prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-    render_mdi_icon(it, "mdi:chevron-left", lx, sub_y, std::max(12, 2 * ir),
-                    prev_enabled ? col_white : kChromePipInactive, prev_enabled, "mdi:chevron-right");
-    if (prev_enabled && prev_wid != WidgetId::NONE) {
-      frame_hits().add_circle(lx, sub_y, btn_r, prev_wid,
-                              kHitTap | kHitCircle, prev_param, hit_pad);
-    }
-
-    render_glass_circle(it, rx, sub_y, btn_r, chrome_card_bg_off(),
-                        next_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-    render_mdi_icon(it, "mdi:chevron-right", rx, sub_y, std::max(12, 2 * ir),
-                    next_enabled ? col_white : kChromePipInactive, next_enabled, "mdi:chevron-right");
-    if (next_enabled && next_wid != WidgetId::NONE) {
-      frame_hits().add_circle(rx, sub_y, btn_r, next_wid,
-                              kHitTap | kHitCircle, next_param, hit_pad);
-    }
+    draw_pager_orb(cx - span_w / 2 + btn_r, sub_y, "mdi:chevron-left",
+                   prev_enabled, prev_wid, prev_param, WidgetPart::Decrement);
+    draw_pager_orb(cx + span_w / 2 - btn_r, sub_y, "mdi:chevron-right",
+                   next_enabled, next_wid, next_param, WidgetPart::Increment);
 
     if (page_badge != nullptr && page_badge[0] != '\0') {
       shadow_print(it, cx, sub_y, font, kChromeMuted, UiTextAlign::CENTER, page_badge);
@@ -753,29 +725,11 @@ int header_pager_bar(Rgb565Surface &it, int cx, int cy,
   const int span_w = std::min(top_span, dp_px(300));
   const int lx = cx - span_w / 2 + btn_r;
   const int rx = cx + span_w / 2 - btn_r;
-  const int gap = dp_px(10);
-  const int title_max_w = std::max(48, (rx - btn_r) - (lx + btn_r) - 2 * gap);
+  const int title_max_w = std::max(48, (rx - btn_r) - (lx + btn_r) - 2 * dp_px(10));
+  draw_pager_orb(lx, cy, "mdi:chevron-left", prev_enabled, prev_wid, prev_param, WidgetPart::Decrement);
+  draw_pager_orb(rx, cy, "mdi:chevron-right", next_enabled, next_wid, next_param, WidgetPart::Increment);
 
-  render_glass_circle(it, lx, cy, btn_r, chrome_card_bg_off(),
-                      prev_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-  render_mdi_icon(it, "mdi:chevron-left", lx, cy, std::max(12, 2 * ir),
-                  prev_enabled ? col_white : kChromePipInactive, prev_enabled, "mdi:chevron-right");
-  if (prev_enabled && prev_wid != WidgetId::NONE) {
-    frame_hits().add_circle(lx, cy, btn_r, prev_wid,
-                            kHitTap | kHitCircle, prev_param, hit_pad);
-  }
-
-  render_glass_circle(it, rx, cy, btn_r, chrome_card_bg_off(),
-                      next_enabled ? chrome_card_brd_on() : chrome_card_brd_off());
-  render_mdi_icon(it, "mdi:chevron-right", rx, cy, std::max(12, 2 * ir),
-                  next_enabled ? col_white : kChromePipInactive, next_enabled, "mdi:chevron-right");
-  if (next_enabled && next_wid != WidgetId::NONE) {
-    frame_hits().add_circle(rx, cy, btn_r, next_wid,
-                            kHitTap | kHitCircle, next_param, hit_pad);
-  }
-
-  const std::string fit = fit_text_to_width_font(title, title_max_w, font);
-  shadow_print(it, cx, cy, font, col_white, UiTextAlign::CENTER, fit.c_str());
+  shadow_print_fit(it, cx, cy, font, col_white, UiTextAlign::CENTER, title, title_max_w);
   return cy + std::max(font_hh, btn_r + hit_pad);
 }
 
@@ -832,10 +786,12 @@ void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
   const int half_w = hit_w / 2;
   const int hit_pad = std::max(4, (ly.min_hit_px() - hit_h + 1) / 2);
   if (prev_wid != WidgetId::NONE) {
-    frame_hits().add_rect(hit_x0, hit_y0, half_w, hit_h, prev_wid, kHitTap, -1, hit_pad);
+    frame_hits().add_rect(hit_x0, hit_y0, half_w, hit_h, prev_wid,
+                          kHitTap | kHitRapid, -1, hit_pad, -1, WidgetPart::Decrement);
   }
   if (next_wid != WidgetId::NONE) {
-    frame_hits().add_rect(hit_x0 + half_w, hit_y0, hit_w - half_w, hit_h, next_wid, kHitTap, 1, hit_pad);
+    frame_hits().add_rect(hit_x0 + half_w, hit_y0, hit_w - half_w, hit_h, next_wid,
+                          kHitTap | kHitRapid, 1, hit_pad, -1, WidgetPart::Increment);
   }
 }
 
@@ -931,41 +887,19 @@ void draw_aa_ring(Rgb565Surface &it, float cx, float cy, float r, float thick, U
 
   const float r_out = r + half_t + 0.75f;
   const float r_in = std::max<float>(0.0f, r - half_t - 0.75f);
-  const float r_out2 = r_out * r_out;
-  const float r_in2 = r_in * r_in;
-
-  auto scan_span = [&](int py, float dy2, int sx0, int sx1) {
-    for (int px = sx0; px <= sx1; ++px) {
-      const float dx = (static_cast<float>(px) + 0.5f) - cx;
-      const float dist = std::sqrt(dx * dx + dy2);
-      const float cov = half_t + 0.5f - std::fabs(dist - r);
-      if (cov > 0.0f) {
-        const int a = (cov >= 1.0f) ? alpha_max
-                                    : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
-        fast_pixel_blend(it, px, py, col, a);
-      }
-    }
-  };
-
-  for (int py = min_y; py <= max_y; ++py) {
-    const float dy = (static_cast<float>(py) + 0.5f) - cy;
-    const float dy2 = dy * dy;
-    if (dy2 >= r_out2) continue;
-    const float x_out = std::sqrt(r_out2 - dy2);
-    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
-    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
-    if (lx0 > rx1) continue;
-    if (r_in > 0.0f && dy2 < r_in2) {
-      const float x_in = std::sqrt(r_in2 - dy2);
-      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
-      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
-      if (lx0 <= lx1) scan_span(py, dy2, lx0, lx1);
-      const int right_start = std::max(lx1 + 1, rx0);
-      if (right_start <= rx1) scan_span(py, dy2, right_start, rx1);
-    } else {
-      scan_span(py, dy2, lx0, rx1);
-    }
-  }
+  for_each_annulus_x_span(cx, cy, r_in, r_out, min_x, max_x, min_y, max_y, 1e9f,
+                          [&](int py, float /*dy*/, float dy2, int sx0, int sx1) {
+                            for (int px = sx0; px <= sx1; ++px) {
+                              const float dx = (static_cast<float>(px) + 0.5f) - cx;
+                              const float cov = half_t + 0.5f - std::fabs(std::sqrt(dx * dx + dy2) - r);
+                              if (cov > 0.0f) {
+                                const int a = (cov >= 1.0f)
+                                                  ? alpha_max
+                                                  : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
+                                fast_pixel_blend(it, px, py, col, a);
+                              }
+                            }
+                          });
 }
 
 void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
@@ -995,45 +929,23 @@ void draw_aa_arc(Rgb565Surface &it, float cx, float cy, float r, float thick,
   const bool past_half = (prog >= 0.5f);
   const float r_out = r + half_t + 0.75f;
   const float r_in = std::max<float>(0.0f, r - half_t - 0.75f);
-  const float r_out2 = r_out * r_out;
-  const float r_in2 = r_in * r_in;
-
-  auto scan_arc_span = [&](int py, float dy, float dy2, int sx0, int sx1) {
-    for (int px = sx0; px <= sx1; ++px) {
-      const float dx = (static_cast<float>(px) + 0.5f) - cx;
-      const bool in_sweep = (dx >= 0.0f)
-                                ? (past_half || ((dx * uy - dy * ux) >= 0.0f))
-                                : (past_half && ((dx * uy - dy * ux) >= 0.0f));
-      if (!in_sweep) continue;
-      const float dist = std::sqrt(dx * dx + dy2);
-      const float cov = half_t + 0.5f - std::fabs(dist - r);
-      if (cov > 0.0f) {
-        const int a = (cov >= 1.0f) ? alpha_max
-                                    : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
-        fast_pixel_blend(it, px, py, col, a);
-      }
-    }
-  };
-
-  for (int py = min_y; py <= max_y; ++py) {
-    const float dy = (static_cast<float>(py) + 0.5f) - cy;
-    const float dy2 = dy * dy;
-    if (dy2 >= r_out2) continue;
-    const float x_out = std::sqrt(r_out2 - dy2);
-    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
-    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
-    if (lx0 > rx1) continue;
-    if (r_in > 0.0f && dy2 < r_in2) {
-      const float x_in = std::sqrt(r_in2 - dy2);
-      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
-      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
-      if (lx0 <= lx1) scan_arc_span(py, dy, dy2, lx0, lx1);
-      const int right_start = std::max(lx1 + 1, rx0);
-      if (right_start <= rx1) scan_arc_span(py, dy, dy2, right_start, rx1);
-    } else {
-      scan_arc_span(py, dy, dy2, lx0, rx1);
-    }
-  }
+  for_each_annulus_x_span(cx, cy, r_in, r_out, min_x, max_x, min_y, max_y, 1e9f,
+                          [&](int py, float dy, float dy2, int sx0, int sx1) {
+                            for (int px = sx0; px <= sx1; ++px) {
+                              const float dx = (static_cast<float>(px) + 0.5f) - cx;
+                              const bool in_sweep = (dx >= 0.0f)
+                                                        ? (past_half || ((dx * uy - dy * ux) >= 0.0f))
+                                                        : (past_half && ((dx * uy - dy * ux) >= 0.0f));
+                              if (!in_sweep) continue;
+                              const float cov = half_t + 0.5f - std::fabs(std::sqrt(dx * dx + dy2) - r);
+                              if (cov > 0.0f) {
+                                const int a = (cov >= 1.0f)
+                                                  ? alpha_max
+                                                  : ((static_cast<int>(cov * 255.0f + 0.5f) * alpha_max) / 255);
+                                fast_pixel_blend(it, px, py, col, a);
+                              }
+                            }
+                          });
 }
 
 void draw_aa_solar_arc(Rgb565Surface &it, float cx, float cy, float r,
@@ -1084,60 +996,39 @@ void draw_aa_solar_arc(Rgb565Surface &it, float cx, float cy, float r,
   // Pass 2: Shadow casing + dual-state AA arc (thick glowing gold traversed, dashed silver remaining).
   const float r_out = r + half_max + 0.75f;
   const float r_in = std::max(0.0f, r - half_max - 0.75f);
-  const float r_out2 = r_out * r_out;
-  const float r_in2 = r_in * r_in;
   const float half_trav = 0.5f * thick_trav;
   const float half_rem = 0.5f * thick_rem;
   const float casing_pad = std::max(1.25f, dp_f(1.5f));
   const float dash_period_px = std::max(10.0f, dp_f(12.0f));
-
-  auto scan_solar_span = [&](int py, float dy, float dy2, int sx0, int sx1) {
-    for (int px = sx0; px <= sx1; ++px) {
-      const float dx = (static_cast<float>(px) + 0.5f) - cx;
-      const float dist = std::sqrt(dx * dx + dy2);
-      const float radial = std::fabs(dist - r);
-      const bool is_trav = (p >= 0.999f) || ((p > 0.001f) && ((sx * dy - sy * dx) <= 0.0f));
-      if (!is_trav) {
-        // Crisp dashed pattern along arc length using fast chord approximation (no atan2).
-        const float chord_u = std::acos(std::clamp(dx / std::max(1.0f, dist), -1.0f, 1.0f)) * r;
-        const float phase = std::fmod(chord_u, dash_period_px);
-        if (phase > dash_period_px * 0.56f) continue;
-      }
-      const float ht = is_trav ? half_trav : half_rem;
-      const float cov_case = (ht + casing_pad) + 0.5f - radial;
-      if (cov_case <= 0.0f) continue;
-      const float cov_core = ht + 0.5f - radial;
-      if (cov_core > 0.0f) {
-        const int a_core = (cov_core >= 1.0f) ? (is_trav ? 255 : 220)
-                                              : static_cast<int>(cov_core * (is_trav ? 255.0f : 220.0f));
-        fast_pixel_blend(it, px, py, is_trav ? col_trav : col_rem, a_core);
-      } else {
-        const int a_case = static_cast<int>(std::clamp(cov_case, 0.0f, 1.0f) * 168.0f);
-        if (a_case > 0) fast_pixel_blend(it, px, py, kChromeShadow, a_case);
-      }
-    }
-  };
-
-  for (int py = min_y; py <= max_y; ++py) {
-    const float dy = (static_cast<float>(py) + 0.5f) - cy;
-    if (dy > 0.5f) continue;
-    const float dy2 = dy * dy;
-    if (dy2 >= r_out2) continue;
-    const float x_out = std::sqrt(r_out2 - dy2);
-    const int lx0 = std::max(min_x, static_cast<int>(std::floor(cx - x_out - 0.5f)));
-    const int rx1 = std::min(max_x, static_cast<int>(std::ceil(cx + x_out - 0.5f)));
-    if (lx0 > rx1) continue;
-    if (r_in > 0.0f && dy2 < r_in2) {
-      const float x_in = std::sqrt(r_in2 - dy2);
-      const int lx1 = std::min(rx1, static_cast<int>(std::ceil(cx - x_in - 0.5f)));
-      const int rx0 = std::max(lx0, static_cast<int>(std::floor(cx + x_in - 0.5f)));
-      if (lx0 <= lx1) scan_solar_span(py, dy, dy2, lx0, lx1);
-      const int right_start = std::max(lx1 + 1, rx0);
-      if (right_start <= rx1) scan_solar_span(py, dy, dy2, right_start, rx1);
-    } else {
-      scan_solar_span(py, dy, dy2, lx0, rx1);
-    }
-  }
+  for_each_annulus_x_span(cx, cy, r_in, r_out, min_x, max_x, min_y, max_y, 0.5f,
+                          [&](int py, float dy, float dy2, int sx0, int sx1) {
+                            for (int px = sx0; px <= sx1; ++px) {
+                              const float dx = (static_cast<float>(px) + 0.5f) - cx;
+                              const float dist = std::sqrt(dx * dx + dy2);
+                              const float radial = std::fabs(dist - r);
+                              const bool is_trav =
+                                  (p >= 0.999f) || ((p > 0.001f) && ((sx * dy - sy * dx) <= 0.0f));
+                              if (!is_trav) {
+                                const float chord_u =
+                                    std::acos(std::clamp(dx / std::max(1.0f, dist), -1.0f, 1.0f)) * r;
+                                if (std::fmod(chord_u, dash_period_px) > dash_period_px * 0.56f) continue;
+                              }
+                              const float ht = is_trav ? half_trav : half_rem;
+                              const float cov_case = (ht + casing_pad) + 0.5f - radial;
+                              if (cov_case <= 0.0f) continue;
+                              const float cov_core = ht + 0.5f - radial;
+                              if (cov_core > 0.0f) {
+                                const int a_core =
+                                    (cov_core >= 1.0f)
+                                        ? (is_trav ? 255 : 220)
+                                        : static_cast<int>(cov_core * (is_trav ? 255.0f : 220.0f));
+                                fast_pixel_blend(it, px, py, is_trav ? col_trav : col_rem, a_core);
+                              } else {
+                                const int a_case = static_cast<int>(std::clamp(cov_case, 0.0f, 1.0f) * 168.0f);
+                                if (a_case > 0) fast_pixel_blend(it, px, py, kChromeShadow, a_case);
+                              }
+                            }
+                          });
 }
 
 void draw_aa_tapered_hand(Rgb565Surface &it, float cx, float cy, float angle_rad,

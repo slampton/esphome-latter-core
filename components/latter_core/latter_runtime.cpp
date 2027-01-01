@@ -86,16 +86,6 @@ void LatterRuntime::bind_timeout_bridge_() noexcept {
       });
 }
 
-bool LatterRuntime::spk_unplayed_(const SpeakerBinding &s) noexcept {
-  if (s.ctx == nullptr) return false;
-  return s.has_buffered() || (s.is_running() && !s.is_played_out());
-}
-
-bool LatterRuntime::spk_running_unplayed_(const SpeakerBinding &s) noexcept {
-  if (s.ctx == nullptr) return false;
-  return s.is_running() && !s.is_played_out();
-}
-
 void LatterRuntime::setup() {
   global_latter_runtime_ptr() = this;
   set_latter_runtime(this);
@@ -183,11 +173,12 @@ void LatterRuntime::loop() {
   if (ui_anim_poller_running() && (monotonic_elapsed_ms(tick_now, this->last_anim_20ms_) >= 15U)) {
     this->last_anim_20ms_ = tick_now;
     auto &ui = ui_bridge();
-    ui.step_cadence_20ms(tick_now);
-    if (!ui.should_defer_video_frame_for_touch(tick_now) && video_client().consume_frame_dirty()) {
+    ui.step_cadence(UiCadenceKind::Active20ms, tick_now);
+    if (!ui.query_flag(UiQueryFlag::DeferVideoFrameForTouch, tick_now) &&
+        video_client().consume_frame_dirty()) {
       const auto &rs = runtime_state();
-      if (is_camera_stream_visible(rs, ui.is_pin_pad_open(), tick_now)) {
-        ui.schedule_video_band_disp_update(rs.cameras.video_y0, rs.cameras.video_y1);
+      if (is_camera_stream_visible(rs, ui.query_flag(UiQueryFlag::PinPadOpen), tick_now)) {
+        (void)ui.invalidate_band(UiBandTarget::VideoBand, false, rs.cameras.video_y0, rs.cameras.video_y1);
       }
     }
   }
@@ -195,7 +186,7 @@ void LatterRuntime::loop() {
   // Screensaver animation cadence (15 ms gate matches ESPHome 16 ms Phase-B cadence)
   if (this->ss_anim_on_ && (monotonic_elapsed_ms(tick_now, this->last_ss_anim_20ms_) >= 15U)) {
     this->last_ss_anim_20ms_ = tick_now;
-    ui_bridge().step_cadence_screensaver_20ms(tick_now);
+    ui_bridge().step_cadence(UiCadenceKind::Screensaver20ms, tick_now);
   }
 
   // 200 ms IMU motion / raise-to-wake / shake tool detector
@@ -266,7 +257,9 @@ void LatterRuntime::on_boot_early() noexcept {
   rs.nav.wake_greeting_pending = true;
   rs.nav.is_hibernating = false;
   rs.nav.is_restarting = false;
-  rs.music.active_speaker_name = this->friendly_name_;
+  if (media_state().speaker_name.empty()) {
+    media_state().speaker_name = this->friendly_name_;
+  }
   rs.music_slots()[0].name = this->friendly_name_;
 }
 
@@ -298,7 +291,15 @@ void LatterRuntime::on_boot_late() noexcept {
         },
         +[]() { latter_runtime().apply_power_policy(); });
   }
-  this->i2s_low_emi_.run();
+#if LATTER_HAS_I2S_AUDIO_HDR
+  if (this->i2s_bus_ != nullptr) {
+    const auto pins = this->i2s_bus_->get_pin_config();
+    hal::hal_audio_codec().init_low_emi(
+        static_cast<int>(pins.mclk), static_cast<int>(pins.bclk),
+        static_cast<int>(pins.ws), static_cast<int>(this->i2s_bus_->get_port()));
+    hal::hal_audio_codec().configure_soft_ramp();
+  }
+#endif
   auto &rs = runtime_state();
   hal::hal_battery_pmu().init();
   (void)load_hibernate_snapshot_if_cold();
@@ -311,29 +312,53 @@ void LatterRuntime::on_boot_late() noexcept {
       rs.nav.wake_greeting_pending = false;
     }
   }
-  rs.remote.active_slot = resolve_active_remote_slot(rs.remote.active_slot);
+  remote_active_slot() = resolve_active_remote_slot(remote_active_slot());
 
   // Audio boot initialization
-  this->mic_i2s_.bind_cb();
-  this->mic_resampled_.bind_cb();
-  {
-    auto &ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)];
-    ic_mix.bind_output_cb();
-    if (ic_mix.play_fn != nullptr) {
-      intercom_audio_client().bind_speaker_sink(
-          +[](void *ctx, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {
-            auto *spk = static_cast<SpeakerBinding *>(ctx);
-            return (spk != nullptr) ? spk->play(data, len, timeout_ms) : 0U;
-          },
-          &ic_mix, static_cast<uint8_t>(LATTER_AUDIO_OUT_CH));
-    }
+  if (this->mic_i2s_ != nullptr) {
+    this->mic_i2s_->add_data_callback([](const auto &cap) {
+      if (cap.stream_info.get_bits_per_sample() == 16) {
+        echo_meter_feed(cap.data.data(), cap.data.size());
+      }
+    });
+  }
+  if (this->mic_resampled_ != nullptr) {
+    this->mic_resampled_->add_data_callback([](const auto &cap) {
+      if (cap.stream_info.get_bits_per_sample() == 16 &&
+          cap.stream_info.get_channels() == 1 && !cap.data.empty()) {
+        int64_t cap_ts_us = 0;
+        if constexpr (requires { cap.capture_time_us; }) {
+          cap_ts_us = cap.capture_time_us;
+        }
+        latter_afe_microphone().on_raw_mic_pcm16(
+            reinterpret_cast<const int16_t *>(cap.data.data()),
+            cap.data.size() / sizeof(int16_t), cap_ts_us);
+      }
+    });
+  }
+  if (auto *ic_mix = this->mixers_[static_cast<size_t>(MixerSlot::Intercom)]; ic_mix != nullptr) {
+    ic_mix->add_audio_output_callback([](uint32_t frames, int64_t end_ts_us) {
+      latter_afe_microphone().on_speaker_dma_played(frames, end_ts_us);
+    });
+    intercom_audio_client().bind_speaker_sink(
+        +[](void *ctx, const uint8_t *data, size_t len, uint32_t timeout_ms) -> size_t {
+          auto *spk = static_cast<::esphome::mixer_speaker::SourceSpeaker *>(ctx);
+          if (spk == nullptr) return 0U;
+#ifdef pdMS_TO_TICKS
+          return spk->play(data, len, pdMS_TO_TICKS(timeout_ms));
+#else
+          (void)timeout_ms;
+          return spk->play(data, len);
+#endif
+        },
+        ic_mix, static_cast<uint8_t>(LATTER_AUDIO_OUT_CH));
   }
   this->pause_local_mp();
   {
     const float sv = static_cast<float>(persisted_prefs().speaker_volume_pct);
     if (sv >= 0.0f && sv <= 100.0f) {
       const float target_v = std::clamp(sv / 100.0f, 0.0f, 1.00f);
-      this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].set_volume(target_v, true);
+      this->mp_set_vol_(MediaPlayerSlot::Local, target_v, true);
     }
   }
   speaker_volume_boot_synced() = true;
@@ -342,17 +367,17 @@ void LatterRuntime::on_boot_late() noexcept {
 
   // Clear initial art placeholder allocations
   auto &ui = ui_bridge();
-  ui.release_remote_album_art();
-  ui.release_home_wallpaper_art();
-  ui.release_screensaver_photo_art_buf();
-  ui.release_camera_snapshot_art();
+  ui.trim_psram(UiPsramTrimOp::ReleaseRemoteAlbumArt);
+  ui.trim_psram(UiPsramTrimOp::ReleaseHomeWallpaperArt);
+  ui.trim_psram(UiPsramTrimOp::ReleaseScreensaverPhotoArt);
+  ui.trim_psram(UiPsramTrimOp::ReleaseCameraSnapshotArt);
   rs.music.loaded_art_url.clear();
   rs.music.loaded_wallpaper_url.clear();
   rs.music.loaded_screensaver_photo_url.clear();
   rs.alert.loaded_camera_url.clear();
 
   ui.sync_touch_runtime(false);
-  ui.navigate_to_start_screen(now_ms);
+  ui.navigate_root(true, now_ms);
   ui.apply_theme_preset(now_ms);
   this->update_battery_level_sensor();
   this->sync_display_brightness(false);
@@ -364,8 +389,10 @@ void LatterRuntime::on_boot_late() noexcept {
 // API, OTA, Time & Boot Button Entry Points
 // ==============================================================================
 
-void LatterRuntime::on_api_client_connected_sv_(std::string_view client_info,
-                                                std::string_view client_address) noexcept {
+void LatterRuntime::on_api_client_connected(StringViewArg info_arg,
+                                            StringViewArg addr_arg) noexcept {
+  const std::string_view client_info = info_arg.sv;
+  const std::string_view client_address = addr_arg.sv;
   const uint32_t now_ms = ::esphome::millis();
   const bool is_ha = client_info.find("Home Assistant") != std::string_view::npos;
   if (is_ha) {
@@ -383,7 +410,7 @@ void LatterRuntime::on_api_client_connected_sv_(std::string_view client_info,
 #endif
   const auto &r = runtime_state();
   if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
   this->apply_power_policy();
   if (!is_ha) {
@@ -399,16 +426,16 @@ void LatterRuntime::on_api_client_connected_sv_(std::string_view client_info,
   }
 }
 
-void LatterRuntime::on_api_client_synced_sv_(std::string_view client_info) noexcept {
-  if (client_info.find("Home Assistant") == std::string_view::npos) return;
+void LatterRuntime::on_api_client_synced(StringViewArg info_arg) noexcept {
+  if (info_arg.sv.find("Home Assistant") == std::string_view::npos) return;
   mark_api_ha_actions_ready();
   refresh_pin_session_key_from_api();
   this->send_device_hello_();
 }
 
-void LatterRuntime::on_api_client_disconnected_sv_(std::string_view client_info) noexcept {
+void LatterRuntime::on_api_client_disconnected(StringViewArg info_arg) noexcept {
   const uint32_t now_ms = ::esphome::millis();
-  const bool is_ha = client_info.find("Home Assistant") != std::string_view::npos;
+  const bool is_ha = info_arg.sv.find("Home Assistant") != std::string_view::npos;
   apply_api_ha_disconnected_state(is_ha, now_ms);
   const auto &r = runtime_state();
   if (!link_state().ha_connected) {
@@ -423,7 +450,7 @@ void LatterRuntime::on_api_client_disconnected_sv_(std::string_view client_info)
     }
   }
   if (r.nav.display_power_state == 0 && !r.nav.is_hibernating) {
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
   this->apply_power_policy();
 }
@@ -459,20 +486,20 @@ void LatterRuntime::send_device_hello_() noexcept {
   }
 }
 
-void LatterRuntime::on_api_push_v1_sv_(std::string_view domain, std::string_view payload) noexcept {
+void LatterRuntime::on_api_push_v1(StringViewArg domain, StringViewArg payload) noexcept {
   const uint32_t now_ms = ::esphome::millis();
-  if (dispatch_proto_domain_push(domain, payload, now_ms)) {
-    proto_domain_reducer().reduce(domain, now_ms);
+  if (dispatch_proto_domain_push(domain.sv, payload.sv, now_ms)) {
+    proto_domain_reducer().reduce(domain.sv, now_ms);
   }
 }
 
-void LatterRuntime::on_api_device_command_sv_(std::string_view cmd) noexcept {
-  execute_device_command(cmd, ::esphome::millis());
+void LatterRuntime::on_api_device_command(StringViewArg cmd) noexcept {
+  execute_device_command(cmd.sv, ::esphome::millis());
 }
 
-void LatterRuntime::on_api_set_beacon_uuid_sv_(std::string_view uuid) noexcept {
+void LatterRuntime::on_api_set_beacon_uuid(StringViewArg uuid) noexcept {
 #if LATTER_HAS_BEACON_HDR
-  if (this->ble_ != nullptr && this->ble_->set_uuid_hex(uuid)) {
+  if (this->ble_ != nullptr && this->ble_->set_uuid_hex(uuid.sv)) {
     char beacon_uuid_buf[37] = {};
     this->ble_->format_uuid_cstr(beacon_uuid_buf);
     set_manifest_beacon_uuid(beacon_uuid_buf);
@@ -482,24 +509,24 @@ void LatterRuntime::on_api_set_beacon_uuid_sv_(std::string_view uuid) noexcept {
 #endif
 }
 
-void LatterRuntime::on_api_set_slots_sv_(bool is_area_slots, int req_id, int push_seq,
-                                         std::string_view area_id, std::string_view mode, int page,
-                                         int total_pages, std::string_view slots) noexcept {
+void LatterRuntime::on_api_set_slots(bool is_area_slots, int req_id, int push_seq,
+                                     StringViewArg area_id, StringViewArg mode, int page,
+                                     int total_pages, StringViewArg slots) noexcept {
   bool slots_changed = false;
-  if (apply_slots_action(req_id, push_seq, area_id, mode, page, total_pages, slots,
+  if (apply_slots_action(req_id, push_seq, area_id.sv, mode.sv, page, total_pages, slots.sv,
                          ::esphome::millis(), is_area_slots, runtime_state(), &slots_changed)) {
     const auto &rs = runtime_state();
     if (slots_changed && rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
-      ui_bridge().schedule_disp_update();
+      (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     }
   }
 }
 
-void LatterRuntime::on_api_set_music_lyrics_sv_(int req_id, int push_seq, int chunk_index,
-                                                int chunk_count, std::string_view track_key,
-                                                bool synced, std::string_view lines) noexcept {
-  if (apply_music_lyrics_action(req_id, push_seq, chunk_index, chunk_count, track_key, synced,
-                                lines)) {
+void LatterRuntime::on_api_set_music_lyrics(int req_id, int push_seq, int chunk_index,
+                                            int chunk_count, StringViewArg track_key,
+                                            bool synced, StringViewArg lines) noexcept {
+  if (apply_music_lyrics_action(req_id, push_seq, chunk_index, chunk_count, track_key.sv, synced,
+                                lines.sv)) {
     const auto auto_res = reconcile_lyrics_auto_view();
     const auto &rs = runtime_state();
     if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
@@ -510,31 +537,35 @@ void LatterRuntime::on_api_set_music_lyrics_sv_(int req_id, int push_seq, int ch
       if (rs.nav.gui_page == PageId::MUSIC && rs.music.view == MusicView::LYRICS) {
         this->ensure_ui_anim_poller();
       }
-      ui_bridge().mark_dirty_full();
-      ui_bridge().schedule_disp_update();
+      (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+      (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     }
   }
 }
 
-void LatterRuntime::on_api_set_calendar_view_sv_(int req_id, int push_seq, int chunk_index,
-                                                 int chunk_count, std::string_view window_start,
-                                                 std::string_view window_end,
-                                                 std::string_view events) noexcept {
-  if (apply_calendar_view_action(req_id, push_seq, chunk_index, chunk_count, window_start,
-                                 window_end, events)) {
+void LatterRuntime::on_api_set_calendar_view(int req_id, int push_seq, int chunk_index,
+                                             int chunk_count, StringViewArg window_start,
+                                             StringViewArg window_end,
+                                             StringViewArg events) noexcept {
+  if (apply_calendar_view_action(req_id, push_seq, chunk_index, chunk_count, window_start.sv,
+                                 window_end.sv, events.sv)) {
     const auto &rs = runtime_state();
     if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
-      ui_bridge().mark_dirty_full();
-      ui_bridge().schedule_disp_update();
+      (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+      (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     }
   }
 }
 
-void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::string_view message,
-                                                 std::string_view priority, int duration, bool chime,
-                                                 std::string_view camera_url,
-                                                 std::string_view camera_entity,
-                                                 int alert_id) noexcept {
+void LatterRuntime::on_api_show_notification(StringViewArg title_arg, StringViewArg msg_arg,
+                                             StringViewArg prio_arg, int duration, bool chime,
+                                             StringViewArg cam_url_arg, StringViewArg cam_ent_arg,
+                                             int alert_id) noexcept {
+  const std::string_view title = title_arg.sv;
+  const std::string_view message = msg_arg.sv;
+  const std::string_view priority = prio_arg.sv;
+  const std::string_view camera_url = cam_url_arg.sv;
+  const std::string_view camera_entity = cam_ent_arg.sv;
   auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
   const uint32_t now_ms = ::esphome::millis();
@@ -570,8 +601,8 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
                      "res=queued q=%d",
                      alert_id, static_cast<int>(prio_lvl), duration, chime ? 1 : 0,
                      is_doorbell ? 1 : 0, rs.nav.display_power_state, rs.alert.queued_count());
-    ui_bridge().mark_dirty_full();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     return;
   }
   const bool va_or_ann_active =
@@ -612,10 +643,10 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
       this->sync_camera_stream();
     }
     if (!rs.alert.camera_url.empty()) {
-      this->fetch_camera_snapshot();
+      this->schedule_camera_snapshot_fetch_(80U);
     } else {
       rs.alert.loaded_camera_url.clear();
-      ui_bridge().release_camera_snapshot_art();
+      ui_bridge().trim_psram(UiPsramTrimOp::ReleaseCameraSnapshotArt);
     }
   }
   LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_RX id=%d prio=%d dur=%d chime=%d cam=%d live=%d "
@@ -623,8 +654,8 @@ void LatterRuntime::on_api_show_notification_sv_(std::string_view title, std::st
                    rs.alert.active_alert_id, static_cast<int>(rs.alert.priority_level),
                    static_cast<int>(rs.alert.duration_ms / 1000U), play_chime ? 1 : 0,
                    is_doorbell ? 1 : 0, live_popup ? 1 : 0, rs.nav.display_power_state);
-  ui_bridge().mark_dirty_full();
-  ui_bridge().schedule_disp_update();
+  (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+  (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
 }
 
 void LatterRuntime::on_ota_begin() noexcept {
@@ -642,8 +673,8 @@ void LatterRuntime::on_ota_begin() noexcept {
   this->stop_and_release_all_fetchers(false);
   evict_calendar_window_store();
   va_asset_loader().evict();
-  ui.art_canvas_drop_all();
-  ui.evict_registered_psram_caches();
+  ui.trim_psram(UiPsramTrimOp::ArtCanvasDropAll);
+  ui.trim_psram(UiPsramTrimOp::RegisteredCaches);
   flush_persisted_prefs_if_dirty();
   save_hibernate_snapshot();
   if (this->disp_ != nullptr && this->disp_panel_op_ != nullptr) {
@@ -691,9 +722,9 @@ void LatterRuntime::on_time_sync(bool from_ha) noexcept {
   this->sync_display_brightness(false);
   if (n.display_power_state != 2 && !n.is_hibernating) {
     auto &ui = ui_bridge();
-    ui.record_ambient_frame_ms(0U);
-    ui.mark_dirty_full();
-    ui.schedule_disp_update();
+    ui.ambient_sky_op(UiSkyOp::RecordAmbientFrameMs, 0U);
+    (void)ui.invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
   }
 }
 
@@ -711,33 +742,68 @@ void LatterRuntime::on_boot_button_press() noexcept {
     (void)handle_device_cmd_dismiss_ringing(now);
     this->stop_alarm_sound();
     this->sync_display_brightness(false);
-    ui_bridge().mark_dirty_full();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     display_lifecycle().note_activity(now);
     return;
   }
-  if (ui_bridge().on_hardware_button(HardwareButtonKind::Action, now)) {
-    return;
-  }
-  this->toggle_va();
+  if (ui_bridge().on_hardware_button(HardwareButtonKind::Action, now)) return;
+  if (rs.voice.active || !rs.voice.status_text.empty() || this->is_va_running()) this->cancel_va();
+  else this->start_va();
 }
 
 // ==============================================================================
 // ILatterRuntime Live Queries
 // ==============================================================================
 
-std::string LatterRuntime::fw_latest_version() const { return this->fw_upd_.latest_version(); }
-
-std::string LatterRuntime::fw_release_summary() const { return this->fw_upd_.summary(); }
-
-RuntimeTimeSnapshot LatterRuntime::current_time() const noexcept {
-  const auto t = this->ha_time_.now();
-  return t.valid ? t : this->sntp_time_.now();
+RuntimeLiveStatus LatterRuntime::live_status() const noexcept {
+  RuntimeLiveStatus st{};
+  st.panel_is_on = this->panel_is_on();
+  st.ble_active = this->ble_active();
+  st.mww_running = this->is_mww_running();
+  st.va_running = this->is_va_running();
+  st.local_mp_playing = this->is_local_mp_playing();
+  st.local_mp_paused = this->is_local_mp_paused();
+  st.speaker_enabled = this->is_speaker_enabled();
+  st.speaker_busy = this->is_speaker_busy();
+  st.announcement_running = this->is_announcement_running();
+  st.tts_active = this->is_local_mp_announcing() || st.announcement_running;
+  st.remote_art_fetch_running = this->fetch_remote_art_pending_;
+  st.home_wallpaper_loaded = this->home_wallpaper_loaded();
+  st.wifi_rssi = (this->wifi_signal_ != nullptr) ? this->wifi_signal_->state : NAN;
+  st.local_mp_volume = this->local_mp_volume();
+  st.wifi_ip_addr = (this->wifi_ip_ != nullptr) ? std::string_view(this->wifi_ip_->state) : std::string_view{};
+  return st;
 }
 
-bool LatterRuntime::panel_is_on() const noexcept { return this->light_.is_on(); }
+void LatterRuntime::query_system_strings(std::string &fw_latest, std::string &fw_summary,
+                                         std::string &wake_word) const {
+  fw_latest = (this->fw_upd_ != nullptr) ? this->fw_upd_->update_info.latest_version : std::string{};
+  fw_summary = (this->fw_upd_ != nullptr) ? this->fw_upd_->update_info.summary : std::string{};
+  wake_word = this->primary_wake_word();
+}
 
-float LatterRuntime::panel_brightness() const noexcept { return this->light_.brightness(); }
+RuntimeTimeSnapshot LatterRuntime::current_time() const noexcept {
+  auto read_clk = [](::esphome::time::RealTimeClock *c) noexcept -> RuntimeTimeSnapshot {
+    RuntimeTimeSnapshot s{};
+    if (c == nullptr) return s;
+    const auto t = c->now();
+    s.valid = t.is_valid();
+    if (s.valid) {
+      s.year = t.year;
+      s.month = t.month;
+      s.day = t.day_of_month;
+      s.hour = t.hour;
+      s.minute = t.minute;
+      s.second = t.second;
+      s.day_of_week = t.day_of_week;
+      s.epoch = static_cast<uint32_t>(t.timestamp);
+    }
+    return s;
+  };
+  const auto t = read_clk(this->ha_time_);
+  return t.valid ? t : read_clk(this->sntp_time_);
+}
 
 bool LatterRuntime::wifi_connected() const noexcept {
 #ifdef USE_WIFI
@@ -745,18 +811,6 @@ bool LatterRuntime::wifi_connected() const noexcept {
          ::esphome::wifi::global_wifi_component->is_connected();
 #else
   return link_state().ha_connected;
-#endif
-}
-
-float LatterRuntime::wifi_rssi() const noexcept { return this->wifi_signal_.state(); }
-
-std::string_view LatterRuntime::wifi_ip_addr() const noexcept { return this->wifi_ip_.state(); }
-
-bool LatterRuntime::ble_active() const noexcept {
-#if LATTER_HAS_BEACON_HDR
-  return this->ble_ != nullptr && this->ble_->is_active();
-#else
-  return false;
 #endif
 }
 
@@ -769,70 +823,14 @@ bool LatterRuntime::api_connected_with_state_sub() const noexcept {
 #endif
 }
 
-bool LatterRuntime::va_has_api_connection() const noexcept {
-#if LATTER_HAS_VA_HDR
-  return this->va_ != nullptr && this->va_->get_api_connection() != nullptr;
-#else
-  return false;
-#endif
-}
-
-bool LatterRuntime::is_mww_running() const noexcept {
-#if LATTER_HAS_MWW_HDR
-  return this->mww_ != nullptr && this->mww_->is_running();
-#else
-  return false;
-#endif
-}
-
-bool LatterRuntime::is_va_running() const noexcept {
-#if LATTER_HAS_VA_HDR
-  return this->va_ != nullptr && this->va_->is_running();
-#else
-  return false;
-#endif
-}
-
-bool LatterRuntime::is_local_mp_playing() const noexcept {
-  return this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].state() == kMpPlaying;
-}
-
-bool LatterRuntime::is_local_mp_paused() const noexcept {
-  return this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].state() == kMpPaused;
-}
-
-bool LatterRuntime::is_local_mp_announcing() const noexcept {
-  return this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].state() == kMpAnnouncing;
-}
-
-bool LatterRuntime::is_local_mp_not_idle() const noexcept {
-  return this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].state() != kMpIdle;
-}
-
-float LatterRuntime::local_mp_volume() const noexcept {
-  return this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)].volume();
-}
-
-bool LatterRuntime::is_speaker_enabled() const noexcept { return this->spk_en_.state(); }
-
 bool LatterRuntime::is_speaker_busy() const noexcept {
-  const bool ss_play =
-      this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)].state() == kMpPlaying;
-  return this->is_local_mp_playing() || this->is_local_mp_announcing() || ss_play ||
+  return this->is_local_mp_playing() || this->is_local_mp_announcing() ||
+         (this->mp_state_(MediaPlayerSlot::SendspinGroup) == kMpPlaying) ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Media)]) ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]) ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]) ||
          spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Intercom)]) ||
          intercom_audio_client().is_running();
-}
-
-bool LatterRuntime::is_tts_active() const noexcept {
-  return this->is_local_mp_announcing() ||
-         spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]);
-}
-
-bool LatterRuntime::is_announcement_running() const noexcept {
-  return spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]);
 }
 
 bool LatterRuntime::is_audio_busy_for_pm() const noexcept {
@@ -844,14 +842,6 @@ bool LatterRuntime::is_audio_busy_for_pm() const noexcept {
          (this->sound_stage_ != SoundStage::Idle) ||
          this->is_local_mp_playing() || this->is_local_mp_announcing() ||
          intercom_call_busy() || intercom_audio_client().is_running();
-}
-
-std::string LatterRuntime::primary_wake_word() const {
-#if LATTER_HAS_MWW_HDR
-  return (this->mww_ != nullptr) ? primary_wake_word_name(this->mww_) : std::string("None");
-#else
-  return std::string("None");
-#endif
 }
 
 bool LatterRuntime::read_local_album_art(const uint16_t *&data, int &w, int &h) const noexcept {
@@ -867,46 +857,25 @@ bool LatterRuntime::read_local_album_art(const uint16_t *&data, int &w, int &h) 
   return data != nullptr && w > 0 && h > 0;
 }
 
-int LatterRuntime::local_album_art_w() const noexcept {
-  const uint16_t *d = nullptr;
-  int w = 0, h = 0;
-  return this->read_local_album_art(d, w, h) ? w : 0;
-}
-
-bool LatterRuntime::home_wallpaper_loaded() const noexcept {
-  return this->online_imgs_[static_cast<size_t>(OnlineImgSlot::HomeWallpaper)].width() > 0;
-}
-
-bool LatterRuntime::screensaver_photo_loaded() const noexcept {
-  return this->online_imgs_[static_cast<size_t>(OnlineImgSlot::ScreensaverPhoto)].width() > 0;
-}
-
-bool LatterRuntime::camera_snapshot_loaded() const noexcept {
-  return this->online_imgs_[static_cast<size_t>(OnlineImgSlot::CameraSnapshot)].width() > 0;
-}
-
 void LatterRuntime::fill_audio_hw_snapshot(AudioHwSnapshot &hw) const noexcept {
   hw.va_running = this->is_va_running();
   hw.mww_running = this->is_mww_running();
   hw.mp_playing = this->is_local_mp_playing();
   hw.mp_announcing = this->is_local_mp_announcing();
-  hw.sendspin_playing =
-      this->media_players_[static_cast<size_t>(MediaPlayerSlot::SendspinGroup)].state() == kMpPlaying;
+  hw.sendspin_playing = this->mp_state_(MediaPlayerSlot::SendspinGroup) == kMpPlaying;
   hw.media_mix_running = spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Media)]);
-  hw.ann_mix_running =
-      spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]);
+  hw.ann_mix_running = spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Announcement)]);
   hw.snd_mix_running = spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Sound)]);
   hw.intercom_mix_running =
       spk_running_unplayed_(this->mixers_[static_cast<size_t>(MixerSlot::Intercom)]) ||
       intercom_audio_client().is_running();
-  hw.sound_player_playing =
-      this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)].state() == kMpPlaying;
-  hw.phys_spk_running = this->phys_spk_.ctx != nullptr && !this->phys_spk_.is_stopped();
+  hw.sound_player_playing = this->mp_state_(MediaPlayerSlot::Sound) == kMpPlaying;
+  hw.phys_spk_running = this->phys_spk_ != nullptr && !this->phys_spk_->is_stopped();
   hw.phys_spk_buffered =
-      this->phys_spk_.has_buffered() || (hw.phys_spk_running && !this->phys_spk_.is_played_out());
-  const bool mic1 = this->mic_resampled_.ctx != nullptr && !this->mic_resampled_.is_stopped();
-  const bool mic2 = this->mic_i2s_.ctx != nullptr && !this->mic_i2s_.is_stopped();
-  hw.mic_running = mic1 || mic2;
+      this->phys_spk_ != nullptr &&
+      (this->phys_spk_->has_buffered_data() || (hw.phys_spk_running && !this->phys_spk_->is_played_out()));
+  hw.mic_running = (this->mic_resampled_ != nullptr && !this->mic_resampled_->is_stopped()) ||
+                   (this->mic_i2s_ != nullptr && !this->mic_i2s_->is_stopped());
   hw.speaker_enabled = this->is_speaker_enabled();
   hw.wifi_connected = this->wifi_connected();
 }
@@ -926,12 +895,12 @@ void LatterRuntime::toggle_find_my(uint32_t now_ms) noexcept {
     note_wake_reason(WakeReason::ALERT);
     this->wake_to_active();
     this->play_alarm_sound();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   } else {
     rs.alarms.find_my_active = false;
     this->stop_alarm_sound();
     this->sync_display_brightness(false);
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
     display_lifecycle().note_activity(now_ms);
   }
 }
@@ -939,14 +908,12 @@ void LatterRuntime::toggle_find_my(uint32_t now_ms) noexcept {
 void LatterRuntime::menu_scroll_transition(uint32_t now_ms) noexcept {
   menu_scroll_start_ms() = now_ms;
   this->ensure_ui_anim_poller();
-  ui_bridge().schedule_anim_disp_update();
-  this->schedule_timeout(kTimeoutMenuScrollId, ui_bridge().motion_ms(), []() {
+  (void)ui_bridge().invalidate_band(UiBandTarget::FullNow, true);
+  this->schedule_timeout(kTimeoutMenuScrollId, ui_bridge().metrics().motion_ms, []() {
     commit_menu_scroll_target();
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   });
 }
-
-void LatterRuntime::ensure_ui_anim_poller() noexcept { this->set_ui_anim_poller(true); }
 
 void LatterRuntime::set_ui_anim_poller(bool want) noexcept { ui_anim_poller_running() = want; }
 
@@ -957,11 +924,37 @@ void LatterRuntime::schedule_throttled_disp_update() noexcept {
         (rs.nav.gui_page == PageId::HOME || rs.nav.gui_page == PageId::MUSIC) &&
         !rs.voice.active) {
       if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0) {
-        latter_runtime().ensure_ui_anim_poller();
+        latter_runtime().set_ui_anim_poller(true);
       }
-      ui_bridge().request_anim_disp_update();
+      (void)ui_bridge().invalidate_band(UiBandTarget::RequestAnim);
     }
   });
+}
+
+void LatterRuntime::device_power_op(DevicePowerOp op, HibernateReason reason) noexcept {
+  switch (op) {
+    case DevicePowerOp::InstantHibernate: this->start_instant_hibernation(reason); break;
+    case DevicePowerOp::HibernateCountdown:
+#if LATTER_HAS_BATTERY
+      this->prepare_hibernation_teardown_(5);
+      this->power_stage_ = PowerStage::HibCountdown;
+      this->power_stage_ms_ = ::esphome::millis();
+      this->power_stage_dur_ms_ = 1000U;
+#endif
+      break;
+    case DevicePowerOp::Restart: this->restart_device(); break;
+    case DevicePowerOp::CheckFwUpdate: this->check_firmware_update(); break;
+    case DevicePowerOp::TriggerFwUpdate:
+      if (this->fw_upd_ != nullptr) this->fw_upd_->perform(false);
+      runtime_state().nav.system_menu_mode = 5;
+      (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
+      break;
+    case DevicePowerOp::PublishTelemetry: this->publish_device_telemetry(); break;
+    case DevicePowerOp::EnableBleProfLog: this->set_ble_profile_logging(true); break;
+    case DevicePowerOp::DisableBleProfLog: this->set_ble_profile_logging(false); break;
+    case DevicePowerOp::BootSyncSettled: this->on_boot_sync_settled(::esphome::millis()); break;
+    case DevicePowerOp::ScheduleThrottledDispUpdate: this->schedule_throttled_disp_update(); break;
+  }
 }
 
 void LatterRuntime::on_boot_sync_settled(uint32_t /*now_ms*/) noexcept {
@@ -975,7 +968,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
   auto &rs = runtime_state();
   auto &ui = ui_bridge();
 
-  ui.step_cadence_250ms(now_ms);
+  ui.step_cadence(UiCadenceKind::Active250ms, now_ms);
   timer_alarm_controller().tick_timers_250ms(now_ms);
 
   // 60-second safety auto-stop for Find My Device beacon
@@ -983,7 +976,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
     rs.alarms.find_my_active = false;
     this->stop_alarm_sound();
     this->sync_display_brightness(false);
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
     display_lifecycle().note_activity(now_ms);
   }
 
@@ -994,7 +987,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
     const bool cur_blink = alarm_editor_blink_dim(now_ms, last_user_touch_ms());
     if (cur_blink != this->prev_alarm_blink_) {
       this->prev_alarm_blink_ = cur_blink;
-      ui.schedule_alarm_blink_band();
+      (void)ui.invalidate_band(UiBandTarget::AlarmBlink);
     }
   } else {
     this->prev_alarm_blink_ = false;
@@ -1019,7 +1012,7 @@ void LatterRuntime::tick_250ms_(uint32_t now_ms) noexcept {
     const uint32_t dt_upd = monotonic_elapsed_ms(now_ms, rs.nav.update_check_timer);
     if ((rs.nav.update_check_state == 1 && dt_upd > 1500U) ||
         (rs.nav.update_check_state == 2 && dt_upd > 3500U)) {
-      ui.schedule_disp_update();
+      (void)ui.invalidate_band(UiBandTarget::FullNow);
     }
   }
 

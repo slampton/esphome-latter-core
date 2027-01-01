@@ -116,18 +116,18 @@ display:
                                       : latter_ui::ArtImageView{};
       ctx.camera_snapshot_art = latter_ui::make_art_view(id(camera_snapshot_art));
       ctx.theme_primary = id(theme_primary);
-      ctx.panel_is_on = rt.panel_is_on();
+      const auto st = rt.live_status();
+      ctx.panel_is_on = st.panel_is_on;
       latter_ui::sync_ctx_link_health(ctx);
       ctx.free_heap_kb = static_cast<int>(esp_get_free_heap_size() / 1024U);
-      ctx.wifi_rssi = rt.wifi_rssi();
-      const auto ip_sv = rt.wifi_ip_addr();
-      ctx.ip_addr = ip_sv.empty() ? latter_ui::UiStrView{} : latter_ui::UiStrView(ip_sv.data(), ip_sv.size());
-      ctx.ble_active = rt.ble_active();
+      ctx.wifi_rssi = st.wifi_rssi;
+      ctx.ip_addr = st.wifi_ip_addr.empty()
+                        ? latter_ui::UiStrView{}
+                        : latter_ui::UiStrView(st.wifi_ip_addr.data(), st.wifi_ip_addr.size());
+      ctx.ble_active = st.ble_active;
       std::string sys_fw_ver, sys_fw_sum, sys_wake_word;
       if (rs.nav.gui_page == latter_core::PageId::SYSTEM) {
-        sys_fw_ver = rt.fw_latest_version();
-        sys_fw_sum = rt.fw_release_summary();
-        sys_wake_word = rt.primary_wake_word();
+        rt.query_system_strings(sys_fw_ver, sys_fw_sum, sys_wake_word);
       }
       ctx.fw_latest_ver = sys_fw_ver;
       ctx.fw_release_summary = sys_fw_sum;

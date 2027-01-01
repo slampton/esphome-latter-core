@@ -206,57 +206,43 @@ void parse_summary_time_label(std::string_view raw_time,
 // Populates up to `kMaxCalendarSummaryPreviewEvents` preview cards from `calendar_state().summary`
 // into PSRAM/heap scratch (`< 256 B` stack, zero mutation of `calendar_window_store()`).
 int populate_calendar_summary_preview(
+    const CalendarRecord *recs,
+    size_t rec_count,
+    int32_t today_ymd,
+    CalendarWindowEvent *out_events,
+    int max_out) noexcept {
+  if (recs == nullptr || rec_count == 0U || out_events == nullptr || max_out <= 0) return 0;
+  const int cap = std::min<int>(std::min<int>(max_out, kMaxCalendarSummaryPreviewEvents),
+                                static_cast<int>(rec_count));
+  for (int i = 0; i < cap; ++i) {
+    const auto &src = recs[static_cast<size_t>(i)];
+    auto &dst = out_events[i];
+    dst.reset_in_place();
+    copy_bounded_cstr(dst.title, src.title);
+    copy_bounded_cstr(dst.location, src.location);
+    int32_t ev_ymd = today_ymd;
+    int16_t ev_min = -1;
+    parse_summary_time_label(src.time, today_ymd, src.all_day, ev_ymd, ev_min);
+    dst.start_ymd = ev_ymd;
+    dst.end_ymd = ev_ymd;
+    dst.start_min = ev_min;
+    dst.end_min = -1;
+    dst.all_day = src.all_day ? 1U : 0U;
+    if (dst.title[0] == '\0') copy_bounded_cstr(dst.title, "Event");
+  }
+  return cap;
+}
+
+int populate_calendar_summary_preview(
     std::string_view summary,
     int32_t today_ymd,
     CalendarWindowEvent *out_events,
     int max_out) noexcept {
   if (summary.empty() || out_events == nullptr || max_out <= 0) return 0;
-  const int cap = std::min(max_out, kMaxCalendarSummaryPreviewEvents);
-  JsonCursor cur(summary);
-  JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return 0;
-  int count = 0;
-  std::string key_scratch, time_str;
-  while (cur.next_elem(arr) && count < cap) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    auto &dst = out_events[count];
-    dst.reset_in_place();
-    time_str.clear();
-    bool all_day = false;
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "t") {
-        ok = cur.read_string_or_null(time_str);
-      } else if (key == "ti") {
-        ok = cur.read_bounded_cstr_or_null(dst.title);
-      } else if (key == "l") {
-        ok = cur.read_bounded_cstr_or_null(dst.location);
-      } else if (key == "ad") {
-        ok = cur.read_bool_or(all_day, false);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    int32_t ev_ymd = today_ymd;
-    int16_t ev_min = -1;
-    parse_summary_time_label(time_str, today_ymd, all_day, ev_ymd, ev_min);
-    dst.start_ymd = ev_ymd;
-    dst.end_ymd = ev_ymd;
-    dst.start_min = ev_min;
-    dst.end_min = -1;
-    dst.all_day = all_day ? 1U : 0U;
-    if (dst.title[0] == '\0') copy_bounded_cstr(dst.title, "Event");
-    ++count;
-  }
-  return count;
+  CalendarRecord recs[kMaxCalendarSummaryPreviewEvents]{};
+  const size_t n = parse_calendar_records(
+      summary, recs, static_cast<size_t>(std::min(max_out, kMaxCalendarSummaryPreviewEvents)));
+  return populate_calendar_summary_preview(recs, n, today_ymd, out_events, max_out);
 }
 
 bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEvent &out) noexcept {
@@ -315,6 +301,41 @@ bool parse_calendar_window_event_record(std::string_view rec, CalendarWindowEven
   return true;
 }
 
+namespace {
+
+template <typename ClearFn>
+bool advance_action_chunk_staging_(int req_id, int push_seq, int chunk_index, int chunk_count,
+                                   int max_chunks, int latest_req_id, int last_applied_push_seq,
+                                   int &staging_req_id, int &staging_push_seq,
+                                   int &staging_expected_chunks, int &staging_next_chunk,
+                                   ClearFn &&clear_fn) {
+  if (req_id > 0 && latest_req_id > 0 && req_id < latest_req_id) return false;
+  if (push_seq > 0 && last_applied_push_seq > 0 && push_seq < last_applied_push_seq) return false;
+  if (chunk_index < 0 || chunk_count <= 0 || chunk_index >= chunk_count ||
+      chunk_count > max_chunks) {
+    return false;
+  }
+  if (chunk_index == 0) {
+    if (staging_expected_chunks > 0 && push_seq > 0 && staging_push_seq > 0 &&
+        push_seq < staging_push_seq) {
+      return false;
+    }
+    staging_req_id = req_id;
+    staging_push_seq = push_seq;
+    staging_expected_chunks = chunk_count;
+    staging_next_chunk = 0;
+    return true;
+  }
+  if (req_id != staging_req_id || push_seq != staging_push_seq) return false;
+  if (chunk_index != staging_next_chunk || chunk_count != staging_expected_chunks) {
+    clear_fn();
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool apply_calendar_view_action(int req_id,
                                 int push_seq,
                                 int chunk_index,
@@ -324,39 +345,18 @@ bool apply_calendar_view_action(int req_id,
                                 std::string_view events,
                                 CalendarWindowStore &store,
                                 DeviceRuntimeState &rs) {
-  if (!latter_rpc::accept_req_id(latter_rpc::SlotChannel::CALENDAR, req_id)) {
-    return false;
-  }
-  if (req_id > 0 && store.last_applied_req_id > 0 && req_id < store.last_applied_req_id) {
-    return false;
-  }
-  if (push_seq > 0 && store.last_applied_push_seq > 0 && push_seq < store.last_applied_push_seq) {
-    return false;
-  }
-  if (chunk_index < 0 || chunk_count <= 0 || chunk_index >= chunk_count ||
-      chunk_count > kLimitCalendarWindowMaxChunks) {
+  if (!latter_rpc::accept_req_id(latter_rpc::SlotChannel::CALENDAR, req_id) ||
+      !advance_action_chunk_staging_(
+          req_id, push_seq, chunk_index, chunk_count, kLimitCalendarWindowMaxChunks,
+          store.last_applied_req_id, store.last_applied_push_seq, store.staging_req_id,
+          store.staging_push_seq, store.staging_expected_chunks, store.staging_next_chunk,
+          [&]() { store.clear_staging(); })) {
     return false;
   }
   if (chunk_index == 0) {
-    if (store.staging_expected_chunks > 0 && push_seq > 0 && store.staging_push_seq > 0 &&
-        push_seq < store.staging_push_seq) {
-      return false;
-    }
-    store.staging_req_id = req_id;
-    store.staging_push_seq = push_seq;
-    store.staging_expected_chunks = chunk_count;
-    store.staging_next_chunk = 0;
     store.staging_start_ymd = parse_ymd_iso(window_start);
     store.staging_end_ymd = parse_ymd_iso(window_end);
     store.staging_count = 0;
-  } else {
-    if (req_id != store.staging_req_id || push_seq != store.staging_push_seq) {
-      return false;
-    }
-    if (chunk_index != store.staging_next_chunk || chunk_count != store.staging_expected_chunks) {
-      store.clear_staging();
-      return false;
-    }
   }
 
   if (!events.empty()) {
@@ -511,22 +511,25 @@ bool parse_proto_slots_payload_into(std::string_view slots_blob, BrowseSlotItem 
         const uint16_t max_kelvin = static_cast<uint16_t>(std::clamp(xk_i, 0, 65535));
 
         BrowseSlotItem &dst = out_slots[valid_cnt];
-        if (dst.active != active) { dst.active = active; changed = true; }
-        if (dst.level != level) { dst.level = level; changed = true; }
-        if (dst.is_current != is_current) { dst.is_current = is_current; changed = true; }
-        if (dst.has_color != has_color) { dst.has_color = has_color; changed = true; }
-        if (dst.color_rgb != color_rgb) { dst.color_rgb = color_rgb; changed = true; }
-        if (dst.kelvin != kelvin) { dst.kelvin = kelvin; changed = true; }
-        if (dst.has_kelvin != has_kelvin) { dst.has_kelvin = has_kelvin; changed = true; }
-        if (dst.caps != caps) { dst.caps = caps; changed = true; }
-        if (dst.min_kelvin != min_kelvin) { dst.min_kelvin = min_kelvin; changed = true; }
-        if (dst.max_kelvin != max_kelvin) { dst.max_kelvin = max_kelvin; changed = true; }
-        if (dst.name != name) { dst.name = name; changed = true; }
-        if (dst.id != id) { dst.id = id; changed = true; }
-        if (dst.type != type) { dst.type = type; changed = true; }
-        if (dst.queue_item_id != queue_item_id) { dst.queue_item_id = queue_item_id; changed = true; }
-        if (dst.icon != icon) { dst.icon = icon; changed = true; }
-        if (dst.subtitle != subtitle) { dst.subtitle = subtitle; changed = true; }
+        auto sync_f = [&](auto &field, const auto &val) {
+          if (field != val) { field = val; changed = true; }
+        };
+        sync_f(dst.active, active);
+        sync_f(dst.level, level);
+        sync_f(dst.is_current, is_current);
+        sync_f(dst.has_color, has_color);
+        sync_f(dst.color_rgb, color_rgb);
+        sync_f(dst.kelvin, kelvin);
+        sync_f(dst.has_kelvin, has_kelvin);
+        sync_f(dst.caps, caps);
+        sync_f(dst.min_kelvin, min_kelvin);
+        sync_f(dst.max_kelvin, max_kelvin);
+        sync_f(dst.name, name);
+        sync_f(dst.id, id);
+        sync_f(dst.type, type);
+        sync_f(dst.queue_item_id, queue_item_id);
+        sync_f(dst.icon, icon);
+        sync_f(dst.subtitle, subtitle);
         ++valid_cnt;
       }
       if (dropped > 0U) {
@@ -606,44 +609,21 @@ bool apply_music_lyrics_action(int req_id,
                                bool synced,
                                std::string_view lines_blob,
                                MusicLyricsState &st) {
-  if (req_id > 0 && st.latest_req_id > 0 && req_id < st.latest_req_id) {
+  if (!advance_action_chunk_staging_(
+          req_id, push_seq, chunk_index, chunk_count, kLimitLyricsMaxChunks, st.latest_req_id,
+          st.last_applied_push_seq, st.staging_req_id, st.staging_push_seq,
+          st.staging_expected_chunks, st.staging_next_chunk, [&]() { st.clear_staging(); })) {
     return false;
   }
-  if (push_seq > 0 && st.last_applied_push_seq > 0 && push_seq < st.last_applied_push_seq) {
-    return false;
-  }
-  if (chunk_count <= 0 || chunk_index < 0 || chunk_index >= chunk_count ||
-      chunk_count > kLimitLyricsMaxChunks) {
-    return false;
-  }
-  const int eff_chunk_count = chunk_count;
-  const int eff_chunk_index = chunk_index;
-
-  if (eff_chunk_index == 0) {
-    if (st.staging_expected_chunks > 0 && push_seq > 0 && st.staging_push_seq > 0 &&
-        push_seq < st.staging_push_seq) {
-      return false;
-    }
-    st.staging_req_id = req_id;
-    st.staging_push_seq = push_seq;
-    st.staging_expected_chunks = eff_chunk_count;
-    st.staging_next_chunk = 0;
+  if (chunk_index == 0) {
     st.staging_track_key = std::string(track_key);
     st.staging_synced = synced;
     st.staging_lines.clear();
     st.staging_lines.reserve(std::min<size_t>(kMaxMusicLyricLines, 64U));
-  } else {
-    if (req_id != st.staging_req_id || push_seq != st.staging_push_seq) {
-      return false;
-    }
-    if (eff_chunk_index != st.staging_next_chunk || eff_chunk_count != st.staging_expected_chunks) {
-      st.clear_staging();
-      return false;
-    }
   }
 
   append_music_lyrics_records_blob(lines_blob, st.staging_lines, kMaxMusicLyricLines);
-  st.staging_next_chunk = eff_chunk_index + 1;
+  st.staging_next_chunk = chunk_index + 1;
   if (st.staging_next_chunk < st.staging_expected_chunks) {
     return false;
   }
@@ -696,8 +676,9 @@ bool apply_slots_action(int req_id,
     if (out_changed != nullptr) *out_changed = false;
     return false;
   }
+  const std::string_view cur_area = area_ctx_state().area_id;
   if (ch == latter_rpc::SlotChannel::AREA_ENTITIES && req_id == 0 && mode != "area_entity" &&
-      !area_id.empty() && !rt.area.active_area_id.empty() && area_id != rt.area.active_area_id) {
+      !area_id.empty() && !cur_area.empty() && area_id != cur_area) {
     if (out_changed != nullptr) *out_changed = false;
     return false;
   }
@@ -1080,79 +1061,76 @@ std::string build_carousel_camera_url(std::string_view base_cam_url,
 }
 
 bool dispatch_proto_domain_push(std::string_view domain, std::string_view payload, uint32_t now_ms) {
+  auto fits = [n = payload.size()](size_t cap) noexcept { return n <= cap; };
   if (domain == "area_telemetry") {
-    if (payload.size() > kDomainMaxPayloadBytesAreaTelemetry) return false;
-    return parse_proto_area_telemetry_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
+    return fits(kDomainMaxPayloadBytesAreaTelemetry) &&
+           parse_proto_area_telemetry_payload(payload, area_ctx_state(), home_hub_state(), now_ms);
   }
   if (domain == "device_media_urls") {
-    if (payload.size() > kDomainMaxPayloadBytesDeviceMediaUrls) return false;
-    return parse_proto_device_media_urls_payload(payload, area_ctx_state());
+    return fits(kDomainMaxPayloadBytesDeviceMediaUrls) &&
+           parse_proto_device_media_urls_payload(payload, area_ctx_state());
   }
   if (domain == "device_runtime_config") {
-    if (payload.size() > kDomainMaxPayloadBytesDeviceRuntimeConfig) return false;
-    return parse_proto_device_runtime_config_payload(payload, area_ctx_state(), home_hub_state());
+    return fits(kDomainMaxPayloadBytesDeviceRuntimeConfig) &&
+           parse_proto_device_runtime_config_payload(payload, area_ctx_state(), home_hub_state());
   }
   if (domain == "home_hub_catalog") {
-    if (payload.size() > kDomainMaxPayloadBytesHomeHubCatalog) return false;
-    return parse_proto_home_hub_catalog_payload(payload, home_hub_state(), area_ctx_state());
+    return fits(kDomainMaxPayloadBytesHomeHubCatalog) &&
+           parse_proto_home_hub_catalog_payload(payload, home_hub_state(), area_ctx_state());
   }
   if (domain == "home_hub_live") {
-    if (payload.size() > kDomainMaxPayloadBytesHomeHubLive) return false;
-    return parse_proto_home_hub_live_payload(payload, home_hub_state(), now_ms);
+    return fits(kDomainMaxPayloadBytesHomeHubLive) &&
+           parse_proto_home_hub_live_payload(payload, home_hub_state(), now_ms);
   }
   if (domain == "cameras_catalog") {
-    if (payload.size() > kDomainMaxPayloadBytesCamerasCatalog) return false;
-    return parse_proto_cameras_catalog_payload(payload, cameras_state());
+    return fits(kDomainMaxPayloadBytesCamerasCatalog) &&
+           parse_proto_cameras_catalog_payload(payload, cameras_state());
   }
   if (domain == "intercom_call") {
-    if (payload.size() > kDomainMaxPayloadBytesIntercomCall) return false;
-    return parse_proto_intercom_call_payload(payload, now_ms, intercom_call_state());
+    return fits(kDomainMaxPayloadBytesIntercomCall) &&
+           parse_proto_intercom_call_payload(payload, now_ms, intercom_call_state());
   }
   if (domain == "intercom_peers") {
-    if (payload.size() > kDomainMaxPayloadBytesIntercomPeers) return false;
-    return parse_proto_intercom_peers_payload(payload, intercom_peers_state());
+    return fits(kDomainMaxPayloadBytesIntercomPeers) &&
+           parse_proto_intercom_peers_payload(payload, intercom_peers_state());
   }
   if (domain == "active_media") {
-    if (payload.size() > kDomainMaxPayloadBytesActiveMedia) return false;
-    return parse_proto_media_payload(payload, media_state(), now_ms);
+    return fits(kDomainMaxPayloadBytesActiveMedia) &&
+           parse_proto_media_payload(payload, media_state(), now_ms);
   }
   if (domain == "remote_catalog") {
-    if (payload.size() > kDomainMaxPayloadBytesRemoteCatalog) return false;
-    return parse_proto_remote_catalog_payload(payload, remote_state());
+    return fits(kDomainMaxPayloadBytesRemoteCatalog) &&
+           parse_proto_remote_catalog_payload(payload, remote_state());
   }
   if (domain == "remote_live") {
-    if (payload.size() > kDomainMaxPayloadBytesRemoteLive) return false;
-    return parse_proto_remote_live_payload(payload, remote_state());
+    return fits(kDomainMaxPayloadBytesRemoteLive) &&
+           parse_proto_remote_live_payload(payload, remote_state());
   }
   if (domain == "weather_forecast") {
-    if (payload.size() > kDomainMaxPayloadBytesWeatherForecast) return false;
-    return parse_proto_weather_payload(payload, weather_state());
+    return fits(kDomainMaxPayloadBytesWeatherForecast) &&
+           parse_proto_weather_payload(payload, weather_state());
   }
   if (domain == "calendar_agenda") {
-    if (payload.size() > kDomainMaxPayloadBytesCalendarAgenda) return false;
-    return parse_proto_calendar_payload(payload, calendar_state());
+    return fits(kDomainMaxPayloadBytesCalendarAgenda) &&
+           parse_proto_calendar_payload(payload, calendar_state());
   }
-  if (domain == "device_prefs") {
-    if (payload.size() > kDomainMaxPayloadBytesDevicePrefs) return false;
+  if (domain == "device_prefs" || domain == "device_prefs_patch") {
+    const bool is_patch = (domain == "device_prefs_patch");
+    if (!fits(is_patch ? kDomainMaxPayloadBytesDevicePrefsPatch : kDomainMaxPayloadBytesDevicePrefs)) {
+      return false;
+    }
     uint32_t eff_mask = 0U;
-    const bool parsed = parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
-    device_prefs_state().last_effects = eff_mask;
-    return parsed;
-  }
-  if (domain == "device_prefs_patch") {
-    if (payload.size() > kDomainMaxPayloadBytesDevicePrefsPatch) return false;
-    uint32_t eff_mask = 0U;
-    const bool parsed = parse_proto_device_prefs_patch_payload(payload, eff_mask, now_ms);
+    const bool parsed = is_patch ? parse_proto_device_prefs_patch_payload(payload, eff_mask, now_ms)
+                                 : parse_proto_device_prefs_payload(payload, eff_mask, now_ms);
     device_prefs_state().last_effects = eff_mask;
     return parsed;
   }
   if (domain == "shortcuts") {
-    if (payload.size() > kDomainMaxPayloadBytesShortcuts) return false;
-    return parse_proto_shortcuts_payload(payload, shortcuts_state());
+    return fits(kDomainMaxPayloadBytesShortcuts) &&
+           parse_proto_shortcuts_payload(payload, shortcuts_state());
   }
   if (domain == "icon_pack") {
-    if (payload.size() > kDomainMaxPayloadBytesIconPack) return false;
-    return parse_proto_icon_pack_payload(payload);
+    return fits(kDomainMaxPayloadBytesIconPack) && parse_proto_icon_pack_payload(payload);
   }
   return false;
 }

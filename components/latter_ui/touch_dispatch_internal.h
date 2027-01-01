@@ -102,64 +102,60 @@ void leave_active_app(latter_core::DeviceRuntimeState &rs,
                       int next_page,
                       bool force_stop_intercom = false);
 
+inline void quick_actions_hib_thumb_span(
+    const HitRegion &sl, int &out_thumb_r, int &out_min_x, int &out_max_x) noexcept {
+  const int hib_inset = std::max(3, dp_px(4));
+  out_thumb_r = std::max(12, sl.height() / 2 - hib_inset);
+  out_min_x = static_cast<int>(sl.x0) + hib_inset + out_thumb_r;
+  out_max_x = std::max(out_min_x + 1, static_cast<int>(sl.x1) + 1 - hib_inset - out_thumb_r);
+}
+
 inline void snap_mode_bar_entry(int win_start, int active_idx) noexcept {
   mode_bar_anim().snap(win_start, active_idx);
 }
 
 template <typename OnWinStepFn>
-inline bool handle_mode_bar_window_tap(uint16_t wid,
-                                       const HitRegion *hit,
-                                       uint32_t now_ms,
-                                       int page_id,
-                                       int tab_count,
-                                       int &win_start,
-                                       const UiTouchRuntime &rt,
-                                       OnWinStepFn &&on_win_step) {
-  if (wid != WidgetId::MODE_BAR_LEFT && wid != WidgetId::MODE_BAR_RIGHT) {
-    return false;
+inline HitOutcome handle_mode_bar_window_tap(const HitEvent &ev,
+                                             int tab_count,
+                                             int &win_start,
+                                             OnWinStepFn &&on_win_step) {
+  if (ev.widget_id != WidgetId::MODE_BAR_LEFT && ev.widget_id != WidgetId::MODE_BAR_RIGHT) {
+    return HitOutcome::Ignored;
   }
-  const uint32_t tkey = make_tap_target_key(page_id, wid, (hit != nullptr) ? hit->param : 0);
-  if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-    const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
-    if (latter_core::step_mode_bar_window_page(
-            win_start, (wid == WidgetId::MODE_BAR_RIGHT) ? 1 : -1, tab_count, vis_cap)) {
-      on_win_step();
-      rt.schedule_disp();
-    }
+  const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
+  if (latter_core::step_mode_bar_window_page(
+          win_start, (ev.widget_id == WidgetId::MODE_BAR_RIGHT) ? 1 : -1, tab_count, vis_cap)) {
+    on_win_step();
+    return HitOutcome::Schedule;
   }
-  return true;
+  return HitOutcome::NoRedraw;
 }
 
 template <typename OnSelectFn>
-inline bool handle_mode_bar_tap(uint16_t wid,
-                                const HitRegion *hit,
-                                uint32_t now_ms,
-                                int page_id,
-                                int tab_count,
-                                int cur_slot,
-                                int *win_start_ptr,
-                                const UiTouchRuntime &rt,
-                                OnSelectFn &&on_select) {
-  if (win_start_ptr != nullptr &&
-      handle_mode_bar_window_tap(wid, hit, now_ms, page_id, tab_count, *win_start_ptr, rt, []() {})) {
-    return true;
+inline HitOutcome handle_mode_bar_tap(const HitEvent &ev,
+                                      int tab_count,
+                                      int cur_slot,
+                                      int *win_start_ptr,
+                                      OnSelectFn &&on_select) {
+  if (win_start_ptr != nullptr) {
+    const HitOutcome wout = handle_mode_bar_window_tap(ev, tab_count, *win_start_ptr, []() {});
+    if (wout != HitOutcome::Ignored) return wout;
   }
-  if (wid >= WidgetId::MODE_BAR_SLOT_BASE &&
-      wid < WidgetId::MODE_BAR_SLOT_BASE + kMaxDockSlots) {
-    const uint32_t tkey = make_tap_target_key(page_id, wid, (hit != nullptr) ? hit->param : 0);
-    if (tab_count > 0 && touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      const int target_slot = std::clamp((hit != nullptr) ? static_cast<int>(hit->param) : 0, 0, tab_count - 1);
+  if (ev.widget_id == WidgetId::MODE_BAR_SLOT) {
+    if (tab_count > 0) {
+      const int target_slot = std::clamp(static_cast<int>(ev.param), 0, tab_count - 1);
       if (target_slot != cur_slot) {
         if (win_start_ptr != nullptr) {
           const int vis_cap = std::clamp(layout().dock_slot_count, 1, kMaxDockSlots);
           latter_core::sync_mode_bar_window(*win_start_ptr, target_slot, tab_count, vis_cap);
         }
         on_select(target_slot);
+        return HitOutcome::DirtyFull;
       }
     }
-    return true;
+    return HitOutcome::NoRedraw;
   }
-  return false;
+  return HitOutcome::Ignored;
 }
 
 template <typename CommitFn>
@@ -179,38 +175,33 @@ inline bool handle_mode_bar_scroll_swipe(int h_dir,
   return true;
 }
 
-inline bool handle_tile_grid_chevron_tap(uint16_t wid,
-                                         const HitRegion *hit,
-                                         uint32_t now_ms,
-                                         int page_id,
-                                         int &cur_page_ref,
-                                         int total_pages,
-                                         latter_core::DeviceRuntimeState &rs,
-                                         const UiTouchRuntime &) {
-  if (wid != WidgetId::CHEVRON_LEFT && wid != WidgetId::CHEVRON_RIGHT) {
-    return false;
+inline HitOutcome handle_tile_grid_chevron_tap(const HitEvent &ev,
+                                               int &cur_page_ref,
+                                               int total_pages,
+                                               latter_core::DeviceRuntimeState &rs) {
+  if (ev.widget_id != WidgetId::PAGER_CHEVRON) {
+    return HitOutcome::Ignored;
   }
-  const uint32_t tkey = make_tap_target_key(page_id, wid, (hit != nullptr) ? hit->param : 0);
-  if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey) && total_pages > 1) {
+  if (total_pages > 1) {
     const int cur_pg = std::clamp(cur_page_ref, 0, total_pages - 1);
     cur_page_ref = cur_pg;
-    const int target_pg =
-        std::clamp(cur_pg + ((wid == WidgetId::CHEVRON_RIGHT) ? 1 : -1), 0, total_pages - 1);
+    const int dir = (ev.part == WidgetPart::Increment || ev.param > 0) ? 1 : -1;
+    const int target_pg = std::clamp(cur_pg + dir, 0, total_pages - 1);
     if (target_pg != cur_pg) {
       rs.nav.menu_scroll_active = true;
       rs.nav.menu_scroll_dir = (target_pg > cur_pg) ? 1 : -1;
       rs.nav.menu_scroll_target_page = target_pg;
-      latter_core::latter_runtime().menu_scroll_transition(now_ms);
+      latter_core::latter_runtime().menu_scroll_transition(ev.now_ms);
     }
   }
-  return true;
+  return HitOutcome::NoRedraw;
 }
 
 inline void stop_dictation_common_(latter_core::DeviceRuntimeState &rs,
                                    const UiTouchRuntime &rt) {
   (void)rs;
   latter_core::audio_arbitrator().cancel_echo_gate();
-  latter_core::latter_runtime().abort_va();
+  latter_core::latter_runtime().va_op(latter_core::VaRuntimeOp::Abort);
   rt.apply_power_policy();
   latter_core::latter_runtime().sync_audio_hw(latter_core::kHwHintNone);
 }
@@ -231,25 +222,42 @@ inline latter_core::PrefKey brightness_pref_key_for_kind(
   }
 }
 
-void arm_remote_dpad_repeat_timeout() noexcept;
-
-// Unified non-scrolling 3/4-slot Remote mode bar (D-117):
-//   With Mic:    0: Back | 1: Home | 2: Mic | 3: Volume (bottom-right)
-//   Without Mic: 0: Back | 1: Home | 2: Volume (bottom-right)
-// Devices (Power, Menu, switcher) opens exclusively from bottom REMOTE_SLOT_PILL.
-enum class RemModeSlot : uint8_t {
-  BACK = 0,
-  HOME = 1,
-  MIC = 2,
-  VOLUME = 3,
-};
-
-inline constexpr RemModeSlot map_remote_mode_bar_slot(int global_idx, bool has_mic) noexcept {
-  if (global_idx <= 0) return RemModeSlot::BACK;
-  if (global_idx == 1) return RemModeSlot::HOME;
-  if (has_mic && global_idx == 2) return RemModeSlot::MIC;
-  return RemModeSlot::VOLUME;
+// Settings deep-link route -> System menu mode (DASHBOARD when the route has no dedicated menu).
+inline int settings_route_mode(latter_core::RouteId route) noexcept {
+  using latter_core::RouteId;
+  static constexpr struct {
+    RouteId route;
+    int mode;
+  } kSettingsRouteModes[] = {
+      {RouteId::SETTINGS_DISPLAY,   SystemMenuMode::DISPLAY},
+      {RouteId::SETTINGS_INTERFACE, SystemMenuMode::INTERFACE},
+      {RouteId::SETTINGS_AUDIO,     SystemMenuMode::AUDIO},
+      {RouteId::SETTINGS_POWER,     SystemMenuMode::POWER},
+      {RouteId::SETTINGS_PRESENCE,  SystemMenuMode::PRESENCE},
+      {RouteId::SETTINGS_SYSTEM,    SystemMenuMode::SYSTEM},
+      {RouteId::SETTINGS_UPDATE,    SystemMenuMode::UPDATE},
+      {RouteId::SETTINGS_INFO,      SystemMenuMode::SYSTEM_INFO},
+  };
+  for (const auto &entry : kSettingsRouteModes) {
+    if (entry.route == route) return entry.mode;
+  }
+  return SystemMenuMode::DASHBOARD;
 }
+
+// Commits a brightness slider position to the active target (ambient override or brightness pref).
+// Returns true when the commit entered a fresh ambient override (caller repaints the full frame).
+bool commit_active_brightness_pct(latter_core::DeviceRuntimeState &rs,
+                                  const latter_core::PersistedDevicePrefs &prefs,
+                                  const UiTouchRuntime &rt, const HitRegion &sl, int tx);
+
+// Locks the gesture to the colour wheel and previews the pick as the custom theme accent.
+void apply_color_wheel_pick(latter_core::PersistedDevicePrefs &prefs, const UiTouchRuntime &rt,
+                            float hue, float sat) noexcept;
+
+// Targets the open light/entity inspector with one area action and dispatches it immediately.
+void dispatch_light_insp_action(const char *action, int level, uint32_t now_ms);
+
+void arm_remote_dpad_repeat_timeout() noexcept;
 
 void step_quick_actions_volume(int dir,
                                const UiTouchRuntime &rt,
@@ -270,21 +278,11 @@ void send_remote_key(int key_idx, int target_slot, bool long_press = false,
                      uint32_t now_override_ms = 0U);
 void step_remote_volume(int dir, int act_slot, const UiTouchRuntime &rt,
                         uint32_t now_ms, bool from_render_frame = false);
-void toggle_remote_mute(int act_slot, const UiTouchRuntime &rt,
-                        uint32_t now_ms, bool from_popover);
 
 // Time & Calendar helpers (page_calendar.cpp)
 inline void record_stopwatch_lap(latter_core::StopwatchRuntimeState &sw, uint32_t cur_ms) noexcept {
   sw.record_lap_elapsed(cur_ms);
 }
-void ensure_calendar_window_for_ymd(int32_t anchor_ymd,
-                                    const latter_core::PersistedDevicePrefs &prefs,
-                                    bool force = false);
-bool step_calendar_period(latter_core::DeviceRuntimeState &rs,
-                          const latter_core::PersistedDevicePrefs &prefs,
-                          int32_t today_ymd,
-                          int dir,
-                          bool include_overview);
 inline void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &rs,
                                               const UiTouchRuntime &rt,
                                               uint32_t now_ms,
@@ -295,7 +293,6 @@ inline void stop_calendar_dictation_if_active(latter_core::DeviceRuntimeState &r
 }
 
 // Area & Home Hub helpers (page_area_hub.cpp / page_home_hub.cpp)
-void do_select_active_area_latter();
 void enter_home_hub_tab(int target_tab,
                         latter_core::DeviceRuntimeState &rs,
                         const UiTouchRuntime &rt,
@@ -312,12 +309,6 @@ inline void stop_broadcast_dictation_if_active(latter_core::DeviceRuntimeState &
 
 // Music helpers (page_music.cpp)
 void reset_music_loading_slots(latter_core::DeviceRuntimeState &rs, const char *msg);
-void resolve_music_track_strings(const latter_core::DeviceRuntimeState &rs,
-                                 const UiTouchRuntime &rt,
-                                 std::string &out_title,
-                                 std::string &out_artist,
-                                 std::string &out_album,
-                                 bool &out_speech);
 void reset_music_to_now_playing(latter_core::DeviceRuntimeState &rs,
                                 uint32_t now_ms,
                                 bool show_hud = true);
@@ -351,32 +342,18 @@ inline int step_v_pager_swipe(int cur, int lo, int hi, int v_dir, bool wrap,
   return step_pager_index(cur, lo, hi, v_dir, wrap, GestureAxisLock::Vertical, page_id, now_ms, changed);
 }
 
-inline bool step_anim_v_pager_swipe(int cur, int lo, int hi, int v_dir, int page_id,
-                                    uint32_t now_ms, const UiTouchRuntime &rt) {
-  bool changed = false;
-  const int target_pg = step_v_pager_swipe(cur, lo, hi, v_dir, false, page_id, now_ms, changed);
-  auto &rs = latter_core::runtime_state();
-  if (changed) {
-    rs.nav.menu_scroll_active = true;
-    rs.nav.menu_scroll_dir = (target_pg > cur) ? 1 : -1;
-    rs.nav.menu_scroll_target_page = target_pg;
-    latter_core::latter_runtime().menu_scroll_transition(now_ms);
-  } else {
-    rt.schedule_disp();
-  }
-  return true;
-}
-
 inline int step_h_pager_swipe(int cur, int lo, int hi, int h_dir, bool wrap,
                               int page_id, uint32_t now_ms, bool &changed) noexcept {
   commit_swipe_gesture(now_ms);
   return step_pager_index(cur, lo, hi, h_dir, wrap, GestureAxisLock::Horizontal, page_id, now_ms, changed);
 }
 
-inline bool step_anim_h_pager_swipe(int cur, int lo, int hi, int h_dir, int page_id,
-                                    uint32_t now_ms, const UiTouchRuntime &rt) {
+inline bool step_anim_pager_swipe(GestureAxisLock axis, int cur, int lo, int hi,
+                                  int dir, int page_id, uint32_t now_ms,
+                                  const UiTouchRuntime &rt) {
+  commit_swipe_gesture(now_ms);
   bool changed = false;
-  const int target_pg = step_h_pager_swipe(cur, lo, hi, h_dir, false, page_id, now_ms, changed);
+  const int target_pg = step_pager_index(cur, lo, hi, dir, false, axis, page_id, now_ms, changed);
   auto &rs = latter_core::runtime_state();
   if (changed) {
     rs.nav.menu_scroll_active = true;
@@ -387,13 +364,6 @@ inline bool step_anim_h_pager_swipe(int cur, int lo, int hi, int h_dir, int page
     rt.schedule_disp();
   }
   return true;
-}
-
-inline int32_t resolve_touch_today_ymd(const UiTouchRuntime &rt) noexcept {
-  if (rt.time_valid && rt.time_year >= 2020) {
-    return latter_core::make_ymd(rt.time_year, rt.time_month, rt.time_day);
-  }
-  return 20260101;
 }
 
 inline constexpr uint32_t kTimeoutRemoteDpadRepeatId = 0x4C410007U;
@@ -411,204 +381,5 @@ inline latter_core::BrowseSlotItem *find_area_entity_slot_by_id(
 int fetch_music_browse_for_current_view(const latter_core::DeviceRuntimeState &rs, uint32_t now_ms);
 void fetch_area_entities_browse();
 void fetch_area_list_browse();
-
-// Zero-heap UI view/touch helpers for Cameras, Remote, and Calendar
-inline int doorbell_reply_phrase_count(const latter_core::CamerasState &cs) noexcept {
-  return cs.reply_phrases.empty() ? 3 : static_cast<int>(cs.reply_phrases.size());
-}
-
-inline const char *doorbell_reply_phrase_cstr(const latter_core::CamerasState &cs,
-                                              int idx) noexcept {
-  static constexpr const char *kDefaults[3] = {
-      "Be right there.",
-      "Leave it at the door.",
-      "Not interested, thanks.",
-  };
-  if (idx < 0) return "";
-  if (cs.reply_phrases.empty()) {
-    return (idx < 3) ? kDefaults[idx] : "";
-  }
-  return (static_cast<size_t>(idx) < cs.reply_phrases.size())
-             ? cs.reply_phrases[static_cast<size_t>(idx)].c_str()
-             : "";
-}
-
-inline int count_carousel_cameras(const latter_core::CameraRecord *cams, int cam_cnt) noexcept {
-  if (cams == nullptr || cam_cnt <= 0) return 0;
-  int n = 0;
-  for (int i = 0; i < cam_cnt; ++i) {
-    if (cams[i].in_carousel()) ++n;
-  }
-  return (n > 0) ? n : cam_cnt;
-}
-
-inline int nth_carousel_camera_index(const latter_core::CameraRecord *cams,
-                                     int cam_cnt,
-                                     int target_ord) noexcept {
-  if (cams == nullptr || cam_cnt <= 0 || target_ord < 0) return -1;
-  int n = 0;
-  for (int i = 0; i < cam_cnt; ++i) {
-    if (cams[i].in_carousel()) {
-      if (n == target_ord) return i;
-      ++n;
-    }
-  }
-  if (n == 0 && target_ord < cam_cnt) return target_ord;
-  return -1;
-}
-
-inline int count_other_remote_slots(int active_slot) noexcept {
-  const auto &slots = latter_core::remote_slots();
-  int count = 0;
-  for (size_t i = 0; i < slots.size(); ++i) {
-    const int idx = static_cast<int>(i);
-    if (idx != active_slot && latter_core::is_configured_remote_slot(slots[i].entity_id)) {
-      ++count;
-    }
-  }
-  return count;
-}
-
-inline int collect_other_remote_slots_window(int active_slot,
-                                             int start_ord,
-                                             int *out_indices,
-                                             int max_out) noexcept {
-  const auto &slots = latter_core::remote_slots();
-  int ord = 0;
-  int written = 0;
-  for (size_t i = 0; i < slots.size(); ++i) {
-    const int idx = static_cast<int>(i);
-    if (idx != active_slot && latter_core::is_configured_remote_slot(slots[i].entity_id)) {
-      if (ord >= start_ord && out_indices != nullptr && written < max_out) {
-        out_indices[written++] = idx;
-      }
-      ++ord;
-    }
-  }
-  return written;
-}
-
-inline void format_remote_entity_fallback_cstr(const std::string &ent,
-                                               char *dst,
-                                               size_t cap) noexcept {
-  if (dst == nullptr || cap == 0U) return;
-  dst[0] = '\0';
-  if (!latter_core::is_configured_remote_slot(ent)) return;
-  std::string_view sv(ent);
-  const size_t dot = sv.find('.');
-  if (dot != std::string_view::npos) sv.remove_prefix(dot + 1U);
-  size_t out_i = 0U;
-  bool cap_next = true;
-  for (char ch : sv) {
-    if (out_i + 1U >= cap) break;
-    if (ch == '_') {
-      dst[out_i++] = ' ';
-      cap_next = true;
-    } else if (cap_next) {
-      dst[out_i++] = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-      cap_next = false;
-    } else {
-      dst[out_i++] = ch;
-    }
-  }
-  dst[out_i] = '\0';
-}
-
-inline int count_calendar_locations_catalog(
-    std::string_view raw,
-    int max_out = latter_core::kMaxCalendarLocations) noexcept {
-  if (raw.empty() || max_out <= 0) return 0;
-  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
-  latter_core::JsonCursor cur(raw);
-  latter_core::JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return 0;
-  int count = 0;
-  char buf[128]{};
-  while (cur.next_elem(arr) && count < cap) {
-    if (cur.peek_type() != latter_core::JsonType::String) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
-    if (!latter_core::trim_ascii_ws(buf).empty()) {
-      ++count;
-    }
-  }
-  return count;
-}
-
-inline bool read_nth_calendar_location_catalog(
-    std::string_view raw,
-    int target_ord,
-    char *dst,
-    size_t dst_cap,
-    int max_out = latter_core::kMaxCalendarLocations) noexcept {
-  if (dst == nullptr || dst_cap == 0U) return false;
-  dst[0] = '\0';
-  if (raw.empty() || target_ord < 0 || max_out <= 0) return false;
-  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
-  if (target_ord >= cap) return false;
-  latter_core::JsonCursor cur(raw);
-  latter_core::JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return false;
-  int count = 0;
-  char buf[128]{};
-  while (cur.next_elem(arr) && count < cap) {
-    if (cur.peek_type() != latter_core::JsonType::String) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
-    const std::string_view cleaned = latter_core::trim_ascii_ws(buf);
-    if (cleaned.empty()) continue;
-    if (count == target_ord) {
-      const std::string_view fit = latter_core::utf8_safe_prefix(cleaned, dst_cap - 1U);
-      std::memcpy(dst, fit.data(), fit.size());
-      dst[fit.size()] = '\0';
-      return true;
-    }
-    ++count;
-  }
-  return false;
-}
-
-template <size_t RowCap>
-inline int scan_calendar_locations_window(
-    std::string_view raw,
-    std::string_view selected_loc,
-    int page_loc_start,
-    char (*out_rows)[RowCap],
-    int max_rows,
-    int &out_active_loc_ord,
-    int max_out = latter_core::kMaxCalendarLocations) noexcept {
-  out_active_loc_ord = -1;
-  if (raw.empty() || max_out <= 0) return 0;
-  const int cap = std::min<int>(max_out, latter_core::kMaxCalendarLocations);
-  latter_core::JsonCursor cur(raw);
-  latter_core::JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return 0;
-  int count = 0;
-  char buf[128]{};
-  while (cur.next_elem(arr) && count < cap) {
-    if (cur.peek_type() != latter_core::JsonType::String) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
-    const std::string_view cleaned = latter_core::trim_ascii_ws(buf);
-    if (cleaned.empty()) continue;
-    if (!selected_loc.empty() && cleaned == selected_loc && out_active_loc_ord < 0) {
-      out_active_loc_ord = count;
-    }
-    if (out_rows != nullptr && count >= page_loc_start && (count - page_loc_start) < max_rows) {
-      char *dst = out_rows[count - page_loc_start];
-      const std::string_view fit = latter_core::utf8_safe_prefix(cleaned, RowCap - 1U);
-      std::memcpy(dst, fit.data(), fit.size());
-      dst[fit.size()] = '\0';
-    }
-    ++count;
-  }
-  return count;
-}
 
 }  // namespace latter_ui::touch_detail

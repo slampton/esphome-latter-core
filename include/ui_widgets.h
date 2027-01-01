@@ -157,6 +157,11 @@ void shadow_print(Rgb565Surface &it, int x, int y,
                   UiTextAlign align, const char *text,
                   bool double_shadow = false);
 
+// Bounded label print: fits `text` to `max_w` (ellipsis) with the active font, then shadow-prints it.
+void shadow_print_fit(Rgb565Surface &it, int x, int y,
+                      UiFontView font, UiColor col, UiTextAlign align,
+                      const std::string &text, int max_w);
+
 // Adaptive backdrop-aware chrome print (automatically deepens shadow over bright sky/photo strips).
 inline void chrome_print(Rgb565Surface &it, int x, int y,
                          UiFontView font, UiColor col,
@@ -195,8 +200,8 @@ void mode_bar(Rgb565Surface &it, int cx,
 int header_pager_bar(Rgb565Surface &it, int cx, int cy,
                      const std::string &title, UiFontView font,
                      UiColor col_white, bool show_arrows,
-                     uint16_t prev_wid = WidgetId::NONE,
-                     uint16_t next_wid = WidgetId::NONE,
+                     uint16_t prev_wid = WidgetId::PAGER_CHEVRON,
+                     uint16_t next_wid = WidgetId::PAGER_CHEVRON,
                      int16_t prev_param = -1, int16_t next_param = 1,
                      bool prev_enabled = true, bool next_enabled = true,
                      const char *page_badge = nullptr);
@@ -216,15 +221,38 @@ void arcade_carousel_stepper(Rgb565Surface &it, int cx, int y_mid,
                              int total_pages, int active_page,
                              UiColor theme_primary, UiColor col_white,
                              UiColor col_inactive,
-                             uint16_t prev_wid = WidgetId::NONE,
-                             uint16_t next_wid = WidgetId::NONE);
+                             uint16_t prev_wid = WidgetId::PAGER_CHEVRON,
+                             uint16_t next_wid = WidgetId::PAGER_CHEVRON);
+
+void mini_transport(Rgb565Surface &it, int cx, int cy, int dx,
+                    int play_r, int side_r,
+                    bool is_playing, bool is_speech_skip,
+                    UiColor theme_primary, UiColor col_white,
+                    bool register_hits = true);
+
+void inline_slider(Rgb565Surface &it, int track_x0, int track_w, int cy,
+                   int bar_h, int hit_y0, int hit_h,
+                   float frac, UiColor fill_col,
+                   uint16_t widget_id = WidgetId::NONE,
+                   int16_t param = 0, int hit_pad = 0,
+                   int thumb_r_override = 0);
+
+void stepper_pair(Rgb565Surface &it, int left_cx, int right_cx, int cy, int r,
+                  UiColor bg_c, UiColor brd_c,
+                  UiColor left_icon_c, UiColor right_icon_c,
+                  const char *left_mdi = "mdi:minus",
+                  const char *right_mdi = "mdi:plus",
+                  uint16_t widget_id = WidgetId::STEPPER_PAIR,
+                  bool left_enabled = true, bool right_enabled = true,
+                  int hit_pad = -1);
 
 void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
                  UiColor border_c, UiColor bg_c,
                  const char *label, UiColor text_c, UiFontView font,
                  uint16_t widget_id = WidgetId::NONE,
                  uint8_t flags = kHitTap, int16_t param = 0,
-                 int hit_h_min = -1, const char *leading_mdi = nullptr);
+                 int hit_h_min = -1, const char *leading_mdi = nullptr,
+                 int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary);
 
 void action_pill_centered(Rgb565Surface &it, int cx, int w, int y_mid, int h,
                           UiColor border_c, UiColor bg_c,
@@ -232,7 +260,8 @@ void action_pill_centered(Rgb565Surface &it, int cx, int w, int y_mid, int h,
                           UiFontView font,
                           uint16_t widget_id = WidgetId::NONE,
                           uint8_t flags = kHitTap, int16_t param = 0,
-                          int hit_h_min = -1, const char *leading_mdi = nullptr);
+                          int hit_h_min = -1, const char *leading_mdi = nullptr,
+                          int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary);
 
 struct ActionPillSpec {
   const char *label{nullptr};
@@ -243,6 +272,21 @@ struct ActionPillSpec {
   int16_t param{0};
   const char *leading_mdi{nullptr};
 };
+
+struct PillDeckItem {
+  const char *label{nullptr};
+  int16_t code{0};
+  bool active{false};
+  bool danger{false};
+  const char *leading_mdi{nullptr};
+};
+
+void pill_deck(Rgb565Surface &it, int content_top, int deck_top, int content_bot,
+               const PillDeckItem *items, int count,
+               UiFontView font_pref, UiFontView font_fallback,
+               UiColor theme_primary, UiColor col_white, UiColor col_red,
+               uint16_t widget_id = WidgetId::PILL_DECK_BTN,
+               bool register_hits = true);
 
 int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_leading_mdi = false);
 
@@ -271,13 +315,15 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                        UiColor col_white, UiColor col_slate,
                        UiColor chevron_col,
                        uint16_t widget_id = WidgetId::NONE,
-                       uint8_t flags = kHitTap, int16_t param = 0);
+                       uint8_t flags = kHitTap, int16_t param = 0,
+                       int8_t slot_idx = -1);
 
 void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                      const char *label, int pct, int min_pct, int max_pct, bool enabled,
                      UiColor fill_c, UiColor brd_c,
                      UiFontView font, UiColor text_c,
-                     uint16_t widget_id = WidgetId::NONE, int16_t param = 0);
+                     uint16_t widget_id = WidgetId::NONE, int16_t param = 0,
+                     int8_t slot_idx = -1);
 
 // Tactile rounded Light Inspector slider bar (Brightness fill or smooth 3-stop Planckian Kelvin gradient).
 void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
@@ -289,7 +335,35 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
 // 4-swatch circular AA glass-rimmed preset strip for Light Inspector White/Color modes.
 void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
                         const UiColor *colors, int count, int active_idx,
-                        uint16_t base_widget_id = WidgetId::LIGHT_SWATCH_BASE);
+                        uint16_t widget_id = WidgetId::SWATCH_BTN);
+
+struct ListRowSplitSpec {
+  const char *action_mdi{nullptr};
+  const char *action_fallback{"mdi:play"};
+  UiColor action_c{UiColor::WHITE};
+  bool leading{true};          // true = left action (Medallion), false = right action (Action0)
+  bool active_dot{false};
+  UiColor active_dot_c{UiColor::WHITE};
+  int row_hit_pad{-1};
+};
+
+inline constexpr int compute_packed_list_row_y(
+    int row_idx, int visible_rows, int row_h, int content_top, int content_bot,
+    int *out_hit_pad = nullptr) noexcept {
+  const auto ly = layout();
+  const int rows = std::clamp(visible_rows, 1, kMaxListSlots);
+  const int idx = std::clamp(row_idx, 0, rows - 1);
+  const int avail_h = std::max(rows * row_h, content_bot - content_top);
+  const int max_gap = compute_list_row_max_gap(ly.spec);
+  const int gap = (rows > 1) ? std::clamp((avail_h - rows * row_h) / (rows - 1), 4, max_gap) : 0;
+  const int block_h = rows * row_h + (rows - 1) * gap;
+  const int start_y0 = content_top + std::max(0, (avail_h - block_h) / 2);
+  if (out_hit_pad != nullptr) {
+    const int target_pad = std::max(0, (ly.min_row_hit_px() - row_h + 1) / 2);
+    *out_hit_pad = (rows > 1) ? std::min(target_pad, std::max(2, (gap + 1) / 2)) : target_pad;
+  }
+  return start_y0 + idx * (row_h + gap) + row_h / 2;
+}
 
 void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               const char *label, const char *sub_label,
@@ -300,7 +374,9 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               uint8_t flags = kHitTap, int16_t param = 0,
               const char *leading_mdi = nullptr,
               const char *right_badge = nullptr,
-              UiColor right_badge_c = kPalSlate);
+              UiColor right_badge_c = kPalSlate,
+              int8_t slot_idx = -1,
+              const ListRowSplitSpec *split = nullptr);
 
 using TileDrawIconFn = void (*)(Rgb565Surface &it, int cx, int cy,
                                 int icon_r, UiColor col, bool shadow, void *user_ctx);
@@ -331,7 +407,8 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                uint8_t col_span = 1, uint8_t row_span = 1,
                int8_t entity_state = -1, UiFontView hero_font = nullptr,
                const char *subtitle = nullptr,
-               bool enable_long_press = false);
+               bool enable_long_press = false,
+               int8_t slot_idx = -1);
 
 void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor bg_c, UiColor brd_c,
@@ -339,12 +416,15 @@ void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         TileDrawIconFn draw_icon_fn, void *user_ctx,
                         uint16_t widget_id = WidgetId::NONE,
                         uint8_t flags = kHitTap | kHitCircle,
-                        int16_t param = 0, int hit_pad = -1);
+                        int16_t param = 0, int hit_pad = -1,
+                        int8_t slot_idx = -1,
+                        WidgetPart part = WidgetPart::Primary);
 
 void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,
                    const char *label, UiColor bg_c, UiColor brd_c,
                    UiColor text_c, UiFontView font,
-                   uint16_t widget_id = WidgetId::NONE, int16_t param = 0);
+                   uint16_t widget_id = WidgetId::NONE, int16_t param = 0,
+                   int8_t slot_idx = -1, uint8_t extra_flags = kHitRapid);
 
 // ------------------------------------------------------------------------------
 // 5. Interactive Hit-Registered Widgets, PIN Modal & SDF Horology Primitives
@@ -354,11 +434,12 @@ void toggle_switch(Rgb565Surface &it, int cx_sw, int cy_sw, bool is_on, UiColor 
 void toggle_card_row(Rgb565Surface &it, int cx, int y_mid, int w, int h,
                      const char *label, bool is_on, UiFontView font,
                      UiColor active_col, UiColor text_on, UiColor text_off,
-                     uint16_t widget_id = WidgetId::NONE, int16_t param = 0);
+                     uint16_t widget_id = WidgetId::NONE, int16_t param = 0,
+                     int8_t slot_idx = -1);
 
 void stepper_row(Rgb565Surface &it, int cx, int y_top, int h,
                  const char *const labels[4], UiFontView font,
-                 UiColor col_text, uint16_t base_widget_id = WidgetId::STEPPER_BASE);
+                 UiColor col_text, uint16_t widget_id = WidgetId::STEPPER_BTN);
 
 struct ColorWheelGeom {
   int cx{SCREEN_CX};

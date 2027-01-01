@@ -9,9 +9,26 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/time.h"
+#include "esphome/components/audio/audio.h"
+#include "esphome/components/audio_dac/audio_dac.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
 #include "esphome/components/font/font.h"
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/i2c/i2c_bus.h"
+#include "esphome/components/i2s_audio/i2s_audio.h"
+#include "esphome/components/light/light_state.h"
+#include "esphome/components/media_player/media_player.h"
+#include "esphome/components/microphone/microphone.h"
+#include "esphome/components/mixer/speaker/mixer_speaker.h"
+#include "esphome/components/online_image/online_image.h"
+#include "esphome/components/safe_mode/safe_mode.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/speaker/speaker.h"
+#include "esphome/components/switch/switch.h"
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/time/real_time_clock.h"
+#include "esphome/components/update/update_entity.h"
 #include "esphome/components/wifi/wifi_component.h"
 #include "esphome/components/voice_assistant/voice_assistant.h"
 #include "esphome/components/micro_wake_word/micro_wake_word.h"
@@ -53,111 +70,16 @@ using esphome::Color;
 using esphome::global_preferences;
 using esphome::micros;
 using esphome::millis;
+namespace audio = esphome::audio;
+namespace speaker = esphome::speaker;
+namespace media_player = esphome::media_player;
+namespace microphone = esphome::microphone;
 
 struct AppStub {
   void feed_wdt() {}
   void safe_reboot() {}
 };
 inline AppStub App;
-
-namespace audio {
-struct AudioStreamInfo {
-  constexpr AudioStreamInfo(int = 16, int = 1, uint32_t = 48000) {}
-};
-}  // namespace audio
-
-namespace speaker {
-class Speaker {
- public:
-  bool is_running() const { return false; }
-  bool is_stopped() const { return true; }
-  bool is_played_out() const { return false; }
-  bool has_buffered_data() const { return false; }
-  float get_volume() const { return 0.5f; }
-  void set_volume(float) {}
-  audio::AudioStreamInfo get_audio_stream_info() const { return {}; }
-  void set_audio_stream_info(const audio::AudioStreamInfo &) {}
-  void start() {}
-  void stop() {}
-  template <typename... Args>
-  void apply_ducking(Args &&...) {}
-};
-}  // namespace speaker
-
-namespace media_player {
-enum MediaPlayerState {
-  MEDIA_PLAYER_STATE_NONE = 0,
-  MEDIA_PLAYER_STATE_IDLE = 1,
-  MEDIA_PLAYER_STATE_PLAYING = 2,
-  MEDIA_PLAYER_STATE_PAUSED = 3,
-  MEDIA_PLAYER_STATE_ANNOUNCING = 4,
-};
-enum MediaPlayerCommand {
-  MEDIA_PLAYER_COMMAND_PLAY = 0,
-  MEDIA_PLAYER_COMMAND_PAUSE = 1,
-  MEDIA_PLAYER_COMMAND_STOP = 2,
-};
-}  // namespace media_player
-
-namespace microphone {
-struct StreamInfo {
-  uint8_t get_bits_per_sample() const { return 16; }
-  uint8_t get_channels() const { return 1; }
-  uint32_t get_sample_rate() const { return 16000; }
-};
-struct AudioCapture {
-  StreamInfo stream_info;
-  std::vector<uint8_t> data;
-};
-}  // namespace microphone
-
-struct AnyCall {
-  std::optional<media_player::MediaPlayerCommand> cmd_{media_player::MEDIA_PLAYER_COMMAND_PLAY};
-  template <typename... Args>
-  AnyCall &set_volume(Args &&...) {
-    return *this;
-  }
-  template <typename... Args>
-  AnyCall &set_brightness(Args &&...) {
-    return *this;
-  }
-  AnyCall &set_command(media_player::MediaPlayerCommand c) {
-    cmd_ = c;
-    return *this;
-  }
-  const std::optional<media_player::MediaPlayerCommand> &get_command() const { return cmd_; }
-  template <typename... Args>
-  AnyCall &set_transition_length(Args &&...) {
-    return *this;
-  }
-  template <typename... Args>
-  AnyCall &set_media_url(Args &&...) {
-    return *this;
-  }
-  template <typename... Args>
-  AnyCall &set_announcement(Args &&...) {
-    return *this;
-  }
-  void perform() {}
-};
-
-// Mirrors ESPHome HttpRequestUpdate hiding UpdateEntity::perform() with perform(bool force).
-struct HostUpdateStub {
-  struct UpdateInfo {
-    std::string latest_version, summary;
-  } update_info{};
-  void check() {}
-  void perform(bool) {}
-};
-
-struct HostSafeModeStub {
-  void mark_successful() {}
-};
-
-struct AnyValues {
-  bool is_on() const { return true; }
-  float get_brightness() const { return 1.0f; }
-};
 
 struct AnyStateVal {
   operator bool() const { return false; }
@@ -167,33 +89,27 @@ struct AnyStateVal {
   bool operator!=(bool) const { return true; }
 };
 
-struct AnyI2sPinCfg {
-  int mclk{0};
-  int bclk{0};
-  int ws{0};
-};
-
 struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::font::Font, speaker::Speaker {
   AnyStateVal state{};
   float volume{0.5f};
-  AnyValues current_values{};
-  AnyValues remote_values{};
+  esphome::light::LightColorValues current_values{};
+  esphome::light::LightColorValues remote_values{};
   operator esphome::display::BaseFont *() { return static_cast<esphome::font::Font *>(this); }
   operator esphome::display::BaseImage *() { return static_cast<esphome::display::BaseImage *>(this); }
   template <typename... Args>
   void execute(Args &&...) {}
-  void stop() {}
-  void start() {}
-  size_t play(const uint8_t *, size_t len, uint32_t = 0) { return len; }
+  void stop() override {}
+  void start() override {}
+  size_t play(const uint8_t *, size_t len, uint32_t = 0) override { return len; }
   void press() {}
-  void update() {}
+  void update() override {}
   template <typename... Args>
   void publish_state(Args &&...) {}
   bool has_state() const { return true; }
   bool is_running() const { return false; }
   bool is_active() const { return false; }
   int get_port() const { return 0; }
-  AnyI2sPinCfg get_pin_config() const { return {}; }
+  esphome::i2s_audio::I2SAudioPinConfig get_pin_config() const { return {}; }
   bool is_connected() const { return true; }
   void set_url(const std::string &) {}
   const uint8_t *get_data_start() const { return nullptr; }
@@ -222,9 +138,9 @@ struct AnyId : esphome::display::Display, esphome::display::BaseImage, esphome::
   bool is_transport_up() const { return false; }
   void release_image() {}
   esphome::ESPTime now() const { return {}; }
-  AnyCall make_call() { return {}; }
-  AnyCall turn_on() { return {}; }
-  AnyCall turn_off() { return {}; }
+  media_player::MediaPlayerCall make_call() { return {}; }
+  esphome::light::LightCall turn_on() { return {}; }
+  esphome::light::LightCall turn_off() { return {}; }
   template <typename F>
   void add_data_callback(F &&cb) {
     microphone::AudioCapture cap;
@@ -267,20 +183,12 @@ inline esphome::micro_wake_word::MicroWakeWord &mww_comp_singleton() {
   static esphome::micro_wake_word::MicroWakeWord m;
   return m;
 }
-struct AnyStrId {
-  std::string state;
-  bool has_state() const { return true; }
+struct AnyStrId : esphome::text_sensor::TextSensor {
   void update() {}
   template <typename... A>
   void publish_state(A &&...) {}
 };
-struct AnyFltId {
-  float state{0.0f};
-  bool has_state() const { return true; }
-  void update() {}
-  void stop_poller() {}
-  void start_poller() {}
-  void set_update_interval(uint32_t) {}
+struct AnyFltId : esphome::sensor::Sensor, esphome::PollingComponent {
   template <typename... A>
   void publish_state(A &&...) {}
 };
@@ -311,7 +219,6 @@ struct HostApiStringRef {
   bool empty() const noexcept { return n == 0U; }
   std::string str() const { return std::string(p, n); }
   operator std::string() const { return str(); }
-  // Intentionally NO operator std::string_view(): mirrors real esphome::StringRef.
   bool operator==(const char *o) const noexcept { return std::string_view(p, n) == (o ? o : ""); }
   bool operator!=(const char *o) const noexcept { return !(*this == o); }
 };
@@ -319,33 +226,45 @@ struct HostApiStringRef {
 [[maybe_unused]] inline void instantiate_runtime_and_ui_bindings_() {
   auto &rt = runtime_comp_singleton();
   auto &disp = any_id_singleton();
-  HostUpdateStub upd{};
-  HostSafeModeStub sm{};
+  static esphome::light::LightState light{};
+  static esphome::time::RealTimeClock rtc{};
+  static esphome::update::UpdateEntity upd{};
+  static esphome::safe_mode::SafeModeComponent sm{};
+  static esphome::button::Button btn{};
+  static esphome::online_image::OnlineImage oimg{};
+  static esphome::media_player::MediaPlayer mp{};
+  static esphome::speaker::Speaker spk{};
+  static esphome::mixer_speaker::SourceSpeaker mix{};
+  static esphome::microphone::Microphone mic{};
+  static esphome::switch_::Switch sw{};
+  static esphome::binary_sensor::BinarySensor bs{};
+  static esphome::audio_dac::AudioDac dac{};
+  static esphome::i2s_audio::I2SAudioComponent i2s{};
   rt.bind_display(&disp);
   rt.bind_ble_beacon(&beacon_id_singleton());
-  rt.bind_backlight_light(&disp);
-  rt.bind_time_source(true, &disp);
+  rt.bind_backlight_light(&light);
+  rt.bind_time_source(true, &rtc);
   rt.bind_firmware_update(&upd);
   rt.bind_ota_esphome(&disp);
   rt.bind_safe_mode(&sm);
-  rt.bind_internal_button(false, &disp);
-  rt.bind_online_image(::latter_core::OnlineImgSlot::RemoteAlbum, &disp);
+  rt.bind_internal_button(false, &btn);
+  rt.bind_online_image(::latter_core::OnlineImgSlot::RemoteAlbum, &oimg);
   rt.bind_local_album_art(&disp);
-  rt.bind_media_player(::latter_core::MediaPlayerSlot::Local, &disp);
-  rt.bind_physical_speaker(&disp);
-  rt.bind_mixer_source(::latter_core::MixerSlot::Media, &disp);
-  rt.bind_microphone(true, &disp);
-  rt.bind_speaker_enable(&disp);
+  rt.bind_media_player(::latter_core::MediaPlayerSlot::Local, &mp);
+  rt.bind_physical_speaker(&spk);
+  rt.bind_mixer_source(::latter_core::MixerSlot::Media, &mix);
+  rt.bind_microphone(true, &mic);
+  rt.bind_speaker_enable(&sw);
   rt.bind_mww(&mww_comp_singleton());
   rt.bind_va(&va_comp_singleton());
   rt.bind_track_meta(::latter_core::TrackMetaSlot::Title, &any_str_id_singleton());
   rt.bind_wifi_signal(&any_flt_id_singleton());
   rt.bind_wifi_ip(&any_str_id_singleton());
-  rt.bind_battery_binary_sensor(0U, &disp);
+  rt.bind_battery_binary_sensor(0U, &bs);
   rt.bind_battery_float_sensor(0U, &any_flt_id_singleton());
   rt.bind_battery_charge_state(&any_str_id_singleton());
 #ifdef USE_I2C
-  rt.bind_audio_codec_hw(&i2c_bus_singleton(), &disp, &disp, true);
+  rt.bind_audio_codec_hw(&i2c_bus_singleton(), &dac, &i2s, true);
   rt.bind_pmu_axp2101(&i2c_bus_singleton());
   rt.bind_rtc_pcf85063(&i2c_bus_singleton());
   rt.bind_imu_qmi8658(&i2c_bus_singleton(), &any_flt_id_singleton());
@@ -353,6 +272,6 @@ struct HostApiStringRef {
   static ::latter_ui::LatterUiBridge uib{};
   uib.bind_display(&disp);
   uib.bind_theme_primary(&any_color_singleton());
-  uib.bind_online_image_release(0U, &disp);
+  uib.bind_online_image_release(0U, &oimg);
   uib.bind_fallback_touchscreen(&disp);
 }

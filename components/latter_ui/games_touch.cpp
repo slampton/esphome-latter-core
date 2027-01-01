@@ -931,8 +931,9 @@ void render_game_drop_four(Rgb565Surface &it, const UiFrameContext &ctx, GameAre
     const int col_pad = (col_w >= min_hit) ? 0 : std::max(0, (min_hit - col_w + 1) / 2);
     for (int c = 0; c < 7; ++c) {
       frame_hits().add_rect(board_x + c * col_w, board_y, col_w, board_h,
-                            static_cast<uint16_t>(WidgetId::GAME_COL_BASE + c),
-                            kHitTap, static_cast<int16_t>(c), col_pad);
+                            WidgetId::GAME_COL,
+                            kHitTap, static_cast<int16_t>(c), col_pad,
+                            static_cast<int8_t>(c), WidgetPart::Primary);
     }
   }
 

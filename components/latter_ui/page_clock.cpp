@@ -31,8 +31,6 @@ namespace {
 
 class ClockAppModule final : public IApp {
  public:
-  int id() const noexcept override { return PageId::CLOCK; }
-  const char *route() const noexcept override { return "app:clock"; }
   bool shows_hhmm(int) const noexcept override { return true; }
   void evict_psram() noexcept override {
     split_flap_cache_drop();
@@ -58,36 +56,25 @@ class ClockAppModule final : public IApp {
   void render(Rgb565Surface &it, const UiFrameContext &ctx) override {
     render_clock_page(it, ctx);
   }
-  bool on_touch_down(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
-    if (ev.ty <= layout().top_edge_zone_y()) return true;
-    auto &rs = runtime_state();
-    const auto &prefs = persisted_prefs();
-    const auto &rt = ev.engine->runtime();
-    const uint32_t tkey = make_tap_target_key(PageId::CLOCK, ev.widget_id, ev.param);
-    if (prefs.home_screen_enabled && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::HOME);
-      rs.nav.gui_page = PageId::HOME;
-      rs.nav.home_subpage = 0;
-      mark_dirty_full();
-      rt.schedule_disp();
-    }
-    return true;
+  HitOutcome on_touch_down(const HitEvent &ev) override {
+    if (ev.ty <= layout().top_edge_zone_y()) return HitOutcome::Ignored;
+    return navigate_home_from_clock_(ev, true);
   }
-  bool on_hit(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
-    auto &rs = runtime_state();
-    const auto &prefs = persisted_prefs();
-    const auto &rt = ev.engine->runtime();
-    const uint32_t tkey = make_tap_target_key(PageId::CLOCK, ev.widget_id, ev.param);
-    if (prefs.home_screen_enabled && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      touch_detail::leave_active_app(rs, rt, ev.now_ms, PageId::HOME);
-      rs.nav.gui_page = PageId::HOME;
-      rs.nav.home_subpage = 0;
-      mark_dirty_full();
-      rt.schedule_disp();
+  HitOutcome on_hit(const HitEvent &ev) override {
+    return navigate_home_from_clock_(ev, false);
+  }
+
+ private:
+  static HitOutcome navigate_home_from_clock_(const HitEvent &ev, bool check_allow) {
+    if (ev.engine == nullptr || !persisted_prefs().home_screen_enabled) {
+      return HitOutcome::Ignored;
     }
-    return true;
+    if (check_allow && !ev.allow()) return HitOutcome::NoRedraw;
+    auto &rs = runtime_state();
+    touch_detail::leave_active_app(rs, ev.engine->runtime(), ev.now_ms, PageId::HOME);
+    rs.nav.gui_page = PageId::HOME;
+    rs.nav.home_subpage = 0;
+    return HitOutcome::DirtyFull;
   }
 };
 

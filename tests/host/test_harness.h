@@ -43,6 +43,7 @@
 
 #ifndef LATTER_HOST_CORE_ONLY
 #include "../../include/ui_app_module.h"
+#include "host_font.h"
 #include "../../include/ui_cadence.h"
 #include "../../include/ui_color.h"
 #include "../../include/ui_compositor.h"
@@ -64,10 +65,31 @@
 #include "../../include/ui_widgets.h"
 #endif
 
+namespace latter_test {
+
+// Executed-assertion counter (printed per suite by `--count-checks`) so table-driven
+// refactors can prove they preserve every behavioral assertion at runtime.
+inline unsigned long long g_executed_checks = 0ULL;
+
+}  // namespace latter_test
+
 #define LATTER_CHECK(expr)                                                                         \
   do {                                                                                             \
+    ++::latter_test::g_executed_checks;                                                            \
     if (!(expr)) {                                                                                 \
       std::fprintf(stderr, "[HOST TEST FAIL] %s:%d: %s\n", __FILE__, __LINE__, #expr);             \
+      std::exit(1);                                                                                \
+    }                                                                                              \
+  } while (false)
+
+// LATTER_CHECK plus a printf-style diagnostic (label, widget id, geometry) on failure.
+#define LATTER_CHECKF(expr, ...)                                                                   \
+  do {                                                                                             \
+    ++::latter_test::g_executed_checks;                                                            \
+    if (!(expr)) {                                                                                 \
+      std::fprintf(stderr, "[HOST TEST FAIL] %s:%d: %s: ", __FILE__, __LINE__, #expr);             \
+      std::fprintf(stderr, __VA_ARGS__);                                                           \
+      std::fputc('\n', stderr);                                                                    \
       std::exit(1);                                                                                \
     }                                                                                              \
   } while (false)
@@ -108,8 +130,36 @@ inline void reset_test_rpc_outbox() noexcept {
   latter_rpc::bind_sink(nullptr, nullptr);
 }
 
+struct ScopedRpcOutbox {
+  MockRpcOutbox box{};
+
+  explicit ScopedRpcOutbox(bool ha_connected = true) noexcept {
+    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
+    bind_test_rpc_outbox(&box);
+    latter_core::link_state().ha_connected = ha_connected;
+  }
+
+  ~ScopedRpcOutbox() noexcept { reset_test_rpc_outbox(); }
+
+  ScopedRpcOutbox(const ScopedRpcOutbox &) = delete;
+  ScopedRpcOutbox &operator=(const ScopedRpcOutbox &) = delete;
+
+  void clear() noexcept { box.published.clear(); }
+  bool empty() const noexcept { return box.published.empty(); }
+  size_t size() const noexcept { return box.published.size(); }
+
+  std::string joined() const {
+    std::string out;
+    for (const auto &f : box.published) out += f;
+    return out;
+  }
+
+  bool contains(std::string_view needle) const {
+    return joined().find(needle) != std::string::npos;
+  }
+};
+
 struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
-  // Configurable live hardware queries
   bool panel_on{true};
   float panel_bri{0.8f};
   bool wifi_up{false};
@@ -117,25 +167,18 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   bool va_running{false};
   bool local_mp_playing{false};
   bool local_mp_paused{false};
-  bool local_mp_announcing{false};
-  bool local_mp_not_idle{false};
   float local_mp_vol{0.6f};
   bool spk_enabled{false};
   bool spk_busy{false};
   bool tts_active{false};
   bool ann_running{false};
   bool home_wp_loaded{false};
-  bool ss_photo_loaded{false};
-  bool cam_snap_loaded{false};
   std::string friendly{"Host Verify Display"};
   std::string fw_ver{"0.9.0"};
   std::string fw_latest{};
   latter_core::RuntimeTimeSnapshot now_snap{};
   latter_core::AudioHwSnapshot hw_snap{};
 
-  // Recorded action counters & last arguments
-  int note_wake_reason_calls{0};
-  latter_core::WakeReason last_wake_reason{latter_core::WakeReason::OTHER};
   int wake_to_active_calls{0};
   int turn_screen_off_calls{0};
   int enter_screensaver_calls{0};
@@ -145,17 +188,13 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int sync_display_brightness_calls{0};
   bool last_sync_bri_preview{false};
   std::function<void()> on_sync_display_brightness{};
-  int apply_panel_brightness_output_calls{0};
-  float last_panel_bri_out{0.0f};
   int publish_display_state_calls{0};
   std::function<void()> on_publish_display_state{};
   int publish_device_telemetry_calls{0};
   int start_instant_hibernation_calls{0};
   latter_core::HibernateReason last_hibernate_reason{latter_core::HibernateReason::OTHER};
   int start_hibernation_countdown_calls{0};
-  int enter_deep_sleep_calls{0};
   int restart_device_calls{0};
-  int factory_reset_device_calls{0};
   int check_firmware_update_calls{0};
   int trigger_firmware_update_calls{0};
   int set_ble_profile_logging_calls{0};
@@ -171,15 +210,11 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int schedule_throttled_disp_update_calls{0};
   int on_boot_sync_settled_calls{0};
 
-  int sync_output_volume_calls{0};
-  int last_output_vol_mode{0};
   int sync_audio_hw_calls{0};
   int last_audio_hw_hint{0};
   int apply_wake_word_sensitivities_calls{0};
-  int stop_mww_calls{0};
   int cycle_primary_wake_word_calls{0};
   int start_va_calls{0};
-  int toggle_va_calls{0};
   int cancel_va_calls{0};
   int abort_va_calls{0};
   int preempt_va_for_alert_calls{0};
@@ -195,8 +230,6 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int set_local_volume_calls{0};
   int set_local_speaker_vol_pct_calls{0};
   int pause_local_mp_calls{0};
-  int stop_local_mp_calls{0};
-  int clear_local_track_meta_calls{0};
   int toggle_ha_music_calls{0};
   int clear_ha_music_queue_calls{0};
   int step_music_local_volume_pct_calls{0};
@@ -208,7 +241,6 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   std::function<void(bool)> on_speaker_activate_target{};
   int speaker_join_target_calls{0};
   int speaker_unjoin_target_calls{0};
-  int stop_doorbell_audio_calls{0};
   int intercom_call_device_calls{0};
   std::string last_intercom_target{};
   int intercom_call_area_calls{0};
@@ -237,29 +269,33 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   int release_hidden_camera_calls{0};
   int sync_camera_stream_calls{0};
   int stop_camera_stream_calls{0};
-  int stop_and_release_all_fetchers_calls{0};
 
-  const char *friendly_name() const noexcept override { return friendly.c_str(); }
-  const char *fw_version() const noexcept override { return fw_ver.c_str(); }
-  std::string fw_latest_version() const override { return fw_latest; }
+  latter_core::RuntimeIdentity identity() const noexcept override {
+    return {"latter-device", friendly.c_str(), fw_ver.c_str()};
+  }
+  latter_core::RuntimeLiveStatus live_status() const noexcept override {
+    latter_core::RuntimeLiveStatus st{};
+    st.panel_is_on = panel_on;
+    st.mww_running = mww_running;
+    st.va_running = va_running;
+    st.local_mp_playing = local_mp_playing;
+    st.local_mp_paused = local_mp_paused;
+    st.speaker_enabled = spk_enabled;
+    st.speaker_busy = spk_busy;
+    st.tts_active = tts_active;
+    st.announcement_running = ann_running;
+    st.home_wallpaper_loaded = home_wp_loaded;
+    st.local_mp_volume = local_mp_vol;
+    return st;
+  }
+  void query_system_strings(std::string &fw_l, std::string &fw_s, std::string &ww) const override {
+    fw_l = fw_latest;
+    fw_s.clear();
+    ww = "None";
+  }
   latter_core::RuntimeTimeSnapshot current_time() const noexcept override { return now_snap; }
-  bool panel_is_on() const noexcept override { return panel_on; }
-  bool is_mww_running() const noexcept override { return mww_running; }
-  bool is_va_running() const noexcept override { return va_running; }
-  bool is_local_mp_playing() const noexcept override { return local_mp_playing; }
-  bool is_local_mp_paused() const noexcept override { return local_mp_paused; }
-  float local_mp_volume() const noexcept override { return local_mp_vol; }
-  bool is_speaker_enabled() const noexcept override { return spk_enabled; }
-  bool is_speaker_busy() const noexcept override { return spk_busy; }
-  bool is_tts_active() const noexcept override { return tts_active; }
-  bool is_announcement_running() const noexcept override { return ann_running; }
-  bool home_wallpaper_loaded() const noexcept override { return home_wp_loaded; }
   void fill_audio_hw_snapshot(latter_core::AudioHwSnapshot &out) const noexcept override { out = hw_snap; }
 
-  void note_wake_reason(latter_core::WakeReason r) noexcept override {
-    ++note_wake_reason_calls;
-    last_wake_reason = r;
-  }
   void wake_to_active() noexcept override { ++wake_to_active_calls; }
   void turn_screen_off() noexcept override { ++turn_screen_off_calls; }
   void enter_screensaver(bool manual, bool refresh_only) noexcept override {
@@ -267,34 +303,30 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
     last_ss_manual = manual;
     last_ss_refresh_only = refresh_only;
   }
+  void device_power_op(latter_core::DevicePowerOp op, latter_core::HibernateReason r) noexcept override {
+    using Op = latter_core::DevicePowerOp;
+    switch (op) {
+      case Op::InstantHibernate: ++start_instant_hibernation_calls; last_hibernate_reason = r; break;
+      case Op::HibernateCountdown: ++start_hibernation_countdown_calls; break;
+      case Op::Restart: ++restart_device_calls; break;
+      case Op::CheckFwUpdate: ++check_firmware_update_calls; break;
+      case Op::TriggerFwUpdate: ++trigger_firmware_update_calls; break;
+      case Op::PublishTelemetry: ++publish_device_telemetry_calls; break;
+      case Op::EnableBleProfLog: ++set_ble_profile_logging_calls; last_ble_prof_log = true; break;
+      case Op::DisableBleProfLog: ++set_ble_profile_logging_calls; last_ble_prof_log = false; break;
+      case Op::BootSyncSettled: ++on_boot_sync_settled_calls; break;
+      case Op::ScheduleThrottledDispUpdate: ++schedule_throttled_disp_update_calls; break;
+    }
+  }
   void apply_power_policy() noexcept override { ++apply_power_policy_calls; }
   void sync_display_brightness(bool preview_skip_publish) noexcept override {
     ++sync_display_brightness_calls;
     last_sync_bri_preview = preview_skip_publish;
     if (on_sync_display_brightness) on_sync_display_brightness();
   }
-  void apply_panel_brightness_output(float st) noexcept override {
-    ++apply_panel_brightness_output_calls;
-    last_panel_bri_out = st;
-  }
   void publish_display_state() noexcept override {
     ++publish_display_state_calls;
     if (on_publish_display_state) on_publish_display_state();
-  }
-  void publish_device_telemetry() noexcept override { ++publish_device_telemetry_calls; }
-  void start_instant_hibernation(latter_core::HibernateReason r) noexcept override {
-    ++start_instant_hibernation_calls;
-    last_hibernate_reason = r;
-  }
-  void start_hibernation_countdown() noexcept override { ++start_hibernation_countdown_calls; }
-  void enter_deep_sleep() noexcept override { ++enter_deep_sleep_calls; }
-  void restart_device() noexcept override { ++restart_device_calls; }
-  void factory_reset_device() noexcept override { ++factory_reset_device_calls; }
-  void check_firmware_update() noexcept override { ++check_firmware_update_calls; }
-  void trigger_firmware_update() noexcept override { ++trigger_firmware_update_calls; }
-  void set_ble_profile_logging(bool enabled) noexcept override {
-    ++set_ble_profile_logging_calls;
-    last_ble_prof_log = enabled;
   }
   void apply_device_prefs_effects(uint32_t) noexcept override { ++apply_device_prefs_effects_calls; }
   void dismiss_notification(uint32_t, latter_core::AlertDismissReason reason) noexcept override {
@@ -303,96 +335,93 @@ struct SpyLatterRuntime final : public latter_core::NullLatterRuntime {
   }
   void toggle_find_my(uint32_t) noexcept override { ++toggle_find_my_calls; }
   void menu_scroll_transition(uint32_t) noexcept override { ++menu_scroll_transition_calls; }
-  void ensure_ui_anim_poller() noexcept override { ++ensure_ui_anim_poller_calls; }
   void set_ui_anim_poller(bool want) noexcept override {
     ++set_ui_anim_poller_calls;
     last_ui_anim_poller_want = want;
+    if (want) ++ensure_ui_anim_poller_calls;
   }
-  void schedule_throttled_disp_update() noexcept override { ++schedule_throttled_disp_update_calls; }
-  void on_boot_sync_settled(uint32_t) noexcept override { ++on_boot_sync_settled_calls; }
 
   void sync_audio_hw(int hint_flags) noexcept override {
     ++sync_audio_hw_calls;
     last_audio_hw_hint = hint_flags;
   }
-  void apply_wake_word_sensitivities() noexcept override { ++apply_wake_word_sensitivities_calls; }
-  void cycle_primary_wake_word() noexcept override { ++cycle_primary_wake_word_calls; }
-  void start_va() noexcept override { ++start_va_calls; }
-  void cancel_va() noexcept override { ++cancel_va_calls; }
-  void abort_va() noexcept override { ++abort_va_calls; }
-  void preempt_va_for_alert() noexcept override { ++preempt_va_for_alert_calls; }
-  void play_alarm_sound() noexcept override { ++play_alarm_sound_calls; }
-  void stop_alarm_sound() noexcept override { ++stop_alarm_sound_calls; }
-  void play_alert_chime(latter_core::AlertChimeId cid) noexcept override {
-    ++play_alert_chime_calls;
-    last_chime_id = cid;
+  void va_op(latter_core::VaRuntimeOp op) noexcept override {
+    using Op = latter_core::VaRuntimeOp;
+    switch (op) {
+      case Op::Start: ++start_va_calls; break;
+      case Op::Cancel: ++cancel_va_calls; break;
+      case Op::Abort: ++abort_va_calls; break;
+      case Op::PreemptForAlert: ++preempt_va_for_alert_calls; break;
+      case Op::ResumeMusicAfter: ++resume_music_after_va_calls; break;
+      case Op::MediaIdleFinish: ++media_idle_finish_calls; break;
+      case Op::ApplyWakeWordSensitivities: ++apply_wake_word_sensitivities_calls; break;
+      case Op::CyclePrimaryWakeWord: ++cycle_primary_wake_word_calls; break;
+    }
   }
-  void stop_alert_chime() noexcept override { ++stop_alert_chime_calls; }
-  void play_game_sfx(int sfx_id) noexcept override {
-    ++play_game_sfx_calls;
-    last_sfx_id = sfx_id;
+  void sound_op(latter_core::SoundRuntimeOp op, int arg) noexcept override {
+    using Op = latter_core::SoundRuntimeOp;
+    switch (op) {
+      case Op::PlayAlarm: ++play_alarm_sound_calls; break;
+      case Op::StopAlarm: ++stop_alarm_sound_calls; break;
+      case Op::PlayChime: ++play_alert_chime_calls; last_chime_id = static_cast<latter_core::AlertChimeId>(arg); break;
+      case Op::StopChime: ++stop_alert_chime_calls; break;
+      case Op::PlayGameSfx: ++play_game_sfx_calls; last_sfx_id = arg; break;
+    }
   }
-  void resume_music_after_va() noexcept override { ++resume_music_after_va_calls; }
-  void media_idle_finish() noexcept override { ++media_idle_finish_calls; }
   void set_local_volume(float, bool, bool) noexcept override { ++set_local_volume_calls; }
-  void set_local_speaker_vol_pct(int) noexcept override { ++set_local_speaker_vol_pct_calls; }
-  void pause_local_mp() noexcept override { ++pause_local_mp_calls; }
-  void toggle_ha_music(uint32_t) noexcept override { ++toggle_ha_music_calls; }
-  void clear_ha_music_queue(uint32_t) noexcept override { ++clear_ha_music_queue_calls; }
-  void step_music_local_volume_pct(int vol_pct) noexcept override {
-    ++step_music_local_volume_pct_calls;
-    last_music_vol_pct = vol_pct;
+  void music_op(latter_core::MusicRuntimeOp op, int arg, uint32_t) noexcept override {
+    using Op = latter_core::MusicRuntimeOp;
+    switch (op) {
+      case Op::PauseLocal: ++pause_local_mp_calls; break;
+      case Op::ToggleHaMusic: ++toggle_ha_music_calls; break;
+      case Op::ClearHaQueue: ++clear_ha_music_queue_calls; break;
+      case Op::StepLocalVolPct: ++step_music_local_volume_pct_calls; last_music_vol_pct = arg; break;
+      case Op::SetLocalSpeakerPct: ++set_local_speaker_vol_pct_calls; break;
+      case Op::PlaySlot: ++play_music_slot_calls; last_music_slot = arg; break;
+      case Op::SpeakerActivate:
+        ++speaker_activate_target_calls;
+        last_speaker_transfer = (arg != 0);
+        if (on_speaker_activate_target) on_speaker_activate_target(last_speaker_transfer);
+        break;
+      case Op::SpeakerJoin: ++speaker_join_target_calls; break;
+      case Op::SpeakerUnjoin: ++speaker_unjoin_target_calls; break;
+    }
   }
-  void play_music_slot(int slot, uint32_t) noexcept override {
-    ++play_music_slot_calls;
-    last_music_slot = slot;
+  void intercom_op(latter_core::IntercomRuntimeOp op, std::string_view target, bool flag, uint32_t) noexcept override {
+    using Op = latter_core::IntercomRuntimeOp;
+    switch (op) {
+      case Op::CallDevice: ++intercom_call_device_calls; last_intercom_target.assign(target); break;
+      case Op::CallArea: ++intercom_call_area_calls; last_intercom_target.assign(target); break;
+      case Op::CallDoorbell: ++intercom_call_doorbell_calls; last_intercom_listen_only = flag; break;
+      case Op::Answer: ++intercom_answer_call_calls; break;
+      case Op::Decline: ++intercom_decline_call_calls; break;
+      case Op::Hangup: ++intercom_hangup_call_calls; break;
+      case Op::ToggleMute: ++intercom_toggle_mute_calls; break;
+      case Op::SetPtt: ++intercom_set_ptt_calls; last_intercom_ptt_talking = flag; break;
+      case Op::QuickReply: ++intercom_quick_reply_calls; break;
+      case Op::SyncCallAudio: ++sync_intercom_call_audio_calls; break;
+    }
   }
-  void speaker_activate_target(bool transfer, uint32_t) noexcept override {
-    ++speaker_activate_target_calls;
-    last_speaker_transfer = transfer;
-    if (on_speaker_activate_target) on_speaker_activate_target(transfer);
-  }
-  void speaker_join_target(uint32_t) noexcept override { ++speaker_join_target_calls; }
-  void speaker_unjoin_target(uint32_t) noexcept override { ++speaker_unjoin_target_calls; }
-  void intercom_call_device(std::string_view target_slug, uint32_t) noexcept override {
-    ++intercom_call_device_calls;
-    last_intercom_target = std::string(target_slug);
-  }
-  void intercom_call_area(std::string_view area_id, uint32_t) noexcept override {
-    ++intercom_call_area_calls;
-    last_intercom_target = std::string(area_id);
-  }
-  void intercom_call_doorbell(bool listen_only, uint32_t) noexcept override {
-    ++intercom_call_doorbell_calls;
-    last_intercom_listen_only = listen_only;
-  }
-  void intercom_answer_call(uint32_t) noexcept override { ++intercom_answer_call_calls; }
-  void intercom_decline_call(uint32_t) noexcept override { ++intercom_decline_call_calls; }
-  void intercom_hangup_call(uint32_t) noexcept override { ++intercom_hangup_call_calls; }
-  void intercom_toggle_mute(uint32_t) noexcept override { ++intercom_toggle_mute_calls; }
-  void intercom_set_ptt(bool talking, uint32_t) noexcept override {
-    ++intercom_set_ptt_calls;
-    last_intercom_ptt_talking = talking;
-  }
-  void intercom_quick_reply(std::string_view, uint32_t) noexcept override {
-    ++intercom_quick_reply_calls;
-  }
-  void sync_intercom_call_audio(uint32_t) noexcept override { ++sync_intercom_call_audio_calls; }
   void start_dictation(latter_core::DictationTarget target) noexcept override {
     ++start_dictation_calls;
     last_dictation_target = target;
   }
 
-  void fetch_remote_art_debounced() noexcept override { ++fetch_remote_art_debounced_calls; }
-  void stop_remote_art_fetch() noexcept override { ++stop_remote_art_fetch_calls; }
-  void fetch_wallpaper_debounced() noexcept override { ++fetch_wallpaper_debounced_calls; }
-  void stop_wallpaper_fetch() noexcept override { ++stop_wallpaper_fetch_calls; }
-  void fetch_screensaver_photo_now() noexcept override { ++fetch_screensaver_photo_now_calls; }
-  void fetch_screensaver_photo_debounced() noexcept override { ++fetch_screensaver_photo_debounced_calls; }
-  void release_screensaver_photo_art() noexcept override { ++release_screensaver_photo_art_calls; }
-  void fetch_camera_snapshot() noexcept override { ++fetch_camera_snapshot_calls; }
-  void fetch_on_demand_camera() noexcept override { ++fetch_on_demand_camera_calls; }
-  void release_hidden_camera() noexcept override { ++release_hidden_camera_calls; }
+  void media_fetch_op(latter_core::MediaFetchOp op) noexcept override {
+    using Op = latter_core::MediaFetchOp;
+    switch (op) {
+      case Op::FetchRemoteArtDebounced: ++fetch_remote_art_debounced_calls; break;
+      case Op::StopRemoteArtFetch: ++stop_remote_art_fetch_calls; break;
+      case Op::FetchWallpaperDebounced: ++fetch_wallpaper_debounced_calls; break;
+      case Op::StopWallpaperFetch: ++stop_wallpaper_fetch_calls; break;
+      case Op::FetchScreensaverPhotoNow: ++fetch_screensaver_photo_now_calls; break;
+      case Op::FetchScreensaverPhotoDebounced: ++fetch_screensaver_photo_debounced_calls; break;
+      case Op::ReleaseScreensaverPhotoArt: ++release_screensaver_photo_art_calls; break;
+      case Op::FetchCameraSnapshot: ++fetch_camera_snapshot_calls; break;
+      case Op::FetchOnDemandCamera: ++fetch_on_demand_camera_calls; break;
+      case Op::ReleaseHiddenCamera: ++release_hidden_camera_calls; break;
+    }
+  }
   void sync_camera_stream() noexcept override { ++sync_camera_stream_calls; }
   void stop_camera_stream() noexcept override { ++stop_camera_stream_calls; }
 };
@@ -404,17 +433,12 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   int mark_dirty_full_calls{0};
   int schedule_disp_calls{0};
   int schedule_coalesced_disp_calls{0};
-  int schedule_anim_disp_calls{0};
-  int request_anim_disp_calls{0};
   int schedule_band_calls{0};
   int last_band_y0{-1};
   int last_band_y1{-1};
   int schedule_quick_actions_vol_band_calls{0};
   int schedule_quick_actions_bri_band_calls{0};
   int schedule_music_vol_band_calls{0};
-  int schedule_timer_band_calls{0};
-  int schedule_alarm_blink_band_calls{0};
-  int schedule_home_activity_band_calls{0};
   int apply_theme_preset_calls{0};
   int navigate_home_calls{0};
   int navigate_to_start_screen_calls{0};
@@ -424,44 +448,42 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
   int teardown_active_app_calls{0};
   int install_dynamic_mdi_icon_calls{0};
   int set_weather_sim_dirty_calls{0};
-  int cancel_ambient_weather_step_calls{0};
-  int release_remote_album_art_calls{0};
   int release_home_wallpaper_art_calls{0};
-  int release_screensaver_photo_art_buf_calls{0};
   int release_camera_snapshot_art_calls{0};
 
-  void mark_dirty_full() noexcept override {
-    ++mark_dirty_full_calls;
+  bool invalidate_band(latter_core::UiBandTarget target, bool, int y0, int y1, uint32_t) noexcept override {
+    using T = latter_core::UiBandTarget;
+    switch (target) {
+      case T::DirtyFullOnly:
+        ++mark_dirty_full_calls;
 #ifndef LATTER_HOST_CORE_ONLY
-    latter_ui::mark_dirty_full();
+        latter_ui::mark_dirty_full();
 #endif
-  }
-  void schedule_disp_update() noexcept override { ++schedule_disp_calls; }
-  void schedule_coalesced_disp_update() noexcept override {
-    ++schedule_coalesced_disp_calls;
-    ++schedule_disp_calls;
-  }
-  void schedule_anim_disp_update() noexcept override { ++schedule_anim_disp_calls; }
-  void request_anim_disp_update() noexcept override { ++request_anim_disp_calls; }
-  void schedule_band_disp_update(int y0, int y1) noexcept override {
-    ++schedule_band_calls;
-    last_band_y0 = y0;
-    last_band_y1 = y1;
-  }
-  void schedule_quick_actions_vol_band(uint32_t, bool) noexcept override {
-    ++schedule_quick_actions_vol_band_calls;
-  }
-  void schedule_quick_actions_bri_band() noexcept override { ++schedule_quick_actions_bri_band_calls; }
-  void schedule_music_vol_band(bool) noexcept override { ++schedule_music_vol_band_calls; }
-  void schedule_timer_band() noexcept override { ++schedule_timer_band_calls; }
-  void schedule_alarm_blink_band() noexcept override { ++schedule_alarm_blink_band_calls; }
-  bool schedule_home_activity_band(bool, bool) noexcept override {
-    ++schedule_home_activity_band_calls;
-    return true;
+        return true;
+      case T::FullNow:
+        ++schedule_disp_calls;
+        return true;
+      case T::FullCoalesced:
+        ++schedule_coalesced_disp_calls;
+        ++schedule_disp_calls;
+        return true;
+      case T::CustomY:
+      case T::VideoBand:
+        ++schedule_band_calls;
+        last_band_y0 = y0;
+        last_band_y1 = y1;
+        return true;
+      case T::QuickActionsVol: ++schedule_quick_actions_vol_band_calls; return true;
+      case T::QuickActionsBri: ++schedule_quick_actions_bri_band_calls; return true;
+      case T::MusicVol: ++schedule_music_vol_band_calls; return true;
+      default: return true;
+    }
   }
   void apply_theme_preset(uint32_t) noexcept override { ++apply_theme_preset_calls; }
-  void navigate_home(uint32_t) noexcept override { ++navigate_home_calls; }
-  void navigate_to_start_screen(uint32_t) noexcept override { ++navigate_to_start_screen_calls; }
+  void navigate_root(bool start_screen, uint32_t) noexcept override {
+    if (start_screen) ++navigate_to_start_screen_calls;
+    else ++navigate_home_calls;
+  }
   void execute_device_ui_command(std::string_view cmd, uint32_t) noexcept override {
     ++execute_device_ui_command_calls;
     last_ui_cmd.assign(cmd.data(), cmd.size());
@@ -487,37 +509,24 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
     return len > 0U;
 #endif
   }
+  void trim_psram(latter_core::UiPsramTrimOp op, uint16_t, uint16_t) noexcept override {
+    if (op == latter_core::UiPsramTrimOp::ReleaseHomeWallpaperArt) ++release_home_wallpaper_art_calls;
+    else if (op == latter_core::UiPsramTrimOp::ReleaseCameraSnapshotArt) ++release_camera_snapshot_art_calls;
+  }
+  void ambient_sky_op(latter_core::UiSkyOp op, uint32_t) noexcept override {
+    if (op == latter_core::UiSkyOp::SetWeatherSimDirty) ++set_weather_sim_dirty_calls;
+  }
 #ifndef LATTER_HOST_CORE_ONLY
   bool on_hardware_button(latter_core::HardwareButtonKind kind, uint32_t now_ms) noexcept override {
     const auto &rs = latter_core::runtime_state();
     return latter_ui::active_app_module(rs).on_hardware_button(
         latter_ui::HardwareButtonEvent{kind, now_ms});
   }
-  bool active_app_needs_anim(uint32_t now_ms) const noexcept override {
-    const auto &rs = latter_core::runtime_state();
-    return latter_ui::active_app_module(rs).needs_anim(rs, now_ms);
-  }
-  bool active_app_keeps_awake() const noexcept override {
-    const auto &rs = latter_core::runtime_state();
-    return latter_ui::active_app_module(rs).keeps_awake(rs);
-  }
-  bool active_app_needs_imu_gyro() const noexcept override {
-    const auto &rs = latter_core::runtime_state();
-    return latter_ui::active_app_module(rs).needs_imu_gyro(rs);
-  }
-  bool active_app_needs_audio_path() const noexcept override {
-    const auto &rs = latter_core::runtime_state();
-    return latter_ui::active_app_module(rs).needs_audio_path(rs);
-  }
   bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t now_ms) noexcept override {
     auto &rs = latter_core::runtime_state();
     return latter_ui::active_app_module(rs).check_idle_timeout(rs, touch_idle_ms, now_ms);
   }
 #else
-  bool active_app_keeps_awake() const noexcept override {
-    const auto &rs = latter_core::runtime_state();
-    return rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0;
-  }
   bool check_active_app_idle_timeout(uint32_t touch_idle_ms, uint32_t) noexcept override {
     auto &rs = latter_core::runtime_state();
     if (rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0 && touch_idle_ms >= 180000U) {
@@ -527,25 +536,35 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
     return false;
   }
 #endif
-  void set_weather_sim_dirty() noexcept override { ++set_weather_sim_dirty_calls; }
-  void cancel_ambient_weather_step() noexcept override { ++cancel_ambient_weather_step_calls; }
-  void release_remote_album_art() noexcept override { ++release_remote_album_art_calls; }
-  void release_home_wallpaper_art() noexcept override { ++release_home_wallpaper_art_calls; }
-  void release_screensaver_photo_art_buf() noexcept override { ++release_screensaver_photo_art_buf_calls; }
-  void release_camera_snapshot_art() noexcept override { ++release_camera_snapshot_art_calls; }
-  bool is_pin_pad_open() const noexcept override {
+  bool query_flag(latter_core::UiQueryFlag flag, uint32_t now_ms) const noexcept override {
+    using F = latter_core::UiQueryFlag;
+    const auto &rs = latter_core::runtime_state();
+    switch (flag) {
+      case F::PinPadOpen:
 #ifndef LATTER_HOST_CORE_ONLY
-    return pin_pad_open_override || latter_ui::ui::pin_pad_state().open;
+        return pin_pad_open_override || latter_ui::ui::pin_pad_state().open;
 #else
-    return pin_pad_open_override;
+        return pin_pad_open_override;
 #endif
-  }
-  bool is_touch_active() const noexcept override {
+      case F::TouchActive:
 #ifndef LATTER_HOST_CORE_ONLY
-    return touch_active_override || latter_ui::touch_gesture().active;
+        return touch_active_override || latter_ui::touch_gesture().active;
 #else
-    return touch_active_override;
+        return touch_active_override;
 #endif
+      case F::OnAnchorRoot: return true;
+#ifndef LATTER_HOST_CORE_ONLY
+      case F::ActiveAppNeedsAnim: return latter_ui::active_app_module(rs).needs_anim(rs, now_ms);
+      case F::ActiveAppKeepsAwake: return latter_ui::active_app_module(rs).keeps_awake(rs);
+      case F::ActiveAppNeedsImuGyro: return latter_ui::active_app_module(rs).needs_imu_gyro(rs);
+      case F::ActiveAppNeedsAudioPath: return latter_ui::active_app_module(rs).needs_audio_path(rs);
+#else
+      case F::ActiveAppKeepsAwake:
+        (void)now_ms;
+        return rs.nav.gui_page == latter_core::PageId::GAMES && rs.nav.active_game > 0;
+#endif
+      default: return false;
+    }
   }
   uint32_t last_touch_ms() const noexcept override {
 #ifndef LATTER_HOST_CORE_ONLY
@@ -554,8 +573,9 @@ struct SpyUiBridge final : public latter_core::NullUiBridge {
     return last_touch_override;
 #endif
   }
-  int screen_w() const noexcept override { return LATTER_SCREEN_W; }
-  int screen_h() const noexcept override { return LATTER_SCREEN_H; }
+  latter_core::UiMetrics metrics(bool, bool) const noexcept override {
+    return {LATTER_SCREEN_W, LATTER_SCREEN_H, 210U};
+  }
 };
 
 inline SpyLatterRuntime &spy_runtime() noexcept {
@@ -687,10 +707,23 @@ inline latter_core::TouchFrame make_touch_frame(
 }
 
 #ifndef LATTER_HOST_CORE_ONLY
+inline latter_ui::UiColor decode_rgb888(uint16_t hw) noexcept {
+  const uint16_t p = latter_ui::decode_hw_rgb565_raw(hw);
+  const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1FU);
+  const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3FU);
+  const uint8_t b5 = static_cast<uint8_t>(p & 0x1FU);
+  return latter_ui::UiColor{
+      static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
+      static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
+      static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
+  };
+}
+
 struct HostSurfaceFixture {
   std::vector<uint16_t> pixels;
   latter_ui::Rgb565Surface surf{};
   latter_ui::UiFrameContext ctx{};
+  latter_ui::UiFrameContext base_ctx_{};
 
   HostSurfaceFixture()
       : pixels(static_cast<size_t>(latter_ui::SCREEN_W) * static_cast<size_t>(latter_ui::SCREEN_H), 0U) {
@@ -719,21 +752,33 @@ struct HostSurfaceFixture {
         " ,0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\xE2\x80\x94";
     static constexpr const char *kHostSubsetFontHomeWeather =
         " !&-.0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\xC2\xB0\xE2\x80\xA2\xE2\x80\x94\xE2\x80\xA6";
-    ctx.font_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.time, kHostSubsetFontTime);
-    ctx.font_chrono_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.chrono, kHostSubsetFontChronoTime);
-    ctx.font_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.date);
-    ctx.font_btn_bold = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.btn_bold);
-    ctx.font_small = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.small);
-    ctx.font_micro = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.micro);
-    ctx.font_games_title = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.games, kHostSubsetFontGamesTitle);
-    ctx.font_ambient_time = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_time, kHostSubsetFontAmbientTime);
-    ctx.font_ambient_date = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.ambient_date, kHostSubsetFontAmbientDate);
-    ctx.font_home_weather = latter_ui::UiFontView::make_host_font(latter_ui::kAutoFonts.home_weather, kHostSubsetFontHomeWeather);
+    ctx.font_time = latter_ui::make_host_font(latter_ui::kAutoFonts.time, kHostSubsetFontTime);
+    ctx.font_chrono_time = latter_ui::make_host_font(latter_ui::kAutoFonts.chrono, kHostSubsetFontChronoTime);
+    ctx.font_date = latter_ui::make_host_font(latter_ui::kAutoFonts.date);
+    ctx.font_btn_bold = latter_ui::make_host_font(latter_ui::kAutoFonts.btn_bold);
+    ctx.font_small = latter_ui::make_host_font(latter_ui::kAutoFonts.small);
+    ctx.font_micro = latter_ui::make_host_font(latter_ui::kAutoFonts.micro);
+    ctx.font_games_title = latter_ui::make_host_font(latter_ui::kAutoFonts.games, kHostSubsetFontGamesTitle);
+    ctx.font_ambient_time = latter_ui::make_host_font(latter_ui::kAutoFonts.ambient_time, kHostSubsetFontAmbientTime);
+    ctx.font_ambient_date = latter_ui::make_host_font(latter_ui::kAutoFonts.ambient_date, kHostSubsetFontAmbientDate);
+    ctx.font_home_weather = latter_ui::make_host_font(latter_ui::kAutoFonts.home_weather, kHostSubsetFontHomeWeather);
+    base_ctx_ = ctx;
   }
 
   ~HostSurfaceFixture() {
     latter_ui::reset_clip_y_band();
     latter_ui::active_frame_buf16() = nullptr;
+  }
+
+  void reset(int endian_mode = 1) {
+    surf = latter_ui::bind_host_surface(pixels.data(), latter_ui::SCREEN_W, latter_ui::SCREEN_H, endian_mode);
+    ctx = base_ctx_;
+    latter_ui::reset_clip_y_band();
+    latter_ui::dirty_band() = latter_ui::DirtyBandTracker{};
+    latter_ui::frame_hits().clear();
+    latter_ui::backdrop_active() = false;
+    latter_ui::backdrop_max_lum_q8() = 256;
+    fill(0U);
   }
 
   void fill(uint16_t val = 0U) {
@@ -764,6 +809,52 @@ struct HostSurfaceFixture {
     return nz;
   }
 };
+
+inline HostSurfaceFixture &shared_ui_fixture(int endian_mode = 1) {
+  static HostSurfaceFixture s_fix{};
+  s_fix.reset(endian_mode);
+  return s_fix;
+}
+
+inline void tap_point(latter_ui::TouchGestureEngine &eng, int x, int y,
+                      uint32_t ts_ms, uint32_t hold_ms = 35U) {
+  eng.on_touch_down(x, y, ts_ms);
+  eng.on_touch_up(ts_ms + hold_ms);
+}
+
+inline const latter_ui::HitRegion *tap_hit(latter_ui::TouchGestureEngine &eng,
+                                           const latter_ui::HitRegion *r,
+                                           uint32_t ts_ms, uint32_t hold_ms = 35U) {
+  LATTER_CHECK(r != nullptr);
+  tap_point(eng, r->cx(), r->cy(), ts_ms, hold_ms);
+  return r;
+}
+
+inline const latter_ui::HitRegion *tap_wid(latter_ui::TouchGestureEngine &eng,
+                                           uint16_t wid, uint32_t ts_ms,
+                                           uint32_t hold_ms = 35U) {
+  return tap_hit(eng, latter_ui::frame_hits().find_by_id(wid), ts_ms, hold_ms);
+}
+
+inline const latter_ui::HitRegion *tap_slot(
+    latter_ui::TouchGestureEngine &eng, uint16_t wid, int8_t slot, uint32_t ts_ms,
+    latter_ui::WidgetPart part = latter_ui::WidgetPart::Primary, uint32_t hold_ms = 35U) {
+  return tap_hit(eng, latter_ui::frame_hits().find_by_slot_part(wid, slot, part), ts_ms, hold_ms);
+}
+
+inline const latter_ui::HitRegion *tap_param(latter_ui::TouchGestureEngine &eng,
+                                             uint16_t wid, int16_t param,
+                                             uint32_t ts_ms, uint32_t hold_ms = 35U) {
+  return tap_hit(eng, latter_ui::frame_hits().find_by_id_param(wid, param), ts_ms, hold_ms);
+}
+
+inline void drag_points(latter_ui::TouchGestureEngine &eng, int x0, int y0,
+                        int x1, int y1, uint32_t ts_ms,
+                        uint32_t move_dt_ms = 40U, uint32_t up_dt_ms = 60U) {
+  eng.on_touch_down(x0, y0, ts_ms);
+  eng.on_touch_move(x1, y1, ts_ms + move_dt_ms);
+  eng.on_touch_up(ts_ms + up_dt_ms);
+}
 
 void populate_rich_host_state(latter_ui::UiFrameContext &ctx);
 void assert_rendered_frame_invariants(const HostSurfaceFixture &fix, const char *label);

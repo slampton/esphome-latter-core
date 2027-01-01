@@ -172,9 +172,9 @@ struct DisplayUpdateScheduler {
   }
 
   static inline uint32_t compute_weather_post_idle_ms_(uint32_t last_frame_ms) noexcept {
-    const auto &rt = latter_core::latter_runtime();
-    const bool spk_busy = rt.is_speaker_busy();
-    const bool mww_busy = !spk_busy && rt.is_mww_running();
+    const auto st = latter_core::latter_runtime().live_status();
+    const bool spk_busy = st.speaker_busy;
+    const bool mww_busy = !spk_busy && st.mww_running;
     return compute_weather_post_idle_ms(
         LATTER_CHIP_P4 != 0, LATTER_DSI_IRAM_SAFE != 0, spk_busy, mww_busy, last_frame_ms);
   }

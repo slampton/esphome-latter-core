@@ -63,6 +63,17 @@ inline void reset_common_nav_fields(DeviceRuntimeState &rs, uint32_t now_ms) {
   rs.nav.pending_settings_origin = ShortcutOrigin::NONE;
 }
 
+inline void schedule_qa_row_dirty(int row_idx, const UiTouchRuntime &rt,
+                                  uint32_t now_ms, bool from_render_frame = false) {
+  int qy0 = 0, qy1 = SCREEN_H - 1;
+  quick_actions_row_dirty_band(row_idx, qy0, qy1, now_ms);
+  if (from_render_frame) {
+    mark_dirty_band(qy0, qy1);
+  } else {
+    rt.schedule_band_disp(qy0, qy1);
+  }
+}
+
 }  // namespace
 
 namespace touch_detail {
@@ -121,13 +132,7 @@ void step_quick_actions_volume(int dir,
     }
     rt.set_speaker_vol_pct(next_pct);
   }
-  int qy0 = 0, qy1 = SCREEN_H - 1;
-  quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_ms);
-  if (from_render_frame) {
-    mark_dirty_band(qy0, qy1);
-  } else {
-    rt.schedule_band_disp(qy0, qy1);
-  }
+  schedule_qa_row_dirty(kQuickActionsVolRowIdx, rt, now_ms, from_render_frame);
 }
 
 }  // namespace touch_detail
@@ -182,20 +187,7 @@ void TouchGestureEngine::enter_settings_route_(RouteId route_id, ShortcutOrigin 
     return;
   }
 
-  int mode = SystemMenuMode::DASHBOARD;
-  switch (route_id) {
-    case RouteId::SETTINGS_DISPLAY:   mode = SystemMenuMode::DISPLAY; break;
-    case RouteId::SETTINGS_INTERFACE: mode = SystemMenuMode::INTERFACE; break;
-    case RouteId::SETTINGS_AUDIO:     mode = SystemMenuMode::AUDIO; break;
-    case RouteId::SETTINGS_POWER:     mode = SystemMenuMode::POWER; break;
-    case RouteId::SETTINGS_PRESENCE:  mode = SystemMenuMode::PRESENCE; break;
-    case RouteId::SETTINGS_SYSTEM:    mode = SystemMenuMode::SYSTEM; break;
-    case RouteId::SETTINGS_UPDATE:    mode = SystemMenuMode::UPDATE; break;
-    case RouteId::SETTINGS_INFO:      mode = SystemMenuMode::SYSTEM_INFO; break;
-    case RouteId::SETTINGS_ROOT:
-    default:                          mode = SystemMenuMode::DASHBOARD; break;
-  }
-  open_system_mode(mode);
+  open_system_mode(settings_route_mode(route_id));
 }
 
 void TouchGestureEngine::launch_dock_app_(int chosen_app, DeviceRuntimeState &rs, const UiTouchRuntime &rt, uint32_t now_ms) {
@@ -252,12 +244,124 @@ bool TouchGestureEngine::return_from_shortcut_origin_(DeviceRuntimeState &rs, co
   return true;
 }
 
+namespace {
+
+enum class ShortcutNavKind : uint8_t {
+  DockApp = 0,
+  Clock,
+  CamerasTab,
+  HomeHubTab,
+  AreaPicker,
+  AreaDomain,
+  MusicSub,
+  RemoteDevices,
+  ToolsSub,
+  Game,
+  SettingsRoot,
+  SettingsSub,
+};
+
+struct ShortcutRouteDesc {
+  RouteId route;
+  ShortcutNavKind kind;
+  int8_t page_id;
+  int8_t sub;
+};
+
+static constexpr const char *kShortcutAreaDomains[8] = {
+    "pinned", "scene", "light", "cover", "fan", "switch", "climate", "media",
+};
+
+static constexpr ShortcutRouteDesc kShortcutRouteTable[] = {
+    {RouteId::APP_PINNED,         ShortcutNavKind::DockApp,      PageId::PINNED,   -1},
+    {RouteId::APP_MUSIC,          ShortcutNavKind::DockApp,      PageId::MUSIC,    -1},
+    {RouteId::APP_HOME_HUB,       ShortcutNavKind::DockApp,      PageId::HOME_HUB, -1},
+    {RouteId::APP_AREA,           ShortcutNavKind::DockApp,      PageId::AREA,     -1},
+    {RouteId::APP_TOOLS,          ShortcutNavKind::DockApp,      PageId::TOOLS,    -1},
+    {RouteId::APP_GAMES,          ShortcutNavKind::DockApp,      PageId::GAMES,    -1},
+    {RouteId::APP_CAMERAS,        ShortcutNavKind::DockApp,      PageId::CAMERAS,  -1},
+    {RouteId::APP_REMOTE,         ShortcutNavKind::DockApp,      PageId::REMOTE,   -1},
+    {RouteId::APP_CLOCK,          ShortcutNavKind::Clock,        PageId::CLOCK,     0},
+    {RouteId::APP_WEATHER,        ShortcutNavKind::DockApp,      PageId::WEATHER,   0},
+    {RouteId::WEATHER_CURRENT,    ShortcutNavKind::DockApp,      PageId::WEATHER,   0},
+    {RouteId::WEATHER_FORECAST,   ShortcutNavKind::DockApp,      PageId::WEATHER,   1},
+    {RouteId::WEATHER_SUN,        ShortcutNavKind::DockApp,      PageId::WEATHER,   2},
+    {RouteId::WEATHER_MOON,       ShortcutNavKind::DockApp,      PageId::WEATHER,   3},
+    {RouteId::APP_TIME,           ShortcutNavKind::DockApp,      PageId::TIME,      TimeSubpage::CLOCK},
+    {RouteId::TIME_CLOCK,         ShortcutNavKind::DockApp,      PageId::TIME,      TimeSubpage::CLOCK},
+    {RouteId::TIME_TIMERS,        ShortcutNavKind::DockApp,      PageId::TIME,      TimeSubpage::TIMERS},
+    {RouteId::TIME_ALARMS,        ShortcutNavKind::DockApp,      PageId::TIME,      TimeSubpage::ALARMS},
+    {RouteId::TIME_STOPWATCH,     ShortcutNavKind::DockApp,      PageId::TIME,      TimeSubpage::STOPWATCH},
+    {RouteId::APP_CALENDAR,       ShortcutNavKind::DockApp,      PageId::CALENDAR, -1},
+    {RouteId::CALENDAR_OVERVIEW,  ShortcutNavKind::DockApp,      PageId::CALENDAR,  CalendarSubpage::OVERVIEW},
+    {RouteId::CALENDAR_DAY,       ShortcutNavKind::DockApp,      PageId::CALENDAR,  CalendarSubpage::DAY},
+    {RouteId::CALENDAR_WEEK,      ShortcutNavKind::DockApp,      PageId::CALENDAR,  CalendarSubpage::WEEK},
+    {RouteId::CALENDAR_MONTH,     ShortcutNavKind::DockApp,      PageId::CALENDAR,  CalendarSubpage::MONTH},
+    {RouteId::CAMERAS_GRID,       ShortcutNavKind::CamerasTab,   PageId::CAMERAS,   CamerasTab::GRID},
+    {RouteId::CAMERAS_SINGLE,     ShortcutNavKind::CamerasTab,   PageId::CAMERAS,   CamerasTab::SINGLE},
+    {RouteId::CAMERAS_CAROUSEL,   ShortcutNavKind::CamerasTab,   PageId::CAMERAS,   CamerasTab::CAROUSEL},
+    {RouteId::CAMERAS_PINNED,     ShortcutNavKind::CamerasTab,   PageId::CAMERAS,   CamerasTab::PINNED},
+    {RouteId::HOME_HUB_ALARM,     ShortcutNavKind::HomeHubTab,   PageId::HOME_HUB,  HomeHubTab::ALARM},
+    {RouteId::HOME_HUB_INTERCOM,  ShortcutNavKind::HomeHubTab,   PageId::HOME_HUB,  HomeHubTab::INTERCOM},
+    {RouteId::HOME_HUB_THERMOSTAT,ShortcutNavKind::HomeHubTab,   PageId::HOME_HUB,  HomeHubTab::THERMOSTAT},
+    {RouteId::HOME_HUB_ENTRY,     ShortcutNavKind::HomeHubTab,   PageId::HOME_HUB,  HomeHubTab::ENTRY},
+    {RouteId::HOME_HUB_VACUUM,    ShortcutNavKind::HomeHubTab,   PageId::HOME_HUB,  HomeHubTab::VACUUM},
+    {RouteId::AREA_PICKER,        ShortcutNavKind::AreaPicker,   PageId::AREA,      0},
+    {RouteId::AREA_PINNED,        ShortcutNavKind::AreaDomain,   PageId::AREA,      0},
+    {RouteId::AREA_SCENE,         ShortcutNavKind::AreaDomain,   PageId::AREA,      1},
+    {RouteId::AREA_LIGHT,         ShortcutNavKind::AreaDomain,   PageId::AREA,      2},
+    {RouteId::AREA_COVER,         ShortcutNavKind::AreaDomain,   PageId::AREA,      3},
+    {RouteId::AREA_FAN,           ShortcutNavKind::AreaDomain,   PageId::AREA,      4},
+    {RouteId::AREA_SWITCH,        ShortcutNavKind::AreaDomain,   PageId::AREA,      5},
+    {RouteId::AREA_CLIMATE,       ShortcutNavKind::AreaDomain,   PageId::AREA,      6},
+    {RouteId::AREA_MEDIA,         ShortcutNavKind::AreaDomain,   PageId::AREA,      7},
+    {RouteId::MUSIC_SPEAKERS,     ShortcutNavKind::MusicSub,     PageId::MUSIC,     0},
+    {RouteId::MUSIC_LIBRARY,      ShortcutNavKind::MusicSub,     PageId::MUSIC,     1},
+    {RouteId::MUSIC_LYRICS,       ShortcutNavKind::MusicSub,     PageId::MUSIC,     2},
+    {RouteId::MUSIC_FAVORITES,    ShortcutNavKind::MusicSub,     PageId::MUSIC,     3},
+    {RouteId::MUSIC_PLAYLISTS,    ShortcutNavKind::MusicSub,     PageId::MUSIC,     4},
+    {RouteId::MUSIC_QUEUE,        ShortcutNavKind::MusicSub,     PageId::MUSIC,     5},
+    {RouteId::MUSIC_ALBUM_TRACKS, ShortcutNavKind::MusicSub,     PageId::MUSIC,     6},
+    {RouteId::MUSIC_INFO,         ShortcutNavKind::MusicSub,     PageId::MUSIC,     7},
+    {RouteId::REMOTE_DEVICES,     ShortcutNavKind::RemoteDevices,PageId::REMOTE,    1},
+    {RouteId::TOOLS_STOPWATCH,    ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::STOPWATCH},
+    {RouteId::TOOLS_LEVEL,        ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::LEVEL},
+    {RouteId::TOOLS_FLASHLIGHT,   ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::FLASHLIGHT},
+    {RouteId::TOOLS_CALCULATOR,   ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::CALCULATOR},
+    {RouteId::TOOLS_DICE,         ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::DICE},
+    {RouteId::TOOLS_COIN_FLIP,    ShortcutNavKind::ToolsSub,     PageId::TOOLS,     ToolsSubpage::COIN_FLIP},
+    {RouteId::GAMES_MARBLES,      ShortcutNavKind::Game,         PageId::GAMES,     GameId::MARBLES},
+    {RouteId::GAMES_ARCHERY,      ShortcutNavKind::Game,         PageId::GAMES,     GameId::ARCHERY},
+    {RouteId::GAMES_BRICKS,       ShortcutNavKind::Game,         PageId::GAMES,     GameId::BRICKS},
+    {RouteId::GAMES_BLOCKS,       ShortcutNavKind::Game,         PageId::GAMES,     GameId::BLOCKS},
+    {RouteId::GAMES_DROP_FOUR,    ShortcutNavKind::Game,         PageId::GAMES,     GameId::DROP_FOUR},
+    {RouteId::SETTINGS_ROOT,      ShortcutNavKind::SettingsRoot, PageId::SYSTEM,    0},
+};
+
+}  // namespace
+
 void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin origin,
-                           DeviceRuntimeState &rs, const UiTouchRuntime &rt,
-                           uint32_t now_ms) {
+                                                DeviceRuntimeState &rs, const UiTouchRuntime &rt,
+                                                uint32_t now_ms) {
   if (!is_route_supported_on_board(route_id)) return;
   const int saved_pinned_pg = rs.nav.pinned_menu_page;
   const int saved_pinned_ret_pg = rs.nav.pinned_return_page;
+  if (route_id >= RouteId::SETTINGS_DISPLAY && route_id <= RouteId::SETTINGS_INFO) {
+    shortcut_confirm_state().clear();
+    rs.nav.clear_quick_actions();
+    rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+    TouchGestureEngine::enter_settings_route_(route_id, origin, rs, rt, now_ms);
+    return;
+  }
+  const ShortcutRouteDesc *desc = nullptr;
+  for (const auto &entry : kShortcutRouteTable) {
+    if (entry.route == route_id) {
+      desc = &entry;
+      break;
+    }
+  }
+  if (desc == nullptr) return;
+
   shortcut_confirm_state().clear();
   rs.nav.clear_quick_actions();
   auto save_origin = [&]() {
@@ -265,108 +369,49 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
     rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
     rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
   };
+  auto finish_redraw = [&]() {
+    mark_dirty_full();
+    rt.schedule_disp();
+  };
 
-  switch (route_id) {
-    case RouteId::APP_PINNED:   TouchGestureEngine::launch_dock_app_(PageId::PINNED, rs, rt, now_ms); return;
-    case RouteId::APP_MUSIC:    TouchGestureEngine::launch_dock_app_(PageId::MUSIC, rs, rt, now_ms); return;
-    case RouteId::APP_HOME_HUB: TouchGestureEngine::launch_dock_app_(PageId::HOME_HUB, rs, rt, now_ms); return;
-    case RouteId::APP_AREA:     TouchGestureEngine::launch_dock_app_(PageId::AREA, rs, rt, now_ms); return;
-    case RouteId::APP_TOOLS:    TouchGestureEngine::launch_dock_app_(PageId::TOOLS, rs, rt, now_ms); return;
-    case RouteId::APP_GAMES:    TouchGestureEngine::launch_dock_app_(PageId::GAMES, rs, rt, now_ms); return;
-    case RouteId::SETTINGS_ROOT:
-      rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
-      rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
-      TouchGestureEngine::enter_settings_route_(RouteId::SETTINGS_ROOT, ShortcutOrigin::NONE, rs, rt, now_ms);
+  switch (desc->kind) {
+    case ShortcutNavKind::DockApp:
+      if (desc->page_id == PageId::REMOTE && !has_effective_remote_available()) return;
+      TouchGestureEngine::launch_dock_app_(desc->page_id, rs, rt, now_ms);
+      if (desc->page_id == PageId::WEATHER && desc->sub >= 0) {
+        rs.nav.sky_weather_subpage = desc->sub;
+        snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
+      } else if (desc->page_id == PageId::TIME && desc->sub >= 0) {
+        rs.nav.time_subpage = desc->sub;
+        snap_mode_bar_entry(0, rs.nav.time_subpage);
+      } else if (desc->page_id == PageId::CALENDAR) {
+        if (desc->sub >= 0) rs.cal.subpage = static_cast<uint8_t>(desc->sub);
+        snap_mode_bar_entry(0, rs.cal.subpage);
+      }
       return;
 
-    case RouteId::APP_CAMERAS:
-      TouchGestureEngine::launch_dock_app_(PageId::CAMERAS, rs, rt, now_ms);
-      return;
-
-    case RouteId::CAMERAS_GRID:
-    case RouteId::CAMERAS_SINGLE:
-    case RouteId::CAMERAS_CAROUSEL:
-    case RouteId::CAMERAS_PINNED: {
-      int ctab = CamerasTab::GRID;
-      if (route_id == RouteId::CAMERAS_SINGLE) ctab = CamerasTab::SINGLE;
-      else if (route_id == RouteId::CAMERAS_CAROUSEL) ctab = CamerasTab::CAROUSEL;
-      else if (route_id == RouteId::CAMERAS_PINNED) ctab = CamerasTab::PINNED;
-      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      enter_cameras_app(ctab, "", false, rs, rt, now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
-      return;
-    }
-
-    case RouteId::APP_REMOTE:
-      if (has_effective_remote_available()) TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
-      return;
-
-    case RouteId::APP_WEATHER:
-    case RouteId::WEATHER_CURRENT:
-    case RouteId::WEATHER_FORECAST:
-    case RouteId::WEATHER_SUN:
-    case RouteId::WEATHER_MOON:
-      TouchGestureEngine::launch_dock_app_(PageId::WEATHER, rs, rt, now_ms);
-      if (route_id == RouteId::WEATHER_FORECAST) rs.nav.sky_weather_subpage = 1;
-      else if (route_id == RouteId::WEATHER_SUN) rs.nav.sky_weather_subpage = 2;
-      else if (route_id == RouteId::WEATHER_MOON) rs.nav.sky_weather_subpage = 3;
-      snap_mode_bar_entry(0, rs.nav.sky_weather_subpage);
-      return;
-
-    case RouteId::APP_TIME:
-    case RouteId::TIME_CLOCK:
-    case RouteId::TIME_TIMERS:
-    case RouteId::TIME_ALARMS:
-    case RouteId::TIME_STOPWATCH:
-      TouchGestureEngine::launch_dock_app_(PageId::TIME, rs, rt, now_ms);
-      if (route_id == RouteId::TIME_TIMERS) rs.nav.time_subpage = TimeSubpage::TIMERS;
-      else if (route_id == RouteId::TIME_ALARMS) rs.nav.time_subpage = TimeSubpage::ALARMS;
-      else if (route_id == RouteId::TIME_STOPWATCH) rs.nav.time_subpage = TimeSubpage::STOPWATCH;
-      snap_mode_bar_entry(0, rs.nav.time_subpage);
-      return;
-
-    case RouteId::APP_CALENDAR:
-    case RouteId::CALENDAR_OVERVIEW:
-    case RouteId::CALENDAR_DAY:
-    case RouteId::CALENDAR_WEEK:
-    case RouteId::CALENDAR_MONTH:
-      TouchGestureEngine::launch_dock_app_(PageId::CALENDAR, rs, rt, now_ms);
-      if (route_id == RouteId::CALENDAR_OVERVIEW) rs.cal.subpage = CalendarSubpage::OVERVIEW;
-      else if (route_id == RouteId::CALENDAR_DAY) rs.cal.subpage = CalendarSubpage::DAY;
-      else if (route_id == RouteId::CALENDAR_WEEK) rs.cal.subpage = CalendarSubpage::WEEK;
-      else if (route_id == RouteId::CALENDAR_MONTH) rs.cal.subpage = CalendarSubpage::MONTH;
-      snap_mode_bar_entry(0, rs.cal.subpage);
-      return;
-
-    case RouteId::APP_CLOCK:
+    case ShortcutNavKind::Clock:
       leave_active_app(rs, rt, now_ms, PageId::CLOCK);
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       rs.nav.gui_page = PageId::CLOCK;
       rs.nav.home_subpage = 0;
-      mark_dirty_full();
-      rt.schedule_disp();
+      finish_redraw();
       return;
 
-    case RouteId::HOME_HUB_ALARM:
-    case RouteId::HOME_HUB_INTERCOM:
-    case RouteId::HOME_HUB_THERMOSTAT:
-    case RouteId::HOME_HUB_ENTRY:
-    case RouteId::HOME_HUB_VACUUM: {
-      int tab = HomeHubTab::ALARM;
-      if (route_id == RouteId::HOME_HUB_INTERCOM) tab = HomeHubTab::INTERCOM;
-      else if (route_id == RouteId::HOME_HUB_THERMOSTAT) tab = HomeHubTab::THERMOSTAT;
-      else if (route_id == RouteId::HOME_HUB_ENTRY) tab = HomeHubTab::ENTRY;
-      else if (route_id == RouteId::HOME_HUB_VACUUM) tab = HomeHubTab::VACUUM;
+    case ShortcutNavKind::CamerasTab:
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-      enter_home_hub_tab(tab, rs, rt, now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
+      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+      enter_cameras_app(desc->sub, "", false, rs, rt, now_ms);
+      finish_redraw();
       return;
-    }
 
-    case RouteId::AREA_PICKER:
+    case ShortcutNavKind::HomeHubTab:
+      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+      enter_home_hub_tab(desc->sub, rs, rt, now_ms);
+      finish_redraw();
+      return;
+
+    case ShortcutNavKind::AreaPicker:
       leave_active_app(rs, rt, now_ms, PageId::AREA);
       save_origin();
       rs.nav.gui_page = PageId::AREA;
@@ -374,25 +419,15 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       rs.nav.area_subpage = AreaSubpage::PICKER;
       rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
       fetch_area_list_browse();
-      mark_dirty_full();
-      rt.schedule_disp();
+      finish_redraw();
       return;
 
-    case RouteId::AREA_PINNED: case RouteId::AREA_SCENE: case RouteId::AREA_LIGHT:
-    case RouteId::AREA_COVER: case RouteId::AREA_FAN: case RouteId::AREA_SWITCH:
-    case RouteId::AREA_CLIMATE: case RouteId::AREA_MEDIA: {
+    case ShortcutNavKind::AreaDomain: {
       leave_active_app(rs, rt, now_ms, PageId::AREA);
       rs.nav.shortcut_origin = ShortcutOrigin::NONE;
       rs.nav.gui_page = PageId::AREA;
       rs.nav.home_subpage = 0;
-      const char *dom = "pinned";
-      if (route_id == RouteId::AREA_SCENE) dom = "scene";
-      else if (route_id == RouteId::AREA_LIGHT) dom = "light";
-      else if (route_id == RouteId::AREA_COVER) dom = "cover";
-      else if (route_id == RouteId::AREA_FAN) dom = "fan";
-      else if (route_id == RouteId::AREA_SWITCH) dom = "switch";
-      else if (route_id == RouteId::AREA_CLIMATE) dom = "climate";
-      else if (route_id == RouteId::AREA_MEDIA) dom = "media";
+      const char *dom = kShortcutAreaDomains[std::clamp<int>(desc->sub, 0, 7)];
       std::string cats[8];
       const int cnt = collect_area_categories(cats);
       int act_idx = -1;
@@ -403,7 +438,7 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
       const int eff_slot = std::max(0, act_idx);
       sync_mode_bar_window(area_cat_dock_page(), eff_slot, cnt, layout().dock_slot_count);
       snap_mode_bar_entry(area_cat_dock_page(), eff_slot);
-      if (rs.area.active_area_id.empty()) {
+      if (area_ctx_state().area_id.empty()) {
         rs.nav.area_subpage = AreaSubpage::PICKER;
         rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
         fetch_area_list_browse();
@@ -413,132 +448,83 @@ void TouchGestureEngine::launch_shortcut_route_(RouteId route_id, ShortcutOrigin
         rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
         fetch_area_entities_browse();
       }
-      mark_dirty_full();
-      rt.schedule_disp();
+      finish_redraw();
       return;
     }
 
-    case RouteId::MUSIC_SPEAKERS: case RouteId::MUSIC_LIBRARY:
-    case RouteId::MUSIC_FAVORITES: case RouteId::MUSIC_PLAYLISTS:
-    case RouteId::MUSIC_QUEUE: case RouteId::MUSIC_ALBUM_TRACKS:
-    case RouteId::MUSIC_LYRICS: case RouteId::MUSIC_INFO: {
+    case ShortcutNavKind::MusicSub:
       TouchGestureEngine::launch_dock_app_(PageId::MUSIC, rs, rt, now_ms);
       save_origin();
       rs.music.direct_nav = true;
       rs.slot_page_for(latter_rpc::SlotChannel::MUSIC) = 1;
       rs.slot_total_pages_for(latter_rpc::SlotChannel::MUSIC) = 1;
-      if (route_id == RouteId::MUSIC_FAVORITES || route_id == RouteId::MUSIC_PLAYLISTS) {
+      if (desc->sub == 3 || desc->sub == 4) {
         rs.music.apply_route(route_id, layout().dock_slot_count);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
         reset_music_loading_slots(rs, "Loading...");
         fetch_music_browse_for_current_view(rs, now_ms);
-      } else if (route_id == RouteId::MUSIC_SPEAKERS) {
-        activate_music_peer_tab(MusicView::SPEAKERS, now_ms, /*immediate_fetch=*/true);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
-      } else if (route_id == RouteId::MUSIC_QUEUE) {
-        enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_QUEUE, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
-      } else if (route_id == RouteId::MUSIC_ALBUM_TRACKS) {
-        enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_ALBUM, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
-      } else if (route_id == RouteId::MUSIC_INFO) {
-        enter_music_drilldown(MusicView::TRACK, MusicDrilldown::TRACK_INFO, now_ms);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
+      } else if (desc->sub >= 5 && desc->sub <= 7) {
+        static constexpr MusicDrilldown kTrackDrills[3] = {
+            MusicDrilldown::TRACK_QUEUE,
+            MusicDrilldown::TRACK_ALBUM,
+            MusicDrilldown::TRACK_INFO,
+        };
+        enter_music_drilldown(MusicView::TRACK, kTrackDrills[desc->sub - 5], now_ms);
       } else {
-        const MusicView mv = (route_id == RouteId::MUSIC_LYRICS) ? MusicView::LYRICS : MusicView::LIBRARY;
+        const MusicView mv = (desc->sub == 0) ? MusicView::SPEAKERS
+                                              : ((desc->sub == 2) ? MusicView::LYRICS : MusicView::LIBRARY);
         activate_music_peer_tab(mv, now_ms, /*immediate_fetch=*/true);
-        mode_bar_anim().snap(rs.music.mode_bar_win_start,
-                             mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
       }
-      mark_dirty_full();
-      rt.schedule_disp();
-      return;
-    }
-
-    case RouteId::REMOTE_DEVICES:
-      if (has_effective_remote_available()) {
-        TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
-        save_origin();
-        rs.nav.remote_subpage = 1;
-        remote_control_page() = 0;
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
+      mode_bar_anim().snap(rs.music.mode_bar_win_start,
+                           mode_bar_slot_for_music_view(rs.music.view, layout().dock_slot_count));
+      finish_redraw();
       return;
 
-    case RouteId::TOOLS_STOPWATCH: case RouteId::TOOLS_LEVEL:
-    case RouteId::TOOLS_FLASHLIGHT: case RouteId::TOOLS_CALCULATOR:
-    case RouteId::TOOLS_DICE: case RouteId::TOOLS_COIN_FLIP: {
+    case ShortcutNavKind::RemoteDevices:
+      if (!has_effective_remote_available()) return;
+      TouchGestureEngine::launch_dock_app_(PageId::REMOTE, rs, rt, now_ms);
+      save_origin();
+      rs.nav.remote_subpage = 1;
+      remote_control_page() = 0;
+      finish_redraw();
+      return;
+
+    case ShortcutNavKind::ToolsSub:
       TouchGestureEngine::launch_dock_app_(PageId::TOOLS, rs, rt, now_ms);
       save_origin();
-      int sub = ToolsSubpage::LAUNCHER;
-      if (route_id == RouteId::TOOLS_STOPWATCH) sub = ToolsSubpage::STOPWATCH;
-      else if (route_id == RouteId::TOOLS_LEVEL) sub = ToolsSubpage::LEVEL;
-      else if (route_id == RouteId::TOOLS_FLASHLIGHT) sub = ToolsSubpage::FLASHLIGHT;
-      else if (route_id == RouteId::TOOLS_CALCULATOR) sub = ToolsSubpage::CALCULATOR;
-      else if (route_id == RouteId::TOOLS_DICE) sub = ToolsSubpage::DICE;
-      else if (route_id == RouteId::TOOLS_COIN_FLIP) sub = ToolsSubpage::COIN_FLIP;
-      rs.nav.tools_subpage = sub;
-      if (sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
-      else if (sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
+      rs.nav.tools_subpage = desc->sub;
+      if (desc->sub == ToolsSubpage::FLASHLIGHT) rt.sync_display_brightness();
+      else if (desc->sub == ToolsSubpage::CALCULATOR) reset_calculator_state();
       rt.apply_power_policy();
-      mark_dirty_full();
-      rt.schedule_disp();
+      finish_redraw();
       return;
-    }
 
-    case RouteId::GAMES_MARBLES: case RouteId::GAMES_ARCHERY:
-    case RouteId::GAMES_BRICKS:
-    case RouteId::GAMES_BLOCKS: case RouteId::GAMES_DROP_FOUR: {
-      int g_id = GameId::BRICKS;
-      switch (route_id) {
-        case RouteId::GAMES_MARBLES:   g_id = GameId::MARBLES; break;
-        case RouteId::GAMES_ARCHERY:   g_id = GameId::ARCHERY; break;
-        case RouteId::GAMES_BRICKS:    g_id = GameId::BRICKS; break;
-        case RouteId::GAMES_BLOCKS:    g_id = GameId::BLOCKS; break;
-        case RouteId::GAMES_DROP_FOUR: g_id = GameId::DROP_FOUR; break;
-        default: break;
-      }
-      if (!is_route_supported_on_board(route_id) ||
-          !game_supported_for_imu(g_id, LATTER_HAS_IMU != 0)) {
-        return;
-      }
+    case ShortcutNavKind::Game: {
+      if (!game_supported_for_imu(desc->sub, LATTER_HAS_IMU != 0)) return;
       TouchGestureEngine::launch_dock_app_(PageId::GAMES, rs, rt, now_ms);
       save_origin();
       int enabled_ids[kMaxGamesLauncherItems]{};
       const int game_cnt = collect_enabled_games(enabled_ids, persisted_prefs());
       int matched_slot = 0;
       for (int i = 0; i < game_cnt; ++i) {
-        if (enabled_ids[i] == g_id) { matched_slot = i; break; }
+        if (enabled_ids[i] == desc->sub) { matched_slot = i; break; }
       }
       rs.nav.game_carousel_idx = matched_slot;
-      rs.nav.active_game = g_id;
+      rs.nav.active_game = desc->sub;
       game_input().clear();
       audio_arbitrator().cancel_media_idle_debounce();
       if (rt.local_mp_playing) {
-        latter_runtime().pause_local_mp();
+        latter_runtime().music_op(latter_core::MusicRuntimeOp::PauseLocal);
         audio_arbitrator().cancel_media_idle_debounce();
       }
-      mark_dirty_full();
-      rt.schedule_disp();
+      finish_redraw();
       return;
     }
 
-    case RouteId::SETTINGS_DISPLAY: case RouteId::SETTINGS_INTERFACE:
-    case RouteId::SETTINGS_AUDIO: case RouteId::SETTINGS_POWER:
-    case RouteId::SETTINGS_PRESENCE: case RouteId::SETTINGS_SYSTEM:
-    case RouteId::SETTINGS_UPDATE: case RouteId::SETTINGS_INFO:
-      rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
-      TouchGestureEngine::enter_settings_route_(route_id, origin, rs, rt, now_ms);
-      return;
-
-    case RouteId::NONE:
+    case ShortcutNavKind::SettingsRoot:
     default:
+      rs.nav.shortcut_origin_pinned_page = saved_pinned_pg;
+      rs.nav.shortcut_origin_pinned_return_page = saved_pinned_ret_pg;
+      TouchGestureEngine::enter_settings_route_(RouteId::SETTINGS_ROOT, ShortcutOrigin::NONE, rs, rt, now_ms);
       return;
   }
 }
@@ -553,15 +539,11 @@ void TouchGestureEngine::navigate_to_start_screen(uint32_t now_ms) {
   leave_active_app(rs, rt_, now_ms, eff_next, /*force_stop_intercom=*/true);
   TouchGestureEngine::scrub_pin_and_pending_(*this, rs, false);
   reset_common_nav_fields(rs, now_ms);
-  if (anchor == PageId::HOME || anchor == PageId::CLOCK) {
-    rs.nav.gui_page = anchor;
-    rs.nav.home_subpage = 0;
-    mark_dirty_full();
-    rt_.schedule_disp();
-    return;
-  }
-  if (anchor == PageId::REMOTE && !has_effective_remote_available()) {
-    rs.nav.gui_page = prefs.home_screen_enabled ? PageId::HOME : PageId::CLOCK;
+  if (anchor == PageId::HOME || anchor == PageId::CLOCK ||
+      (anchor == PageId::REMOTE && !has_effective_remote_available())) {
+    rs.nav.gui_page = (anchor == PageId::REMOTE)
+                          ? (prefs.home_screen_enabled ? PageId::HOME : PageId::CLOCK)
+                          : anchor;
     rs.nav.home_subpage = 0;
     mark_dirty_full();
     rt_.schedule_disp();
@@ -618,76 +600,55 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
   if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active) {
     gest.active = false;
     const HitRegion *t_hit = frame_hits().hit_test(tx, ty, kHitTap);
-    if (rs.alarms.find_my_active) {
+    const uint16_t twid = (t_hit != nullptr) ? t_hit->widget_id : WidgetId::NONE;
+    auto dismiss_ringing = [&](bool apply_pwr) {
       (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
       last_screen_wake_ms() = now_ms;
-      latter_runtime().stop_alarm_sound();
+      latter_runtime().sound_op(latter_core::SoundRuntimeOp::StopAlarm);
       rt.sync_display_brightness();
+      if (apply_pwr) rt.apply_power_policy();
       mark_dirty_full();
       rt.schedule_disp();
-      return true;
-    }
-    if (rs.alarms.ringing) {
-      if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_SNOOZE_BTN) {
+    };
+    if (rs.alarms.find_my_active) {
+      dismiss_ringing(false);
+    } else if (rs.alarms.ringing) {
+      if (twid == WidgetId::ALERT_SNOOZE_BTN) {
         (void)latter_core::timer_alarm_controller().snooze_active_alarm(
             rt.time_epoch > 0, rt.time_epoch, now_ms);
         latter_core::check_and_emit_timer_alarm_state(now_ms);
         last_screen_wake_ms() = now_ms;
-        latter_runtime().stop_alarm_sound();
+        latter_runtime().sound_op(latter_core::SoundRuntimeOp::StopAlarm);
         mark_dirty_full();
         rt.schedule_disp();
-        return true;
+      } else if (twid == WidgetId::ALERT_DISMISS_BTN) {
+        dismiss_ringing(false);
       }
-      if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-        (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
-        last_screen_wake_ms() = now_ms;
-        latter_runtime().stop_alarm_sound();
-        rt.sync_display_brightness();
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-      return true;
+    } else if (rs.timers.ringing && twid == WidgetId::ALERT_DISMISS_BTN) {
+      dismiss_ringing(true);
     }
-    if (rs.timers.ringing && t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-      (void)latter_core::handle_device_cmd_dismiss_ringing(now_ms);
+    return true;
+  }
+
+#if LATTER_HAS_SHOWCASE
+  // Priority 1b: Showcase Silent Find My / Alarm Previews (zero audio; keep-awake stays armed)
+  const bool sc_on = rs.showcase.is_active(now_ms);
+  if (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) {
+    gest.active = false;
+    const HitRegion *t_hit = frame_hits().hit_test(tx, ty, kHitTap);
+    const uint16_t twid = (t_hit != nullptr) ? t_hit->widget_id : WidgetId::NONE;
+    if (twid == WidgetId::ALERT_DISMISS_BTN ||
+        (!rs.showcase.silent_find_my && twid == WidgetId::ALERT_SNOOZE_BTN)) {
+      if (rs.showcase.silent_find_my) rs.showcase.silent_find_my = false;
+      else rs.showcase.silent_alarm = false;
       last_screen_wake_ms() = now_ms;
-      latter_runtime().stop_alarm_sound();
-      rt.sync_display_brightness();
       rt.apply_power_policy();
       mark_dirty_full();
       rt.schedule_disp();
     }
     return true;
   }
-
-  // Priority 1b: Showcase Silent Find My / Alarm Previews (zero audio; keep-awake stays armed)
-  const bool sc_on = rs.showcase.is_active(now_ms);
-  if (sc_on && (rs.showcase.silent_find_my || rs.showcase.silent_alarm)) {
-    gest.active = false;
-    const HitRegion *t_hit = frame_hits().hit_test(tx, ty, kHitTap);
-    if (rs.showcase.silent_find_my) {
-      if (t_hit != nullptr && t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN) {
-        rs.showcase.silent_find_my = false;
-        last_screen_wake_ms() = now_ms;
-        rt.apply_power_policy();
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-      return true;
-    }
-    if (rs.showcase.silent_alarm) {
-      if (t_hit != nullptr &&
-          (t_hit->widget_id == WidgetId::ALERT_DISMISS_BTN ||
-           t_hit->widget_id == WidgetId::ALERT_SNOOZE_BTN)) {
-        rs.showcase.silent_alarm = false;
-        last_screen_wake_ms() = now_ms;
-        rt.apply_power_policy();
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-      return true;
-    }
-  }
+#endif
 
   // Priority 1b: Intercom Call Takeover (Device / Area Incoming, Outgoing, Active Call)
   if (intercom_call_takeover_active()) {
@@ -696,29 +657,20 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     const HitRegion *c_hit = frame_hits().hit_test(tx, ty, kHitTap);
     const uint16_t cwid = (c_hit != nullptr) ? c_hit->widget_id : WidgetId::NONE;
     const uint32_t tkey = make_tap_target_key(253, cwid, 0);
-    if (cwid == WidgetId::CALL_ANSWER_BTN &&
+    if (cwid >= WidgetId::CALL_ANSWER_BTN && cwid <= WidgetId::CALL_PTT_BTN &&
         touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      latter_runtime().intercom_answer_call(now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
-    } else if (cwid == WidgetId::CALL_DECLINE_BTN &&
-               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      latter_runtime().intercom_decline_call(now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
-    } else if (cwid == WidgetId::CALL_HANGUP_BTN &&
-               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      latter_runtime().intercom_hangup_call(now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
-    } else if (cwid == WidgetId::CALL_MUTE_BTN &&
-               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      latter_runtime().intercom_toggle_mute(now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
-    } else if (cwid == WidgetId::CALL_PTT_BTN &&
-               touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-      latter_runtime().intercom_set_ptt(!intercom_call_state().talking, now_ms);
+      static constexpr latter_core::IntercomRuntimeOp kCallOps[4] = {
+          latter_core::IntercomRuntimeOp::Answer,
+          latter_core::IntercomRuntimeOp::Decline,
+          latter_core::IntercomRuntimeOp::Hangup,
+          latter_core::IntercomRuntimeOp::ToggleMute,
+      };
+      if (cwid == WidgetId::CALL_PTT_BTN) {
+        latter_runtime().intercom_op(
+            latter_core::IntercomRuntimeOp::SetPtt, {}, !intercom_call_state().talking, now_ms);
+      } else {
+        latter_runtime().intercom_op(kCallOps[cwid - WidgetId::CALL_ANSWER_BTN], {}, false, now_ms);
+      }
       mark_dirty_full();
       rt.schedule_disp();
     }
@@ -732,10 +684,11 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
                                  inline_dict, rs.nav.gui_page)) {
     gest.active = false;
     last_screen_wake_ms() = now_ms;
-    latter_runtime().cancel_va();
+    latter_runtime().va_op(latter_core::VaRuntimeOp::Cancel);
     return true;
   }
 
+#if LATTER_HAS_SHOWCASE
   // Priority 2b: Showcase Voice Assistant Visual Preview (clears ONLY va_stage; never invokes real VA cancel)
   if (sc_on && rs.showcase.has_va_preview(now_ms)) {
     gest.active = false;
@@ -749,6 +702,7 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     }
     return true;
   }
+#endif
 
   // Priority 3: Security PIN Pad Modal
   if (ui::pin_pad_state().open) {
@@ -781,18 +735,17 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
       if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, qtkey)) {
         step_quick_actions_volume((qwid == WidgetId::QUICK_VOL_UP_BTN) ? 1 : -1, rt, now_ms);
       } else {
-        int qy0 = 0, qy1 = SCREEN_H - 1;
-        quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_ms);
-        rt.schedule_band_disp(qy0, qy1);
+        schedule_qa_row_dirty(kQuickActionsVolRowIdx, rt, now_ms);
       }
     }
 #if LATTER_HAS_BATTERY
     else if (qwid == WidgetId::NONE) {
       const HitRegion *sl_hit = frame_hits().hit_test(tx, ty, kHitHorizSlider);
       if (sl_hit != nullptr && sl_hit->widget_id == WidgetId::QUICK_HIBERNATE_BTN) {
-        const auto g = compute_quick_actions_geom(
-            quick_actions_remote_vol_eligible(rs, media_state(), now_ms));
-        if (tx >= g.hib_x0 - dp_px(4) && tx <= g.hib_thumb_min_x + g.hib_thumb_r + dp_px(16)) {
+        int thumb_r = 18, thumb_min_x = 0, thumb_max_x = 1;
+        quick_actions_hib_thumb_span(*sl_hit, thumb_r, thumb_min_x, thumb_max_x);
+        if (tx >= static_cast<int>(sl_hit->x0) - dp_px(4) &&
+            tx <= thumb_min_x + thumb_r + dp_px(16)) {
           rs.nav.qa_hib_drag_armed = true;
           rs.nav.qa_hib_release_ms = 0U;
           rs.nav.qa_hib_release_q8 = 0U;
@@ -820,9 +773,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       gest.pressed_wid == WidgetId::QUICK_VOL_DOWN_BTN ||
       gest.repeat_armed || gest.repeat_fired) {
     gest.pressed_wid = WidgetId::NONE;
-    int qy0 = 0, qy1 = SCREEN_H - 1;
-    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_rel);
-    rt.schedule_band_disp(qy0, qy1);
+    schedule_qa_row_dirty(kQuickActionsVolRowIdx, rt, now_rel);
     return;
   }
 
@@ -831,7 +782,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
     rs.nav.qa_hib_drag_armed = false;
     if (rs.nav.qa_hib_slide_q8 >= 210U) {
       rs.nav.clear_quick_actions();
-      latter_runtime().start_instant_hibernation(HibernateReason::KEY);
+      latter_runtime().device_power_op(latter_core::DevicePowerOp::InstantHibernate, HibernateReason::KEY);
       return;
     }
     if (rs.nav.qa_hib_slide_q8 > 0U) {
@@ -839,7 +790,7 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
       rs.nav.qa_hib_slide_q8 = 0U;
       rs.nav.qa_hib_release_ms = (now_rel != 0U) ? now_rel : 1U;
       if (rs.nav.display_power_state == 0) {
-        latter_runtime().ensure_ui_anim_poller();
+        latter_runtime().set_ui_anim_poller(true);
       }
       mark_dirty_full();
       rt.schedule_disp();
@@ -849,31 +800,18 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   }
 #endif
 
+  auto apply_qa_bri_slider = [&](const HitRegion *sl, int x_pos) {
+    if (commit_active_brightness_pct(rs, prefs, rt, *sl, x_pos)) {
+      rt.schedule_disp();
+    } else {
+      schedule_qa_row_dirty(kQuickActionsBriRowIdx, rt, now_rel);
+    }
+  };
+
   if (!gest.swipe_committed && start_slider != nullptr &&
       gest.axis_lock == GestureAxisLock::Slider) {
     if (start_slider->widget_id == WidgetId::QUICK_BRI_SLIDER) {
-      const auto bri = resolve_active_brightness_target(
-          prefs, weather_state().sun_state, rt.time_valid,
-          rt.time_valid ? rt.time_hour : 12,
-          area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
-      const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
-      const int next_pct = std::clamp(
-          1 + static_cast<int>(std::lround(start_slider->norm_x(tp.x) * 99.0f)), 1, 100);
-      if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
-          bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
-        rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
-      } else {
-        const PrefKey pk = brightness_pref_key_for_kind(bri.kind);
-        rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
-      }
-      rt.sync_display_brightness();
-      if (entering_override) {
-        rt.schedule_disp();
-      } else {
-        int qy0 = 0, qy1 = SCREEN_H - 1;
-        quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, now_rel);
-        rt.schedule_band_disp(qy0, qy1);
-      }
+      apply_qa_bri_slider(start_slider, tp.x);
       gest.tap_cancelled = true;
     }
   } else {
@@ -893,99 +831,80 @@ void TouchGestureEngine::handle_quick_actions_release_(TouchGestureEngine &eng, 
   const HitRegion *hit = roll_hit;
   if (hit == nullptr) {
     hit = frame_hits().hit_test(tp.x, tp.y, kHitTap);
-    if (hit == nullptr) {
-      hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
-    }
+    if (hit == nullptr) hit = frame_hits().hit_test(gest.start_x, gest.start_y, kHitTap);
   }
+  if (hit == nullptr) return;
   const int tap_x = (roll_hit != nullptr)
                         ? std::clamp(tp.x, static_cast<int>(roll_hit->x0), static_cast<int>(roll_hit->x1))
                         : tp.x;
-  const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
-  const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
+  const uint16_t wid = hit->widget_id;
+  const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, hit->param);
+  const uint32_t cd_ms = (wid == WidgetId::QUICK_BRI_SLIDER) ? TOUCH_DEBOUNCE_RAPID : TOUCH_DEBOUNCE_BUTTON;
+  if (!touch_router().allow_tap(now_rel, cd_ms, tkey)) return;
 
-  if (wid == WidgetId::QUICK_VOL_TARGET_BTN &&
-      touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    if (quick_actions_remote_vol_eligible(rs, media_state(), now_rel)) {
-      rs.nav.qa_vol_force_local = !rs.nav.qa_vol_force_local;
+  switch (wid) {
+    case WidgetId::QUICK_VOL_TARGET_BTN:
+      if (quick_actions_remote_vol_eligible(rs, media_state(), now_rel)) {
+        rs.nav.qa_vol_force_local = !rs.nav.qa_vol_force_local;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+      break;
+    case WidgetId::QUICK_VOL_MUTE_BTN: {
+      auto &ms = media_state();
+      if (quick_actions_controls_remote_volume(rs, ms, now_rel)) {
+        if (music_has_mute_cap(ms)) {
+          rs.music.note_opt_muted(ms, !ms.muted, now_rel);
+          latter_core::emit_media_mute_toggle(resolve_music_speaker_entity(rs));
+        }
+      } else {
+        const int cur_vol = rt.speaker_vol_pct();
+        if (cur_vol > 0) {
+          rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cur_vol, 10, 100));
+          rt.set_speaker_vol_pct(0);
+        } else {
+          rt.set_speaker_vol_pct(std::clamp<int>(rs.nav.pre_mute_volume_pct, 10, 100));
+        }
+      }
+      schedule_qa_row_dirty(kQuickActionsVolRowIdx, rt, now_rel);
+      break;
+    }
+    case WidgetId::QUICK_BRI_SLIDER:
+      apply_qa_bri_slider(hit, tap_x);
+      break;
+    case WidgetId::QUICK_BEDTIME_TOGGLE:
+      rs.nav.ambient_bri_override_pct = -1;
+      rt.sw_toggle(PrefKey::BEDTIME_ACTIVE);
+      rt.schedule_disp();
+      break;
+    case WidgetId::QUICK_DND_TOGGLE:
+      rt.sw_toggle(PrefKey::DO_NOT_DISTURB);
+      rt.schedule_disp();
+      break;
+    case WidgetId::QUICK_ASSIST_BTN:
+      rs.nav.clear_quick_actions();
+      latter_runtime().va_op(latter_core::VaRuntimeOp::Start);
       mark_dirty_full();
       rt.schedule_disp();
-    }
-  } else if (wid == WidgetId::QUICK_VOL_MUTE_BTN &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    auto &ms = media_state();
-    if (quick_actions_controls_remote_volume(rs, ms, now_rel)) {
-      if (music_has_mute_cap(ms)) {
-        rs.music.note_opt_muted(ms, !ms.muted, now_rel);
-        latter_core::emit_media_mute_toggle(resolve_music_speaker_entity(rs));
+      break;
+    case WidgetId::QUICK_SCREEN_OFF_BTN:
+      rs.nav.clear_quick_actions();
+      latter_runtime().turn_screen_off();
+      break;
+    case WidgetId::QUICK_SCREENSAVER_BTN:
+      rs.nav.clear_quick_actions();
+      latter_runtime().enter_screensaver(true, false);
+      break;
+    case WidgetId::BACK_BUTTON:
+      rs.nav.clear_quick_actions();
+      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+        latter_runtime().sync_camera_stream();
       }
-    } else {
-      const int cur_vol = rt.speaker_vol_pct();
-      if (cur_vol > 0) {
-        rs.nav.pre_mute_volume_pct = static_cast<uint8_t>(std::clamp(cur_vol, 10, 100));
-        rt.set_speaker_vol_pct(0);
-      } else {
-        const int restore_pct = std::clamp<int>(rs.nav.pre_mute_volume_pct, 10, 100);
-        rt.set_speaker_vol_pct(restore_pct);
-      }
-    }
-    int qy0 = 0, qy1 = SCREEN_H - 1;
-    quick_actions_row_dirty_band(kQuickActionsVolRowIdx, qy0, qy1, now_rel);
-    rt.schedule_band_disp(qy0, qy1);
-  } else if (wid == WidgetId::QUICK_BRI_SLIDER &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
-    const auto bri = resolve_active_brightness_target(
-        prefs, weather_state().sun_state, rt.time_valid,
-        rt.time_valid ? rt.time_hour : 12,
-        area_ctx_state().area_ambient_pct, rs.nav.ambient_bri_override_pct);
-    const bool entering_override = (bri.kind == ActiveBrightnessTargetKind::AMBIENT);
-    const int next_pct = std::clamp(
-        1 + static_cast<int>(std::lround(hit->norm_x(tap_x) * 99.0f)), 1, 100);
-    if (bri.kind == ActiveBrightnessTargetKind::AMBIENT ||
-        bri.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE) {
-      rs.nav.ambient_bri_override_pct = static_cast<int8_t>(next_pct);
-    } else {
-      const PrefKey pk = brightness_pref_key_for_kind(bri.kind);
-      rt.set_num_val(pk, static_cast<float>(next_pct), /*force_emit=*/true);
-    }
-    rt.sync_display_brightness();
-    if (entering_override) {
+      mark_dirty_full();
       rt.schedule_disp();
-    } else {
-      int qy0 = 0, qy1 = SCREEN_H - 1;
-      quick_actions_row_dirty_band(kQuickActionsBriRowIdx, qy0, qy1, now_rel);
-      rt.schedule_band_disp(qy0, qy1);
-    }
-  } else if (wid == WidgetId::QUICK_BEDTIME_TOGGLE &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rs.nav.ambient_bri_override_pct = -1;
-    rt.sw_toggle(PrefKey::BEDTIME_ACTIVE);
-    rt.schedule_disp();
-  } else if (wid == WidgetId::QUICK_DND_TOGGLE &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rt.sw_toggle(PrefKey::DO_NOT_DISTURB);
-    rt.schedule_disp();
-  } else if (wid == WidgetId::QUICK_ASSIST_BTN &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rs.nav.clear_quick_actions();
-    latter_runtime().start_va();
-    mark_dirty_full();
-    rt.schedule_disp();
-  } else if (wid == WidgetId::QUICK_SCREEN_OFF_BTN &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rs.nav.clear_quick_actions();
-    latter_runtime().turn_screen_off();
-  } else if (wid == WidgetId::QUICK_SCREENSAVER_BTN &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rs.nav.clear_quick_actions();
-    latter_runtime().enter_screensaver(true, false);
-  } else if (wid == WidgetId::BACK_BUTTON &&
-             touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-    rs.nav.clear_quick_actions();
-    if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-      latter_runtime().sync_camera_stream();
-    }
-    mark_dirty_full();
-    rt.schedule_disp();
+      break;
+    default:
+      break;
   }
 }
 
@@ -997,78 +916,76 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
   const HitRegion *n_hit = frame_hits().hit_test(tx, ty, kHitTap);
   const uint16_t nwid = (n_hit != nullptr) ? n_hit->widget_id : WidgetId::NONE;
   const bool is_cam_notif = !rs.alert.camera_url.empty() || !rs.alert.camera_entity.empty();
+  auto handoff_alert_to_cameras = [&](bool want_listen, bool open_reply) {
+    const std::string focus_ent = rs.alert.camera_entity;
+    auto &ab = rs.alert;
+    if (ab.active || ab.active_alert_id > 0) {
+      const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
+      LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_HANDOFF id=%d wid=%u age=%lums queued=%d",
+                       ab.active_alert_id, static_cast<unsigned>(nwid),
+                       static_cast<unsigned long>(age_ms), ab.queued_count());
+    }
+    ab.active = false;
+    ab.active_alert_id = 0;
+    ab.queue.clear();
+    ab.priority = "normal";
+    ab.priority_level = AlertPriority::Normal;
+    ab.camera_url.clear();
+    ab.camera_entity.clear();
+    rs.cameras.doorbell_live_popup_active = false;
+    rs.nav.shortcut_origin = ShortcutOrigin::NONE;
+    ui_bridge().trim_psram(latter_core::UiPsramTrimOp::ReleaseCameraSnapshotArt);
+    leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
+    latter_runtime().sync_audio_hw(kHwHintNone);
+    enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
+    if (open_reply) {
+      rs.cameras.quick_reply_open = true;
+      rs.cameras.quick_reply_page = 0;
+      latter_runtime().sync_camera_stream();
+    }
+    mark_dirty_full();
+    rt.schedule_disp();
+  };
+
+  auto dismiss_alert_overlay = [&](bool hangup_call) {
+    rs.cameras.doorbell_live_popup_active = false;
+    if (hangup_call && intercom_call_busy()) {
+      latter_runtime().intercom_op(latter_core::IntercomRuntimeOp::Hangup, {}, false, now_ms);
+    }
+    latter_runtime().stop_camera_stream();
+    latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
+  };
+
+  auto allow_alert_tap = [&]() {
+    return touch_router().allow_tap(
+        now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0));
+  };
 
   if (is_cam_notif && rs.cameras.doorbell_live_popup_active) {
     const auto &ic = intercom_call_state();
     const bool db_busy = ic.is_busy() && ic.is_doorbell();
     const bool db_twoway = (db_busy && !ic.is_listen_only()) || cam_call_active();
     const bool db_listen = (db_busy && ic.is_listen_only()) || cam_listen_active();
-    if (nwid == WidgetId::NOTIF_ANSWER_BTN) {
-      if (!touch_router().allow_tap(
-              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
-        return;
-      }
-      if (db_twoway || db_listen) {
-        latter_runtime().intercom_hangup_call(now_ms);
-      } else {
-        latter_runtime().intercom_call_doorbell(/*listen_only=*/true, now_ms);
-      }
-      latter_runtime().sync_camera_stream();
-      mark_dirty_full();
-      rt.schedule_disp();
-      return;
-    }
-    if (nwid == WidgetId::NOTIF_TALK_BTN) {
-      if (!touch_router().allow_tap(
-              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
-        return;
-      }
-      if (!db_twoway) {
-        latter_runtime().intercom_call_doorbell(/*listen_only=*/false, now_ms);
+    if (nwid == WidgetId::NOTIF_ANSWER_BTN || nwid == WidgetId::NOTIF_TALK_BTN) {
+      if (!allow_alert_tap()) return;
+      if (nwid == WidgetId::NOTIF_ANSWER_BTN) {
+        const auto op = (db_twoway || db_listen) ? latter_core::IntercomRuntimeOp::Hangup
+                                                 : latter_core::IntercomRuntimeOp::CallDoorbell;
+        latter_runtime().intercom_op(op, {}, !(db_twoway || db_listen), now_ms);
+      } else if (!db_twoway) {
+        latter_runtime().intercom_op(latter_core::IntercomRuntimeOp::CallDoorbell, {}, false, now_ms);
       } else if (ic.is_full_duplex()) {
-        latter_runtime().intercom_toggle_mute(now_ms);
+        latter_runtime().intercom_op(latter_core::IntercomRuntimeOp::ToggleMute, {}, false, now_ms);
       } else {
-        latter_runtime().intercom_set_ptt(!ic.talking, now_ms);
+        latter_runtime().intercom_op(latter_core::IntercomRuntimeOp::SetPtt, {}, !ic.talking, now_ms);
       }
       latter_runtime().sync_camera_stream();
       mark_dirty_full();
       rt.schedule_disp();
       return;
     }
-    auto handoff_alert_to_cameras = [&]() {
-      auto &ab = rs.alert;
-      if (ab.active || ab.active_alert_id > 0) {
-        const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
-        LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_HANDOFF id=%d wid=%u age=%lums queued=%d",
-                         ab.active_alert_id, static_cast<unsigned>(nwid),
-                         static_cast<unsigned long>(age_ms), ab.queued_count());
-      }
-      ab.active = false;
-      ab.active_alert_id = 0;
-      ab.queue.clear();
-      ab.priority = "normal";
-      ab.priority_level = AlertPriority::Normal;
-      ab.camera_url.clear();
-      ab.camera_entity.clear();
-      rs.cameras.doorbell_live_popup_active = false;
-      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-      ui_bridge().release_camera_snapshot_art();
-    };
     if (nwid == WidgetId::NOTIF_REPLY_BTN) {
-      if (!touch_router().allow_tap(
-              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
-        return;
-      }
-      const std::string focus_ent = rs.alert.camera_entity;
-      handoff_alert_to_cameras();
-      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      latter_runtime().sync_audio_hw(kHwHintNone);
-      enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
-      rs.cameras.quick_reply_open = true;
-      rs.cameras.quick_reply_page = 0;
-      latter_runtime().sync_camera_stream();
-      mark_dirty_full();
-      rt.schedule_disp();
+      if (allow_alert_tap()) handoff_alert_to_cameras(false, true);
       return;
     }
     if (nwid == WidgetId::NOTIF_UNLOCK_BTN) {
@@ -1080,83 +997,40 @@ void TouchGestureEngine::handle_down_alert_overlay_(TouchGestureEngine &eng, int
           alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
         return;
       }
-      if (!touch_router().allow_tap(
-              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
-        return;
-      }
-      const std::string focus_ent = rs.alert.camera_entity;
-      handoff_alert_to_cameras();
-      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      latter_runtime().sync_audio_hw(kHwHintNone);
-      enter_cameras_app(CamerasTab::SINGLE, focus_ent, false, rs, rt, now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
+      if (allow_alert_tap()) handoff_alert_to_cameras(false, false);
       return;
     }
-    if (nwid == WidgetId::NOTIF_DISMISS_BTN) {
-      if (alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) return;
-      rs.cameras.doorbell_live_popup_active = false;
-      if (intercom_call_busy()) {
-        latter_runtime().intercom_hangup_call(now_ms);
-      }
-      latter_runtime().stop_camera_stream();
-      latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
+    if (nwid == WidgetId::NOTIF_DISMISS_BTN &&
+        !alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
+      dismiss_alert_overlay(true);
     }
     return;
   }
 
   if (is_cam_notif) {
     if (nwid == WidgetId::NOTIF_ANSWER_BTN || nwid == WidgetId::NOTIF_VIEW_BTN) {
-      if (!touch_router().allow_tap(
-              now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(PageId::HOME, nwid, 0))) {
-        return;
-      }
-      const std::string focus_ent = rs.alert.camera_entity;
-      const bool want_listen = (nwid == WidgetId::NOTIF_ANSWER_BTN);
-      auto &ab = rs.alert;
-      if (ab.active || ab.active_alert_id > 0) {
-        const uint32_t age_ms = (ab.start_ms != 0U) ? monotonic_elapsed_ms(now_ms, ab.start_ms) : 0U;
-        LATTER_PROF_LOGI("[PROF:ALERT] event=NOTIFY_HANDOFF id=%d wid=%u age=%lums queued=%d",
-                         ab.active_alert_id, static_cast<unsigned>(nwid),
-                         static_cast<unsigned long>(age_ms), ab.queued_count());
-      }
-      ab.active = false;
-      ab.active_alert_id = 0;
-      ab.queue.clear();
-      ab.priority = "normal";
-      ab.priority_level = AlertPriority::Normal;
-      ab.camera_url.clear();
-      ab.camera_entity.clear();
-      rs.cameras.doorbell_live_popup_active = false;
-      rs.nav.shortcut_origin = ShortcutOrigin::NONE;
-      ui_bridge().release_camera_snapshot_art();
-      leave_active_app(rs, rt, now_ms, PageId::CAMERAS);
-      latter_runtime().sync_audio_hw(kHwHintNone);
-      enter_cameras_app(CamerasTab::SINGLE, focus_ent, want_listen, rs, rt, now_ms);
-      mark_dirty_full();
-      rt.schedule_disp();
+      if (allow_alert_tap()) handoff_alert_to_cameras(nwid == WidgetId::NOTIF_ANSWER_BTN, false);
       return;
     }
-    // Match Path A: camera/doorbell popups require an explicit Dismiss pill tap (with post-arrival
-    // grace) so stray bezel / PA-EMI contacts cannot silently swallow an incoming doorbell alert.
     if (nwid == WidgetId::NOTIF_DISMISS_BTN &&
         !alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
-      rs.cameras.doorbell_live_popup_active = false;
-      latter_runtime().stop_camera_stream();
-      latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
+      dismiss_alert_overlay(false);
     }
     return;
   }
-  if (alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) return;
-  rs.cameras.doorbell_live_popup_active = false;
-  latter_runtime().stop_camera_stream();
-  latter_runtime().dismiss_notification(now_ms, AlertDismissReason::Touch);
+  if (!alert_dismiss_grace_active(now_ms, rs.alert.start_ms)) {
+    dismiss_alert_overlay(false);
+  }
 }
 
 bool TouchGestureEngine::handle_tap_nav_and_takeovers_(
     int /*tx*/, int /*ty*/, uint32_t now_rel, const HitRegion *hit, uint16_t wid) {
   auto &rs = runtime_state();
-  const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
+  const uint32_t tkey = make_tap_target_key(
+      rs.nav.gui_page, wid,
+      (hit != nullptr) ? hit->param : int16_t{0},
+      (hit != nullptr) ? hit->slot_idx : int8_t{-1},
+      (hit != nullptr) ? hit->part : WidgetPart::Primary);
 
   if (shortcut_confirm_state().open) {
     auto &sc = shortcut_confirm_state();
@@ -1200,7 +1074,7 @@ bool TouchGestureEngine::handle_tap_nav_and_takeovers_(
   }
 
   if (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0 &&
-      wid >= WidgetId::DOCK_SLOT_BASE && wid < WidgetId::DOCK_SLOT_BASE + kMaxDockSlots) {
+      wid == WidgetId::DOCK_SLOT) {
     if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       ShortcutItem *dock_items = dock_items_scratch();
       const int dock_cnt = collect_effective_dock_items(dock_items, kMaxEffectiveDockItems);

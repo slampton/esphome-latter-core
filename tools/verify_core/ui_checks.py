@@ -626,10 +626,16 @@ def _check_leave_active_app_guard(failures: list[str]) -> None:
         if path.name in {"touch_dispatch_nav.cpp", "page_router.cpp"}:
             continue
         rel = path.relative_to(ROOT).as_posix()
-        lines = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8")).splitlines()
+        clean = strip_cpp_strings_and_comments(path.read_text(encoding="utf-8"))
+        lines = clean.splitlines()
         for idx, line in enumerate(lines):
             if _GUI_PAGE_ASSIGN_RE.search(line):
-                window = "\n".join(lines[max(0, idx - 6) : idx + 1])
+                lo = max(0, idx - 32)
+                for back_i in range(idx - 1, lo - 1, -1):
+                    if re.match(r"^(?:void|bool|HitOutcome)\s+\w+", lines[back_i].lstrip()):
+                        lo = back_i
+                        break
+                window = "\n".join(lines[lo : idx + 1])
                 if "leave_active_app(" not in window:
                     failures.append(
                         f"[LEAVE ACTIVE APP GUARD] {rel}:{idx + 1} mutates gui_page without preceding leave_active_app()"

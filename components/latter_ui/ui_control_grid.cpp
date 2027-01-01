@@ -44,6 +44,31 @@ void draw_tile_medallion(Rgb565Surface &it, int mx, int my, int med_r,
   }
 }
 
+void draw_tile_progress_rail(Rgb565Surface &it, int x0, int y0, int rail_w, int rail_h,
+                             const ControlTileItem &item) {
+  if (!item.has_rail) return;
+  const float r = static_cast<float>(rail_h) * 0.5f;
+  fill_round_rect_aa(it, x0, y0, rail_w, rail_h, r, kChromeLightRailTrack);
+  if (item.active && item.rail_pct > 0) {
+    const int fill_w = std::max(rail_h, (rail_w * std::clamp(item.rail_pct, 0, 100)) / 100);
+    fill_round_rect_aa(it, x0, y0, fill_w, rail_h, r, item.accent_c);
+  }
+}
+
+void draw_wrapped_tile_title(Rgb565Surface &it, int x, int cy, int max_tw, bool can_wrap,
+                             const std::string &title_str, UiFontView font, int font_lh,
+                             int line_gap, UiColor col, TextAlign align) {
+  std::string lines[2];
+  const int line_cnt = can_wrap ? wrap_text_lines(title_str, max_tw, font, lines, 2) : 1;
+  if (line_cnt <= 1) {
+    shadow_print_fit(it, x, cy, font, col, align, title_str, max_tw);
+  } else {
+    const int half_step = (font_lh + line_gap) / 2;
+    shadow_print(it, x, cy - half_step, font, col, align, lines[0].c_str());
+    shadow_print(it, x, cy + half_step, font, col, align, lines[1].c_str());
+  }
+}
+
 }  // namespace
 
 int render_control_grid_header(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -64,7 +89,7 @@ int render_control_grid_header(Rgb565Surface &it, const UiFrameContext &ctx,
     std::snprintf(pg_badge, sizeof(pg_badge), "%d / %d", eff_pg + 1, eff_tot);
     pager_bot = header_pager_bar(
         it, cx, ly.hdr_y, safe_title, ctx.font_small, ctx.col_white, true,
-        WidgetId::CHEVRON_LEFT, WidgetId::CHEVRON_RIGHT, -1, 1,
+        WidgetId::PAGER_CHEVRON, WidgetId::PAGER_CHEVRON, -1, 1,
         eff_pg > 0, (eff_pg + 1) < eff_tot, pg_badge);
     pager_two_row = (pager_bot > ly.sub_hdr_y + dp_px(4));
   } else {
@@ -211,9 +236,9 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
     const UiColor brd_c = item.active ? item.accent_c : card_brd_off;
     render_card_box(it, r_left, y0, card_w, r_card_h, bg_c, brd_c, kRadiusCardPx());
 
-    const bool two_zone = item.is_two_zone &&
-                          (item.medallion_wid != WidgetId::NONE) &&
-                          (item.primary_wid != WidgetId::NONE);
+    const bool two_zone = item.is_two_zone && (item.widget_id != WidgetId::NONE);
+    const uint8_t med_flags =
+        item.medallion_long_press ? static_cast<uint8_t>(kHitTap | kHitLongPress) : kHitTap;
 
     if (wide_tile) {
       const int left_lo = std::max(ly.min_hit_px(), dp_px(54));
@@ -243,24 +268,19 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
       const int content_cy = (content_top + content_bot) / 2;
       const int content_h = std::max(20, content_bot - content_top);
 
-      std::string lines[2];
-      const bool can_wrap = (!has_sub && content_h >= 2 * font_lh + 4) ||
-                            (has_sub && content_h >= 2 * font_lh + sub_lh + 4);
-      int line_cnt = can_wrap ? wrap_text_lines(title_str, max_tw, ctx.font_small, lines, 2) : 1;
-      if (line_cnt <= 1) {
-        lines[0] = fit_text_to_width_font(title_str, max_tw, ctx.font_small);
-        line_cnt = 1;
-      }
-
       if (!has_sub) {
-        if (line_cnt == 1) {
-          shadow_print(it, tx0, content_cy, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[0].c_str());
-        } else {
-          const int half_step = (font_lh + dp_px(2)) / 2;
-          shadow_print(it, tx0, content_cy - half_step, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[0].c_str());
-          shadow_print(it, tx0, content_cy + half_step, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[1].c_str());
-        }
+        draw_wrapped_tile_title(it, tx0, content_cy, max_tw, content_h >= 2 * font_lh + 4,
+                                title_str, ctx.font_small, font_lh, dp_px(2),
+                                item.title_c, TextAlign::CENTER_LEFT);
       } else {
+        std::string lines[2];
+        int line_cnt = (content_h >= 2 * font_lh + sub_lh + 4)
+                           ? wrap_text_lines(title_str, max_tw, ctx.font_small, lines, 2)
+                           : 1;
+        if (line_cnt <= 1) {
+          lines[0] = fit_text_to_width_font(title_str, max_tw, ctx.font_small);
+          line_cnt = 1;
+        }
         const std::string fit_sub = fit_text_to_width_font(item.subtitle, max_tw, ctx.font_micro);
         const int gap_title = dp_px(2);
         const int gap_sub = dp_px(3);
@@ -279,26 +299,18 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         render_mdi_icon(it, "mdi:chevron-right", chev_x, content_cy, chv_px,
                         item.active ? ctx.col_white : ctx.col_slate, true, "mdi:chevron-right");
       }
-
-      if (item.has_rail) {
-        const int rail_w = std::max(24, (r_right - dp_px(12)) - tx0);
-        fill_round_rect_aa(it, tx0, rail_y, rail_w, rail_h, static_cast<float>(rail_h) * 0.5f, kChromeLightRailTrack);
-        if (item.active && item.rail_pct > 0) {
-          const int fill_w = std::max(rail_h, (rail_w * std::clamp(item.rail_pct, 0, 100)) / 100);
-          fill_round_rect_aa(it, tx0, rail_y, fill_w, rail_h, static_cast<float>(rail_h) * 0.5f, item.accent_c);
-        }
-      }
+      draw_tile_progress_rail(it, tx0, rail_y, std::max(24, (r_right - dp_px(12)) - tx0), rail_h, item);
 
       if (two_zone) {
         frame_hits().add_rect(r_left, y0, left_w, r_card_h,
-                              item.medallion_wid, kHitTap, item.param, card_hit_pad,
+                              item.widget_id, med_flags, item.param, card_hit_pad,
                               static_cast<int8_t>(idx), WidgetPart::Medallion);
         frame_hits().add_rect(r_div_x + 1, y0, std::max(8, r_right - (r_div_x + 1)), r_card_h,
-                              item.primary_wid, kHitTap, item.param, card_hit_pad,
+                              item.widget_id, kHitTap, item.param, card_hit_pad,
                               static_cast<int8_t>(idx), WidgetPart::Primary);
-      } else if (item.primary_wid != WidgetId::NONE) {
+      } else if (item.widget_id != WidgetId::NONE) {
         frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                              item.primary_wid, kHitTap, item.param, card_hit_pad,
+                              item.widget_id, kHitTap, item.param, card_hit_pad,
                               static_cast<int8_t>(idx), WidgetPart::Primary);
       }
     } else {
@@ -317,21 +329,10 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         const int bot_lim = item.has_rail ? (rail_y - dp_px(3)) : (y0 + r_card_h - dp_px(4));
 
         if (!has_sub) {
-          std::string lines[2];
           const int rem_h = bot_lim - (med_cy + med_r + dp_px(4));
-          int line_cnt = (rem_h >= 2 * font_lh + 2) ? wrap_text_lines(title_str, max_tw, ctx.font_small, lines, 2) : 1;
-          if (line_cnt <= 1) {
-            lines[0] = fit_text_to_width_font(title_str, max_tw, ctx.font_small);
-            line_cnt = 1;
-          }
-          const int lbl_cy = (med_cy + med_r + bot_lim) / 2;
-          if (line_cnt == 1) {
-            shadow_print(it, tile_cx, lbl_cy, ctx.font_small, item.title_c, TextAlign::CENTER, lines[0].c_str());
-          } else {
-            const int half_step = (font_lh + 2) / 2;
-            shadow_print(it, tile_cx, lbl_cy - half_step, ctx.font_small, item.title_c, TextAlign::CENTER, lines[0].c_str());
-            shadow_print(it, tile_cx, lbl_cy + half_step, ctx.font_small, item.title_c, TextAlign::CENTER, lines[1].c_str());
-          }
+          draw_wrapped_tile_title(it, tile_cx, (med_cy + med_r + bot_lim) / 2, max_tw,
+                                  rem_h >= 2 * font_lh + 2, title_str, ctx.font_small,
+                                  font_lh, 2, item.title_c, TextAlign::CENTER);
         } else {
           const UiFontView compact_sub_font = (r_card_h < dp_px(68)) ? ctx.font_micro : ctx.font_small;
           const std::string fit_t = fit_text_to_width_font(title_str, max_tw, ctx.font_small);
@@ -341,21 +342,11 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
           shadow_print(it, tile_cx, rem_top + (rem_h * 30) / 100, ctx.font_small, item.title_c, TextAlign::CENTER, fit_t.c_str());
           shadow_print(it, tile_cx, rem_top + (rem_h * 76) / 100, compact_sub_font, item.subtitle_c, TextAlign::CENTER, fit_s.c_str());
         }
+        draw_tile_progress_rail(it, r_left + pad_x, rail_y, std::max(20, card_w - 2 * pad_x), rail_h, item);
 
-        if (item.has_rail) {
-          const int rail_w = std::max(20, card_w - 2 * pad_x);
-          fill_round_rect_aa(it, r_left + pad_x, rail_y, rail_w, rail_h,
-                             static_cast<float>(rail_h) * 0.5f, kChromeLightRailTrack);
-          if (item.active && item.rail_pct > 0) {
-            const int fill_w = std::max(rail_h, (rail_w * std::clamp(item.rail_pct, 0, 100)) / 100);
-            fill_round_rect_aa(it, r_left + pad_x, rail_y, fill_w, rail_h,
-                               static_cast<float>(rail_h) * 0.5f, item.accent_c);
-          }
-        }
-
-        if (item.primary_wid != WidgetId::NONE) {
+        if (item.widget_id != WidgetId::NONE) {
           frame_hits().add_rect(r_left, y0, card_w, r_card_h,
-                                item.primary_wid, kHitTap, item.param, card_hit_pad,
+                                item.widget_id, kHitTap, item.param, card_hit_pad,
                                 static_cast<int8_t>(idx), WidgetPart::Primary);
         }
       } else {
@@ -401,38 +392,18 @@ void render_control_tile_grid(Rgb565Surface &it, const UiFrameContext &ctx,
         }
         const int name_right = item.show_chevron ? (chev_x - chev_r - dp_px(4)) : (r_right - pad_x);
         const int name_max_w = std::max(32, name_right - (r_left + pad_x));
-        std::string lines[2];
-        int line_cnt = (txt_avail_h >= 2 * font_lh + 2) ? wrap_text_lines(title_str, name_max_w, ctx.font_small, lines, 2) : 1;
-        if (line_cnt <= 1) {
-          lines[0] = fit_text_to_width_font(title_str, name_max_w, ctx.font_small);
-          line_cnt = 1;
-        }
-        if (line_cnt == 1) {
-          shadow_print(it, r_left + pad_x, txt_cy, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[0].c_str());
-        } else {
-          const int half_step = (font_lh + 2) / 2;
-          shadow_print(it, r_left + pad_x, txt_cy - half_step, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[0].c_str());
-          shadow_print(it, r_left + pad_x, txt_cy + half_step, ctx.font_small, item.title_c, TextAlign::CENTER_LEFT, lines[1].c_str());
-        }
-
-        if (item.has_rail) {
-          const int rail_w = std::max(20, card_w - 2 * pad_x);
-          fill_round_rect_aa(it, r_left + pad_x, rail_y, rail_w, rail_h,
-                             static_cast<float>(rail_h) * 0.5f, kChromeLightRailTrack);
-          if (item.active && item.rail_pct > 0) {
-            const int fill_w = std::max(rail_h, (rail_w * std::clamp(item.rail_pct, 0, 100)) / 100);
-            fill_round_rect_aa(it, r_left + pad_x, rail_y, fill_w, rail_h,
-                               static_cast<float>(rail_h) * 0.5f, item.accent_c);
-          }
-        }
+        draw_wrapped_tile_title(it, r_left + pad_x, txt_cy, name_max_w, txt_avail_h >= 2 * font_lh + 2,
+                                title_str, ctx.font_small, font_lh, 2,
+                                item.title_c, TextAlign::CENTER_LEFT);
+        draw_tile_progress_rail(it, r_left + pad_x, rail_y, std::max(20, card_w - 2 * pad_x), rail_h, item);
 
         const int sub_pad_top = std::min(card_max_pad, std::max(0, (min_s5_h - top_h + 1) / 2));
         const int sub_pad_bot = std::min(card_max_pad, std::max(0, (min_s5_h - bot_h + 1) / 2));
         frame_hits().add_rect(r_left, y0, card_w, top_h,
-                              item.medallion_wid, kHitTap, item.param, sub_pad_top,
+                              item.widget_id, med_flags, item.param, sub_pad_top,
                               static_cast<int8_t>(idx), WidgetPart::Medallion);
         frame_hits().add_rect(r_left, bot_y0, card_w, bot_h,
-                              item.primary_wid, kHitTap, item.param, sub_pad_bot,
+                              item.widget_id, kHitTap, item.param, sub_pad_bot,
                               static_cast<int8_t>(idx), WidgetPart::Primary);
       }
     }

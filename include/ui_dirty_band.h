@@ -137,13 +137,6 @@ struct DirtyYBands {
     }
     return false;
   }
-
-  constexpr bool contains_row(int y) const noexcept {
-    for (uint8_t i = 0U; i < count; ++i) {
-      if (y >= bands[i].y0 && y <= bands[i].y1) return true;
-    }
-    return false;
-  }
 };
 
 struct DirtyBandTracker {

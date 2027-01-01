@@ -177,7 +177,7 @@ struct MediaState {
   float volume = 0.5f;
   bool has_volume = false;
   std::string media_type = "";
-  std::string art_url = "";
+  PsramString art_url = "";
   std::string active_speaker = "";
   std::string speaker_name = "";
   std::string last_speaker = "";
@@ -322,9 +322,6 @@ struct MusicRuntimeState {
   std::string drilldown_parent_mode = "";
   int drilldown_artist_page = 1;
   int drilldown_album_page = 1;
-  std::string active_playback_media_type = "music";
-  std::string active_speaker_entity = "";
-  std::string active_speaker_name = "";
   std::string target_speaker_id = "";
   std::string target_speaker_name = "";
   bool target_speaker_grouped = false;
@@ -462,12 +459,12 @@ struct MusicRuntimeState {
   std::string last_sendspin_artist = "";
   std::string last_sendspin_title = "";
   std::string last_sendspin_album = "";
-  std::string loaded_art_url = "";
-  std::string inflight_art_url = "";
-  std::string loaded_wallpaper_url = "";
-  std::string inflight_wallpaper_url = "";
-  std::string loaded_screensaver_photo_url = "";
-  std::string inflight_screensaver_photo_url = "";
+  PsramString loaded_art_url = "";
+  PsramString inflight_art_url = "";
+  PsramString loaded_wallpaper_url = "";
+  PsramString inflight_wallpaper_url = "";
+  PsramString loaded_screensaver_photo_url = "";
+  PsramString inflight_screensaver_photo_url = "";
   bool screensaver_photo_failed = false;
 
   void sync_carousel_for_view(int vis_slots = 4) noexcept {

@@ -7,7 +7,6 @@
 
 #ifdef USE_ESP32
 
-#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
 #ifdef USE_API
@@ -49,7 +48,7 @@ void LatterRuntime::panel_prepare_power_down_(bool update_lifecycle, bool wait_d
           this->disp_, wait_dcs_sleep ? DispPanelOp::CutOffWait : DispPanelOp::CutOffNoWait, 0.0f);
     }
   }
-  this->light_.turn_off();
+  if (this->light_ != nullptr) this->light_->turn_off().perform();
 }
 
 void LatterRuntime::wake_to_active() noexcept {
@@ -65,13 +64,13 @@ void LatterRuntime::wake_to_active() noexcept {
   if (rth_ms > 0U && prev_user_act_ms != 0U &&
       (monotonic_elapsed_ms(wake_now_ms, prev_user_act_ms) >= rth_ms) &&
       should_return_to_home_on_idle(rs, persisted_prefs(), media_playing_wake, cam_busy_wake)) {
-    ui.navigate_home(wake_now_ms);
+    ui.navigate_root(false, wake_now_ms);
   }
   if (rs.nav.display_power_state != 0 || !this->panel_is_on()) {
     record_screen_wake();
   }
   this->release_screensaver_photo_art();
-  ui.release_screensaver_heavy_buffers();
+  ui.trim_psram(UiPsramTrimOp::ScreensaverHeavyBuffers);
   display_lifecycle().on_wake_active(
       wake_now_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms,
       persisted_prefs().wake_greeting && !persisted_prefs().bedtime_active,
@@ -82,12 +81,12 @@ void LatterRuntime::wake_to_active() noexcept {
 
   // Pixel wake runs BEFORE radio/IMU I2C work in apply_power_policy so Frame #1 lights up immediately.
   this->sync_display_brightness(false);
-  ui.schedule_disp_update();
+  (void)ui.invalidate_band(UiBandTarget::FullNow);
   this->apply_power_policy();
 
   this->sync_audio_hw(kHwHintNone);
   const auto &ms = media_state();
-  const std::string &art_u = ms.art_url;
+  const auto &art_u = ms.art_url;
   if (rs.nav.gui_page == PageId::MUSIC &&
       (!ms.is_local || this->local_album_art_w() == 0) &&
       !art_u.empty() && art_u != rs.music.loaded_art_url) {
@@ -108,7 +107,7 @@ void LatterRuntime::wake_to_active() noexcept {
       emit_music_lyrics_fetch(cur_key, "", wake_now_ms);
     }
   }
-  const std::string &wp_u = area_ctx_state().wallpaper_url;
+  const auto &wp_u = area_ctx_state().wallpaper_url;
   if (!wp_u.empty() && !is_day_night_sky_wallpaper_url(wp_u) &&
       wp_u != rs.music.loaded_wallpaper_url) {
     this->fetch_wallpaper_debounced();
@@ -143,7 +142,7 @@ void LatterRuntime::turn_screen_off() noexcept {
   rs.nav.last_applied_bench_raw_bri = -1;
   rs.nav.ambient_bri_ramp_pending = false;
 
-  ui.mark_dirty_full();
+  (void)ui.invalidate_band(UiBandTarget::DirtyFullOnly);
   this->panel_prepare_power_down_(true, false);
   this->publish_display_state();
 
@@ -152,13 +151,13 @@ void LatterRuntime::turn_screen_off() noexcept {
   }
   video_client().stop();
   evict_calendar_window_store();
-  ui.release_screensaver_heavy_buffers();
+  ui.trim_psram(UiPsramTrimOp::ScreensaverHeavyBuffers);
   const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
   const size_t psram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
   const bool psram_tight = (psram_free < 1024U * 1024U) || (psram_largest < 512U * 1024U);
   if (psram_tight) {
-    ui.evict_heavy_psram_caches();
-    ui.art_canvas_trim_to_one();
+    ui.trim_psram(UiPsramTrimOp::HeavyCaches);
+    ui.trim_psram(UiPsramTrimOp::ArtCanvasTrimToOne);
   }
   const bool keep_remote_art =
       !psram_tight && (rs.nav.gui_page == PageId::MUSIC) &&
@@ -193,7 +192,8 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
       return;
     }
     if (plan.outcome == StandbyOutcome::KeepCurrent) return;
-    if (ui.active_app_keeps_awake() || ui.active_app_needs_audio_path()) {
+    if (ui.query_flag(UiQueryFlag::ActiveAppKeepsAwake) ||
+        ui.query_flag(UiQueryFlag::ActiveAppNeedsAudioPath)) {
       ui.teardown_active_app_for_sleep();
       this->sync_audio_hw(kHwHintNone);
     }
@@ -201,7 +201,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
       intercom_session().stop_call_with_hw(now_ss_ms);
     }
     video_client().stop();
-    ui.release_camera_snapshot_art();
+    ui.trim_psram(UiPsramTrimOp::ReleaseCameraSnapshotArt);
     rs.alert.loaded_camera_url.clear();
     rs.cameras.loaded_snapshot_entity.clear();
     rs.cameras.loaded_snapshot_is_grid = false;
@@ -212,7 +212,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
         now_ss_ms, rs.nav.display_power_state, rs.nav.sleep_start_time, rs.nav.standby_entered_ms,
         manual || sc_ss_override);
     if (this->disp_ != nullptr) sync_display_poller(this->disp_, true);
-    ui.record_ambient_frame_ms(now_ss_ms);
+    ui.ambient_sky_op(UiSkyOp::RecordAmbientFrameMs, now_ss_ms);
     this->apply_power_policy();
   } else {
     if (ss_style != "photo_frame") {
@@ -237,7 +237,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
       this->sync_camera_stream();
     }
   }
-  const bool ss_has_art = ui.has_screensaver_photo_frame_art(
+  const bool ss_has_art = has_screensaver_photo_frame_art(
       this->screensaver_photo_loaded(), this->home_wallpaper_loaded());
   const bool defer_photo_frame =
       (ss_style == "photo_frame") && !ac_ss.screensaver_photo_url.empty() && !ss_has_art;
@@ -250,7 +250,7 @@ void LatterRuntime::enter_screensaver(bool manual, bool refresh_only) noexcept {
     if (ss_style == "photo_frame" && !ac_ss.screensaver_photo_url.empty()) {
       this->fetch_screensaver_photo_now();
     }
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
   }
 }
 
@@ -360,7 +360,7 @@ void LatterRuntime::apply_power_policy() noexcept {
                      : (imu_wom_qualifying(now_p) ? ImuPowerMode::AccelOnly
                                                   : ImuPowerMode::WakeOnMotion);
     } else {
-      const bool need_gyro = ui.active_app_needs_imu_gyro();
+      const bool need_gyro = ui.query_flag(UiQueryFlag::ActiveAppNeedsImuGyro);
       const bool need_accel =
           pw_allowed ||
           (rs.nav.gui_page == PageId::HOME && rs.nav.home_subpage == 0) ||
@@ -395,7 +395,7 @@ void LatterRuntime::apply_power_policy() noexcept {
       (rs.nav.display_power_state == 1) && !eff_ss_style.empty() &&
       (eff_ss_style != "photo_frame") && !ss_cam_active &&
       (((eff_ss_style != "clock_face") && (eff_ss_style != "camera_view")) ||
-       ui.screensaver_clock_needs_anim_tick(now_p));
+       ui.query_flag(UiQueryFlag::ScreensaverClockNeedsAnim, now_p));
   this->ss_anim_on_ = want_ss_anim;
   if (!want_ss_anim && !ss_cam_live && (rs.nav.display_power_state == 1)) {
     ui.sync_disp_poller_for_anim(false);
@@ -407,12 +407,12 @@ void LatterRuntime::apply_power_policy() noexcept {
     this->set_ui_anim_poller(false);
   } else if (rs.alarms.ringing || rs.timers.ringing || rs.alarms.find_my_active ||
              rs.alert.active || sc_silent_alert_p ||
-             ui.active_app_needs_anim(now_p) ||
+             ui.query_flag(UiQueryFlag::ActiveAppNeedsAnim, now_p) ||
              (rs.stopwatch.running &&
               ((rs.nav.gui_page == PageId::TIME && rs.nav.time_subpage == 3) ||
                (rs.nav.gui_page == PageId::TOOLS &&
                 rs.nav.tools_subpage == ToolsSubpage::STOPWATCH))) ||
-             ui.any_dock_or_bounce_anim_active(now_p) || rs.nav.menu_scroll_active) {
+             ui.query_flag(UiQueryFlag::AnyDockOrBounceAnim, now_p) || rs.nav.menu_scroll_active) {
     this->ensure_ui_anim_poller();
   }
 
@@ -433,7 +433,8 @@ void LatterRuntime::apply_power_policy() noexcept {
       imu_wom_qualifying(now_p) || rs.nav.display_power_state != 2 || rs.hw_usb_connected ||
       rs.nav.is_hibernating || rs.nav.is_restarting || rs.nav.ota_in_progress || audio_busy ||
       va_ui_busy || rs.voice.wake_word_verifying || va_running || rs.voice.tts_received ||
-      radio_boost_active(now_p) || ui.active_app_keeps_awake() || rs.alarms.ringing ||
+      radio_boost_active(now_p) || ui.query_flag(UiQueryFlag::ActiveAppKeepsAwake) ||
+      rs.alarms.ringing ||
       rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active || cam_call_active() ||
       cam_listen_active() || !video_client().is_quiesced();
 
@@ -458,14 +459,19 @@ void LatterRuntime::sync_display_brightness(bool preview_skip_publish) noexcept 
   rs.nav.brightness_preview_skip_publish = false;
   const uint32_t now_ms = ::esphome::millis();
   const auto now = this->current_time();
-  const bool art_active = ui_bridge().has_screensaver_photo_frame_art(
+  const bool art_active = has_screensaver_photo_frame_art(
       this->screensaver_photo_loaded(), this->home_wallpaper_loaded());
   const auto plan = evaluate_display_brightness_sync(
       now_ms, now.valid, now.valid ? now.hour : 12, art_active,
       this->panel_is_on(), this->panel_brightness());
 
   if (plan.apply_call) {
-    this->light_.turn_on(plan.target_bri, plan.transition_ms);
+    if (this->light_ != nullptr) {
+      auto call = this->light_->turn_on();
+      call.set_brightness(plan.target_bri);
+      call.set_transition_length(plan.transition_ms);
+      call.perform();
+    }
   } else if (plan.apply_hal_direct) {
     this->apply_panel_brightness_output(plan.target_bri);
   }
@@ -477,7 +483,7 @@ void LatterRuntime::sync_display_brightness(bool preview_skip_publish) noexcept 
 void LatterRuntime::apply_panel_brightness_output(float state) noexcept {
   if (this->disp_ != nullptr && this->disp_panel_op_ != nullptr &&
       this->disp_panel_op_(this->disp_, DispPanelOp::SetBri, state)) {
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
 }
 
@@ -522,21 +528,15 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   (void)video_client().stop_and_wait();
   evict_calendar_window_store();
   va_asset_loader().evict();
-  ui.release_screensaver_heavy_buffers();
-  ui.art_canvas_drop_all();
-  ui.evict_registered_psram_caches();
+  ui.trim_psram(UiPsramTrimOp::ScreensaverHeavyBuffers);
+  ui.trim_psram(UiPsramTrimOp::ArtCanvasDropAll);
+  ui.trim_psram(UiPsramTrimOp::RegisteredCaches);
   this->stop_and_release_all_fetchers(false);
 
   // Audio hibernate preparation
   this->sound_stage_ = SoundStage::Idle;
-  this->va_drain_stage_ = VaDrainStage::Idle;
-  this->va_pause_stage_ = VaPauseStage::Idle;
-  this->va_lifecycle_stage_ = VaLifecycleStage::Idle;
-  this->resume_music_wait_drain_ = false;
-  this->va_restore_stage_ = VaRestoreStage::Idle;
-  this->ann_pre_boost_mute_ = false;
+  this->cancel_va_subflows_();
   this->va_restore_pending_ = false;
-  this->resume_music_active_ = false;
   this->stop_mww();
   this->abort_va();
   this->stop_doorbell_audio_blocking_(300U);
@@ -544,15 +544,14 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   (void)handle_device_cmd_dismiss_ringing(::esphome::millis());
   audio_arbitrator().clear_dma_drain_mute();
   cancel_va_session_state(true);
-  this->media_players_[static_cast<size_t>(MediaPlayerSlot::Sound)].command(kMpCmdStop, false);
-  auto &mp = this->media_players_[static_cast<size_t>(MediaPlayerSlot::Local)];
-  mp.command(kMpCmdStop, true);
-  mp.command(kMpCmdPause, false);
+  this->mp_cmd_(MediaPlayerSlot::Sound, kMpCmdStop, false);
+  this->mp_cmd_(MediaPlayerSlot::Local, kMpCmdStop, true);
+  this->mp_cmd_(MediaPlayerSlot::Local, kMpCmdPause, false);
   this->sync_audio_hw(kHwHintForceMute);
 
   this->sync_display_brightness(false);
   if (countdown_sec > 0) {
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
   } else if (this->disp_ != nullptr) {
     this->disp_->update();
   }
@@ -567,15 +566,6 @@ void LatterRuntime::start_instant_hibernation(HibernateReason reason) noexcept {
   this->power_stage_dur_ms_ = 1000U;
 #else
   (void)reason;
-#endif
-}
-
-void LatterRuntime::start_hibernation_countdown() noexcept {
-#if LATTER_HAS_BATTERY
-  this->prepare_hibernation_teardown_(5);
-  this->power_stage_ = PowerStage::HibCountdown;
-  this->power_stage_ms_ = ::esphome::millis();
-  this->power_stage_dur_ms_ = 1000U;
 #endif
 }
 
@@ -620,12 +610,12 @@ void LatterRuntime::enter_hardware_hibernate_() noexcept {
 }
 
 void LatterRuntime::restart_device() noexcept {
-  runtime_state().nav.is_restarting = true;
-  this->stop_doorbell_audio_blocking_(150U);
-  video_client().stop();
   flush_persisted_prefs_if_dirty();
   save_hibernate_snapshot();
   (void)hal::hal_rtc().sync_from_system_clock();
+  runtime_state().nav.is_restarting = true;
+  this->stop_doorbell_audio_blocking_(150U);
+  video_client().stop();
   this->apply_power_policy();
   this->panel_prepare_power_down_(false, true);
   hal_touch_prepare_for_restart();
@@ -645,12 +635,8 @@ void LatterRuntime::factory_reset_device() noexcept {
   this->power_stage_ms_ = ::esphome::millis();
 }
 
-void LatterRuntime::check_firmware_update() noexcept { this->fw_upd_.check(); }
-
-void LatterRuntime::trigger_firmware_update() noexcept {
-  this->fw_upd_.perform();
-  runtime_state().nav.system_menu_mode = 5;
-  ui_bridge().schedule_disp_update();
+void LatterRuntime::check_firmware_update() noexcept {
+  if (this->fw_upd_ != nullptr) this->fw_upd_->check();
 }
 
 void LatterRuntime::set_ble_profile_logging(bool enabled) noexcept {
@@ -744,7 +730,7 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     pwr_key_wake_consumed() = false;
     if (rs.nav.ota_in_progress || rs.nav.is_hibernating || rs.alarms.ringing ||
         rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active ||
-        ui.is_pin_pad_open() || shortcut_confirm_state().open) {
+        ui.query_flag(UiQueryFlag::PinPadOpen) || shortcut_confirm_state().open) {
       return;
     }
     if (rs.voice.active || !rs.voice.status_text.empty()) {
@@ -757,8 +743,8 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     rs.nav.open_quick_actions();
     ui.set_last_touch_ms((now_c != 0U) ? now_c : 1U);
     display_lifecycle().note_activity(now_c);
-    ui.mark_dirty_full();
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
     return;
   }
 
@@ -766,7 +752,7 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     const auto now = this->current_time();
     timer_alarm_controller().snooze_active_alarm(now.valid, now.valid ? now.epoch : 0U, now_c);
     this->stop_alarm_sound();
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
     display_lifecycle().note_activity(now_c);
     return;
   }
@@ -779,7 +765,7 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     (void)handle_device_cmd_dismiss_ringing(now_c);
     this->stop_alarm_sound();
     this->sync_display_brightness(false);
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
     display_lifecycle().note_activity(now_c);
     return;
   }
@@ -796,8 +782,8 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
     rs.nav.clear_quick_actions();
     ui.set_last_touch_ms((now_c != 0U) ? now_c : 1U);
     display_lifecycle().note_activity(now_c);
-    ui.mark_dirty_full();
-    ui.schedule_disp_update();
+    (void)ui.invalidate_band(UiBandTarget::DirtyFullOnly);
+    (void)ui.invalidate_band(UiBandTarget::FullNow);
     return;
   }
   if (ui.on_hardware_button(HardwareButtonKind::CrownShort, now_c)) {
@@ -808,8 +794,9 @@ void LatterRuntime::handle_crown_button_press_(bool is_long, uint32_t now_c) noe
 
 void LatterRuntime::on_usb_power_changed(bool vbus, uint32_t now_ms) noexcept {
   auto &s = runtime_state();
-  const auto &usb = this->batt_bs_[0];
-  if (!usb.has_state() || usb.state() != vbus) usb.publish(vbus);
+  if (auto *usb = this->batt_bs_[0]; usb != nullptr && (!usb->has_state() || usb->state != vbus)) {
+    usb->publish_state(vbus);
+  }
   if (s.nav.display_power_state == 0) {
     display_lifecycle().note_activity(now_ms);
   }
@@ -847,11 +834,13 @@ void LatterRuntime::on_usb_power_changed(bool vbus, uint32_t now_ms) noexcept {
 
 void LatterRuntime::on_battery_status_updated(bool charging, const char *charge_state_text,
                                               uint32_t now_ms) noexcept {
-  const auto &chg = this->batt_bs_[1];
-  if (!chg.has_state() || chg.state() != charging) chg.publish(charging);
+  if (auto *chg = this->batt_bs_[1];
+      chg != nullptr && (!chg->has_state() || chg->state != charging)) {
+    chg->publish_state(charging);
+  }
   if (charge_state_text != nullptr && std::strcmp(charge_state_text, this->last_chg_text_) != 0) {
     std::snprintf(this->last_chg_text_, sizeof(this->last_chg_text_), "%s", charge_state_text);
-    this->batt_chg_text_.publish(charge_state_text);
+    if (this->batt_chg_text_ != nullptr) this->batt_chg_text_->publish_state(charge_state_text);
   }
   auto &s = runtime_state();
   auto &bm = battery_model();
@@ -863,9 +852,9 @@ void LatterRuntime::on_battery_status_updated(bool charging, const char *charge_
     std::snprintf(msg, sizeof(msg), "%.0f%% left. Charge soon.", bm.soc_display);
     trigger_alert_banner("Battery Low", msg, "warning", 10, "", 0, now_ms, false, s.alert);
     s.alert.loaded_camera_url.clear();
-    ui_bridge().release_camera_snapshot_art();
+    ui_bridge().trim_psram(UiPsramTrimOp::ReleaseCameraSnapshotArt);
     display_lifecycle().note_activity(now_ms);
-    ui_bridge().schedule_disp_update();
+    (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
   }
 }
 
@@ -876,10 +865,11 @@ void LatterRuntime::on_battery_sample_updated(bool cutoff, uint32_t /*now_ms*/) 
   if (bm.vraw_mv > 0) {
     const float volts = static_cast<float>(bm.vraw_mv) / 1000.0f;
     s.hw_batt_voltage = volts;
-    this->batt_fs_[1].publish(volts);
+    if (this->batt_fs_[1] != nullptr) this->batt_fs_[1]->publish_state(volts);
   }
-  const auto &bl = this->batt_bs_[2];
-  if (!bl.has_state() || bl.state() != bm.low) bl.publish(bm.low);
+  if (auto *bl = this->batt_bs_[2]; bl != nullptr && (!bl->has_state() || bl->state != bm.low)) {
+    bl->publish_state(bm.low);
+  }
   if (bm.low && !this->low_batt_logged_) {
     ESP_LOGW("PROF", "[PROF:POWER] trig=LOW_BATT vraw=%dmV vrest=%dmV soc=%.0f%%", bm.vraw_mv,
              bm.vrest_mv, bm.soc_display);
@@ -895,16 +885,14 @@ void LatterRuntime::on_battery_sample_updated(bool cutoff, uint32_t /*now_ms*/) 
 
 void LatterRuntime::update_battery_level_sensor() noexcept {
   const auto &bm = battery_model();
-  const auto &bl = this->batt_fs_[0];
+  auto *bl = this->batt_fs_[0];
   if (!std::isnan(bm.soc_display)) {
     const float lvl = std::round(bm.soc_display);
     runtime_state().hw_batt_level = lvl;
-    bl.publish(lvl);
+    if (bl != nullptr) bl->publish_state(lvl);
   } else {
     runtime_state().hw_batt_level = NAN;
-    if (bl.has_state() && !std::isnan(bl.state())) {
-      bl.publish(NAN);
-    }
+    if (bl != nullptr && bl->has_state() && !std::isnan(bl->state)) bl->publish_state(NAN);
   }
 }
 
@@ -934,7 +922,7 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->power_stage_ms_ = now_ms;
       if (rs.nav.hibernate_countdown_val > 1) {
         rs.nav.hibernate_countdown_val--;
-        ui_bridge().schedule_disp_update();
+        (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
         return;
       }
       rs.nav.hibernate_countdown_val = 0;
@@ -947,8 +935,8 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->power_stage_ms_ = now_ms;
       return;
     case PowerStage::HibWaitPwrKeyRelease: {
-      if (this->batt_bs_[3].state() &&
-          (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 3000U)) {
+      const bool pwr_held = (this->batt_bs_[3] != nullptr) && this->batt_bs_[3]->state;
+      if (pwr_held && (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 3000U)) {
         return;
       }
       rs.nav.is_hibernating = true;
@@ -992,18 +980,18 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
     case PowerStage::HibPostDisconnectDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 200U) return;
       this->power_stage_ = PowerStage::Idle;
-      this->safe_mode_.run();
+      if (this->safe_mode_ != nullptr) this->safe_mode_->mark_successful();
       this->enter_hardware_hibernate_();
       return;
     case PowerStage::RestartDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
-      this->btn_restart_.run();
+      if (this->btn_restart_ != nullptr) this->btn_restart_->press();
       return;
     case PowerStage::FactoryResetDelay:
       if (monotonic_elapsed_ms(now_ms, this->power_stage_ms_) < 20U) return;
       this->power_stage_ = PowerStage::Idle;
-      this->btn_factory_reset_.run();
+      if (this->btn_factory_reset_ != nullptr) this->btn_factory_reset_->press();
       return;
   }
 }

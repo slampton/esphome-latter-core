@@ -10,14 +10,6 @@ bool ends_with(std::string_view sv, std::string_view suffix) noexcept {
   return sv.size() >= suffix.size() && sv.substr(sv.size() - suffix.size()) == suffix;
 }
 
-size_t count_nonzero_pixels(const std::vector<uint16_t> &px) noexcept {
-  size_t cnt = 0;
-  for (uint16_t v : px) {
-    if (v != 0U) ++cnt;
-  }
-  return cnt;
-}
-
 void test_icon_provider_contract_and_state_resolver() {
   using namespace latter_ui;
   using namespace latter_core;
@@ -65,13 +57,13 @@ void test_icon_provider_contract_and_state_resolver() {
   const MdiSpanListView sv_rebuilt = get_mdi_raster_spans("mdi:weather-sunny", 36);
   LATTER_CHECK(sv_rebuilt.spans != nullptr && sv_rebuilt.count == sv_miss.count);
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     const int saved_endian = active_frame_endian_mode();
     for (int mode : {1, 2, 3, 4}) {
       fix.surf = bind_host_surface(fix.pixels.data(), SCREEN_W, SCREEN_H, mode);
       fix.fill(0U);
       render_mdi_icon(fix.surf, "mdi:weather-sunny", SCREEN_CX, SCREEN_CY, 36, UiColor{255, 220, 100}, true);
-      LATTER_CHECK(count_nonzero_pixels(fix.pixels) > 20U);
+      LATTER_CHECK(fix.count_nonzero() > 20U);
       const std::vector<uint16_t> first_draw = fix.pixels;
       fix.fill(0U);
       render_mdi_icon(fix.surf, "mdi:weather-sunny", SCREEN_CX, SCREEN_CY, 36, UiColor{255, 220, 100}, true);
@@ -82,34 +74,35 @@ void test_icon_provider_contract_and_state_resolver() {
 
   // Item 2: resolve_state_mdi_slug() across all states and edge cases
   char buf[96]{};
-
-  // state == 1 (on/active): upgrades "-outline" -> solid base when pair exists
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb-outline", 1, buf, sizeof(buf)) == "mdi:lightbulb");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:shield-home-outline", 1, buf, sizeof(buf)) == "mdi:shield-home");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", 1, buf, sizeof(buf)) == "mdi:lightbulb");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:fan", 1, buf, sizeof(buf)) == "mdi:fan");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:nonexistent-outline", 1, buf, sizeof(buf)) == "mdi:nonexistent-outline");
-
-  // state == 0 (off/inactive): downgrades solid -> "-outline" when pair exists
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", 0, buf, sizeof(buf)) == "mdi:lightbulb-outline");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:shield-home", 0, buf, sizeof(buf)) == "mdi:shield-home-outline");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb-outline", 0, buf, sizeof(buf)) == "mdi:lightbulb-outline");
-  // No outline pair for mdi:fan -> preserved unchanged
   LATTER_CHECK(!has_mdi_icon("mdi:fan-outline"));
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:fan", 0, buf, sizeof(buf)) == "mdi:fan");
-  // Buffer safety: nullptr or undersized capacity falls back cleanly to original slug
   LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", 0, nullptr, 0U) == "mdi:lightbulb");
   LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", 0, buf, 10U) == "mdi:lightbulb");
 
-  // state == -1 (stateless/route) and state == 2 (unavailable): unchanged
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", -1, buf, sizeof(buf)) == "mdi:lightbulb");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb-outline", -1, buf, sizeof(buf)) == "mdi:lightbulb-outline");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb", 2, buf, sizeof(buf)) == "mdi:lightbulb");
-  LATTER_CHECK(resolve_state_mdi_slug("mdi:lightbulb-outline", 2, buf, sizeof(buf)) == "mdi:lightbulb-outline");
-
-  // Empty slug
-  LATTER_CHECK(resolve_state_mdi_slug("", 0, buf, sizeof(buf)).empty());
-  LATTER_CHECK(resolve_state_mdi_slug("", 1, buf, sizeof(buf)).empty());
+  struct StateSlugCase {
+    const char *in;
+    int8_t state;
+    const char *exp;
+  };
+  static constexpr StateSlugCase kSlugCases[] = {
+      {"mdi:lightbulb-outline",   1,  "mdi:lightbulb"},
+      {"mdi:shield-home-outline", 1,  "mdi:shield-home"},
+      {"mdi:lightbulb",           1,  "mdi:lightbulb"},
+      {"mdi:fan",                 1,  "mdi:fan"},
+      {"mdi:nonexistent-outline", 1,  "mdi:nonexistent-outline"},
+      {"mdi:lightbulb",           0,  "mdi:lightbulb-outline"},
+      {"mdi:shield-home",         0,  "mdi:shield-home-outline"},
+      {"mdi:lightbulb-outline",   0,  "mdi:lightbulb-outline"},
+      {"mdi:fan",                 0,  "mdi:fan"},
+      {"mdi:lightbulb",          -1,  "mdi:lightbulb"},
+      {"mdi:lightbulb-outline",  -1,  "mdi:lightbulb-outline"},
+      {"mdi:lightbulb",           2,  "mdi:lightbulb"},
+      {"mdi:lightbulb-outline",   2,  "mdi:lightbulb-outline"},
+      {"",                        0,  ""},
+      {"",                        1,  ""},
+  };
+  for (const auto &c : kSlugCases) {
+    LATTER_CHECK(resolve_state_mdi_slug(c.in, c.state, buf, sizeof(buf)) == c.exp);
+  }
 }
 
 void test_all_builtin_route_icons_solid() {
@@ -120,43 +113,44 @@ void test_all_builtin_route_icons_solid() {
   size_t route_count = 0;
   for (const auto &spec : kShortcutRoutes) {
     const std::string_view slug(ui::route_icon_slug(spec.id));
-    LATTER_CHECK(!slug.empty());
-    LATTER_CHECK(has_mdi_icon(slug));
-    LATTER_CHECK(!ends_with(slug, "-outline"));
+    LATTER_CHECK(!slug.empty() && has_mdi_icon(slug) && !ends_with(slug, "-outline"));
     ++route_count;
   }
   LATTER_CHECK(route_count >= 63U);
-  {
-    const std::string_view settings_slug(ui::route_icon_slug(RouteId::SETTINGS_ROOT));
-    LATTER_CHECK(settings_slug == "mdi:cog");
-    LATTER_CHECK(has_mdi_icon(settings_slug));
-  }
 
   // Verify exact Studio ROUTE_PREVIEW_ICONS 1:1 solid parity for all unified routes.
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::MUSIC_LIBRARY)) == "mdi:music-box");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::MUSIC_INFO)) == "mdi:information");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::CAMERAS_GRID)) == "mdi:view-grid");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_TIME)) == "mdi:clock");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_CLOCK)) == "mdi:clock");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TIME_CLOCK)) == "mdi:clock");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TIME_STOPWATCH)) == "mdi:timer");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::TOOLS_STOPWATCH)) == "mdi:timer");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::APP_TOOLS)) == "mdi:view-grid");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_DISPLAY)) == "mdi:brightness-6");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_INTERFACE)) == "mdi:apps");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_AUDIO)) == "mdi:volume-high");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_POWER)) == "mdi:power-sleep");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_PRESENCE)) == "mdi:bluetooth-connect");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_SYSTEM)) == "mdi:cog");
-  LATTER_CHECK(std::string_view(ui::route_icon_slug(RouteId::SETTINGS_INFO)) == "mdi:information");
+  struct RouteSlugCase {
+    RouteId id;
+    const char *slug;
+  };
+  static constexpr RouteSlugCase kRouteSlugs[] = {
+      {RouteId::SETTINGS_ROOT,      "mdi:cog"},
+      {RouteId::MUSIC_LIBRARY,      "mdi:music-box"},
+      {RouteId::MUSIC_INFO,         "mdi:information"},
+      {RouteId::CAMERAS_GRID,       "mdi:view-grid"},
+      {RouteId::APP_TIME,           "mdi:clock"},
+      {RouteId::APP_CLOCK,          "mdi:clock"},
+      {RouteId::TIME_CLOCK,         "mdi:clock"},
+      {RouteId::TIME_STOPWATCH,     "mdi:timer"},
+      {RouteId::TOOLS_STOPWATCH,    "mdi:timer"},
+      {RouteId::APP_TOOLS,          "mdi:view-grid"},
+      {RouteId::SETTINGS_DISPLAY,   "mdi:brightness-6"},
+      {RouteId::SETTINGS_INTERFACE, "mdi:apps"},
+      {RouteId::SETTINGS_AUDIO,     "mdi:volume-high"},
+      {RouteId::SETTINGS_POWER,     "mdi:power-sleep"},
+      {RouteId::SETTINGS_PRESENCE,  "mdi:bluetooth-connect"},
+      {RouteId::SETTINGS_SYSTEM,    "mdi:cog"},
+      {RouteId::SETTINGS_INFO,      "mdi:information"},
+  };
+  for (const auto &c : kRouteSlugs) {
+    const std::string_view slug(ui::route_icon_slug(c.id));
+    LATTER_CHECK(slug == c.slug && has_mdi_icon(slug));
+  }
 
-  // Verify solid fallback icons exist in the baked catalog.
-  LATTER_CHECK(has_mdi_icon("mdi:map-marker"));
-  LATTER_CHECK(has_mdi_icon("mdi:compass"));
-  LATTER_CHECK(has_mdi_icon("mdi:clock"));
-  LATTER_CHECK(has_mdi_icon("mdi:timer"));
-  LATTER_CHECK(has_mdi_icon("mdi:cog"));
-  LATTER_CHECK(has_mdi_icon("mdi:skip-next-circle"));
+  for (const char *fb : {"mdi:map-marker", "mdi:compass", "mdi:clock",
+                         "mdi:timer", "mdi:cog", "mdi:skip-next-circle"}) {
+    LATTER_CHECK(has_mdi_icon(fb));
+  }
 }
 
 void test_shortcut_record_parsing_and_ui_sig() {
@@ -330,49 +324,25 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
 
-  // 1. Verify resolve_state_mdi_slug("mdi:lightbulb", 1 vs 0) renders distinct solid vs outline glyphs
-  {
+  // 1-2. Verify resolve_state_mdi_slug(slug, 1 vs 0) renders distinct solid vs outline glyphs
+  auto check_solid_vs_outline = [&](const char *slug, UiColor col) {
     char slug_buf[64]{};
     fix.fill(0U);
-    render_mdi_icon(
-        fix.surf, resolve_state_mdi_slug("mdi:lightbulb", 1, slug_buf, sizeof(slug_buf)),
-        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_gold, false);
+    render_mdi_icon(fix.surf, resolve_state_mdi_slug(slug, 1, slug_buf, sizeof(slug_buf)),
+                    fix.ctx.cx, fix.ctx.cy, 40, col, false);
     const std::vector<uint16_t> px_on = fix.pixels;
-    const size_t cnt_on = count_nonzero_pixels(px_on);
+    const size_t cnt_on = fix.count_nonzero();
 
     fix.fill(0U);
-    render_mdi_icon(
-        fix.surf, resolve_state_mdi_slug("mdi:lightbulb", 0, slug_buf, sizeof(slug_buf)),
-        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_gold, false);
-    const size_t cnt_off = count_nonzero_pixels(fix.pixels);
-
-    LATTER_CHECK(cnt_on > 0U && cnt_off > 0U);
-    LATTER_CHECK(px_on != fix.pixels);
-    LATTER_CHECK(cnt_on > cnt_off);  // Solid silhouette fills more pixels than outline
-  }
-
-  // 2. Verify resolve_state_mdi_slug("mdi:shield-home", 1 vs 0) renders distinct solid vs outline glyphs
-  {
-    char slug_buf[64]{};
-    fix.fill(0U);
-    render_mdi_icon(
-        fix.surf, resolve_state_mdi_slug("mdi:shield-home", 1, slug_buf, sizeof(slug_buf)),
-        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_red, false);
-    const std::vector<uint16_t> px_armed = fix.pixels;
-    const size_t cnt_armed = count_nonzero_pixels(px_armed);
-
-    fix.fill(0U);
-    render_mdi_icon(
-        fix.surf, resolve_state_mdi_slug("mdi:shield-home", 0, slug_buf, sizeof(slug_buf)),
-        fix.ctx.cx, fix.ctx.cy, 40, fix.ctx.col_red, false);
-    const size_t cnt_disarmed = count_nonzero_pixels(fix.pixels);
-
-    LATTER_CHECK(cnt_armed > 0U && cnt_disarmed > 0U);
-    LATTER_CHECK(px_armed != fix.pixels);
-    LATTER_CHECK(cnt_armed > cnt_disarmed);
-  }
+    render_mdi_icon(fix.surf, resolve_state_mdi_slug(slug, 0, slug_buf, sizeof(slug_buf)),
+                    fix.ctx.cx, fix.ctx.cy, 40, col, false);
+    const size_t cnt_off = fix.count_nonzero();
+    LATTER_CHECK(cnt_on > 0U && cnt_off > 0U && px_on != fix.pixels && cnt_on > cnt_off);
+  };
+  check_solid_vs_outline("mdi:lightbulb", fix.ctx.col_gold);
+  check_solid_vs_outline("mdi:shield-home", fix.ctx.col_red);
 
   // 3. Render Home Dock across all 5 geometries with GLASS, INVERTED, accents, and On/Off state feedback
   {
@@ -389,21 +359,20 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     sc.dock_configured = true;
     sc.live_received = true;
 
-    ShortcutItem d0{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})", d0));
-    ShortcutItem d1{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"gold"})", d1));
-    ShortcutItem d2{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb-outline","s":1,"bs":"inverted","ac":"primary"})", d2));
-    ShortcutItem d3{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"script.sos","a":"turn_on","l":"Alert","i":"mdi:bell-ring","cf":1,"s":0,"bs":"inverted","ac":"red"})", d3));
-    ShortcutItem d4{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.porch","a":"toggle","l":"Porch","i":"mdi:lightbulb","s":2,"bs":"inverted","ac":"green"})", d4));
-    ShortcutItem d5{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:weather","l":"Weather","bs":"glass","ac":"default"})", d5));
-    ShortcutItem d6{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"default"})", d6));
-    sc.dock_items = {d0, d1, d2, d3, d4, d5, d6};
+    const char *const kDockRecs[7] = {
+        R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})",
+        R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"gold"})",
+        R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb-outline","s":1,"bs":"inverted","ac":"primary"})",
+        R"({"k":"entity","t":"script.sos","a":"turn_on","l":"Alert","i":"mdi:bell-ring","cf":1,"s":0,"bs":"inverted","ac":"red"})",
+        R"({"k":"entity","t":"light.porch","a":"toggle","l":"Porch","i":"mdi:lightbulb","s":2,"bs":"inverted","ac":"green"})",
+        R"({"k":"route","t":"app:weather","l":"Weather","bs":"glass","ac":"default"})",
+        R"({"k":"route","t":"app:tools","l":"Tools","bs":"glass","ac":"default"})",
+    };
+    for (const char *rec : kDockRecs) {
+      ShortcutItem item{};
+      LATTER_CHECK(parse_shortcut_record(rec, item));
+      sc.dock_items.push_back(std::move(item));
+    }
 
     fix.ctx.home_weather_bg = false;
     fix.ctx.home_wake_greeting = false;
@@ -413,9 +382,9 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     frame_hits().clear();
     render_home_page(fix.surf, fix.ctx);
     const std::vector<uint16_t> home_inv_px = fix.pixels;
-    LATTER_CHECK(count_nonzero_pixels(home_inv_px) > 100U);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::DOCK_SLOT_BASE + 0) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::DOCK_SLOT_BASE + 3) != nullptr);
+    LATTER_CHECK(fix.count_nonzero() > 100U);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::DOCK_SLOT, 0) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::DOCK_SLOT, 3) != nullptr);
 
     // Frame B: flip dock slot 2 from INVERTED to GLASS (state=1) -> pixels must differ
     sc.dock_items[2].badge_style = ShortcutBadgeStyle::GLASS;
@@ -444,7 +413,7 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     fix.fill(0U);
     frame_hits().clear();
     render_home_page(fix.surf, fix.ctx);
-    LATTER_CHECK(count_nonzero_pixels(fix.pixels) > 100U);
+    LATTER_CHECK(fix.count_nonzero() > 100U);
   }
 
   // 4. Render Pinned 2x3 Grid across all 5 geometries with GLASS, INVERTED, accents, and On/Off state
@@ -475,7 +444,7 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     frame_hits().clear();
     render_pinned_page(fix.surf, fix.ctx);
     const std::vector<uint16_t> pin_inv_px = fix.pixels;
-    LATTER_CHECK(count_nonzero_pixels(pin_inv_px) > 200U);
+    LATTER_CHECK(fix.count_nonzero() > 200U);
     // Interactive slots on page 0 (capped by per_pg = 4 on 2x2 mini-round, 5 on >= 2x3); slot 5 is unavailable.
     const int per_pg = tile_grid_cols_for(SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
                                           LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0) *
@@ -483,9 +452,9 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
                                           LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
     const uint16_t exp_interactive = static_cast<uint16_t>(std::min(5, per_pg));
     for (uint16_t s = 0; s < exp_interactive; ++s) {
-      LATTER_CHECK(frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::PINNED_CARD_BASE + s)) != nullptr);
+      LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, static_cast<int8_t>(s)) != nullptr);
     }
-    LATTER_CHECK(frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::PINNED_CARD_BASE + 5)) == nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 5) == nullptr);
 
     // Switch all tiles to GLASS/DEFAULT and verify visual output changes
     for (auto &it : sc.pinned_items) {
@@ -533,14 +502,14 @@ void test_outline_solid_helpers_and_5geom_shortcut_rendering() {
     fix.fill(0U);
     frame_hits().clear();
     render_home_hub_page(fix.surf, fix.ctx);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 0) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PILL_DECK_BTN, 0) != nullptr);
     const std::vector<uint16_t> hub_armed = fix.pixels;
 
     hh.alarms[0].state = "disarmed";
     fix.fill(0U);
     frame_hits().clear();
     render_home_hub_page(fix.surf, fix.ctx);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::ALARM_MODE_BASE + 1) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PILL_DECK_BTN, 0) != nullptr);
     LATTER_CHECK(fix.pixels != hub_armed);
   }
 
@@ -553,7 +522,7 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   using namespace latter_ui;
   using namespace latter_core;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   const uint8_t saved_gs = persisted_prefs().glass_style;
 
   reset_runtime_state();
@@ -570,30 +539,21 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
   sc.dock_configured = true;
   sc.live_received = true;
 
-  ShortcutItem d0{};
-  LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})", d0));
-  ShortcutItem d1{};
-  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":1,"bs":"glass","ac":"default"})", d1));
-  ShortcutItem d2{};
-  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"primary"})", d2));
-  ShortcutItem d3{};
-  LATTER_CHECK(parse_shortcut_record(R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":-1,"bs":"glass","ac":"default"})", d3));
-  sc.dock_items = {d0, d1, d2, d3};
+  const char *const kGlassDockRecs[4] = {
+      R"({"k":"route","t":"app:music","l":"Music","bs":"glass","ac":"default"})",
+      R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":1,"bs":"glass","ac":"default"})",
+      R"({"k":"entity","t":"light.desk","a":"toggle","l":"Desk","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"primary"})",
+      R"({"k":"entity","t":"automation.bear","a":"trigger","l":"Bear","i":"mdi:teddy-bear","cf":1,"s":-1,"bs":"glass","ac":"default"})",
+  };
+  for (const char *rec : kGlassDockRecs) {
+    ShortcutItem it{};
+    LATTER_CHECK(parse_shortcut_record(rec, it));
+    sc.dock_items.push_back(std::move(it));
+  }
 
   fix.ctx.home_weather_bg = false;
   fix.ctx.home_wake_greeting = false;
 
-  auto decode_px = [](uint16_t hw) -> UiColor {
-    const uint16_t p = decode_hw_rgb565_raw(hw);
-    const uint8_t r5 = static_cast<uint8_t>((p >> 11) & 0x1FU);
-    const uint8_t g6 = static_cast<uint8_t>((p >> 5) & 0x3FU);
-    const uint8_t b5 = static_cast<uint8_t>(p & 0x1FU);
-    return UiColor{
-        static_cast<uint8_t>((r5 << 3) | (r5 >> 2)),
-        static_cast<uint8_t>((g6 << 2) | (g6 >> 4)),
-        static_cast<uint8_t>((b5 << 3) | (b5 >> 2)),
-    };
-  };
   auto avg_luma = [](UiColor c) -> int {
     return (static_cast<int>(c.r) + static_cast<int>(c.g) + static_cast<int>(c.b)) / 3;
   };
@@ -607,7 +567,7 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
     const int r = layout().dock_r;
     const int off = std::max(6, r - 3);
     for (int i = 0; i < 4; ++i) {
-      const HitRegion *hit = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::DOCK_SLOT_BASE + i));
+      const HitRegion *hit = frame_hits().find_by_slot_part(WidgetId::DOCK_SLOT, static_cast<int8_t>(i));
       LATTER_CHECK(hit != nullptr);
       // Average a 4x4 Bayer tile inside the clear glass margin (outside icon, inside rim)
       // so non-mod-4 dock strides do not alias single-pixel Bayer dither phase.
@@ -616,7 +576,7 @@ void test_home_dock_custom_shortcut_adaptive_glass() {
         const int sy = std::clamp(hit->cy() + dy, 0, SCREEN_H - 1);
         for (int dx = 0; dx < 4; ++dx) {
           const int sx = std::clamp(hit->cx() - off + dx, 0, SCREEN_W - 1);
-          sum_luma += avg_luma(decode_px(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + sx]));
+          sum_luma += avg_luma(decode_rgb888(fix.pixels[static_cast<size_t>(sy) * SCREEN_W + sx]));
         }
       }
       out_luma[i] = (sum_luma + 8) / 16;
@@ -703,10 +663,9 @@ void test_dynamic_mdi_cache_and_icon_pack_protocol() {
   LATTER_CHECK(has_mdi_icon("mdi:abacus"));
   LATTER_CHECK(!has_core_mdi_icon("mdi:abacus"));
   {
-    HostSurfaceFixture fix{};
-    fix.fill(0U);
+    auto &fix = shared_ui_fixture();
     render_mdi_icon(fix.surf, "mdi:abacus", SCREEN_CX, SCREEN_CY, 36, UiColor{255, 255, 255}, true);
-    LATTER_CHECK(count_nonzero_pixels(fix.pixels) > 100U);
+    LATTER_CHECK(fix.count_nonzero() > 100U);
   }
 
   // Idempotent re-install of identical bytecode succeeds cleanly without duplicating slots

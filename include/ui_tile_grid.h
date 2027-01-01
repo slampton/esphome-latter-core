@@ -147,7 +147,7 @@ struct TileGridEntry {
 
 struct TileGridPageSpec {
   int page_id{0};
-  uint16_t card_widget_base{WidgetId::NONE};
+  uint16_t card_widget_id{WidgetId::TILE_GRID_CARD};
   int cur_page{0};
   int total_pages{1};
   const char *page_title_upper{""};

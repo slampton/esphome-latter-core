@@ -38,29 +38,86 @@ bool is_curtain_entity(std::string_view name, std::string_view id_str) noexcept 
          contains_icase_sv(name, "sheer") || contains_icase_sv(id_str, "sheer");
 }
 
+struct AreaCategoryMeta {
+  std::string_view key;
+  const char *tile_label;
+  const char *header_title;
+  const char *mdi_slug;
+  const char *mdi_fallback;
+};
+
+constexpr AreaCategoryMeta kAreaCategories[8] = {
+    {"pinned", "Pinned", "PINNED", "mdi:pin", nullptr},
+    {"scene", "Scenes", "SCENES", "mdi:creation", "mdi:star-four-points"},
+    {"light", "Lights", "LIGHTS", "mdi:lightbulb-outline", "mdi:lightbulb"},
+    {"cover", "Blinds", "BLINDS", "mdi:blinds-open", "mdi:blinds-horizontal"},
+    {"fan", "Fans", "FANS", "mdi:fan", nullptr},
+    {"switch", "Switches", "SWITCHES", "mdi:toggle-switch", nullptr},
+    {"climate", "Climate", "CLIMATE", "mdi:thermometer", nullptr},
+    {"media", "Media", "MEDIA", "mdi:television-speaker", "mdi:speaker"},
+};
+
+const AreaCategoryMeta *find_area_category_meta(std::string_view cat) noexcept {
+  for (const auto &m : kAreaCategories) {
+    if (m.key == cat) return &m;
+  }
+  return nullptr;
+}
+
 const char *area_more_tile_label(const std::string &cat) noexcept {
-  if (cat == "pinned") return "Pinned";
-  if (cat == "scene") return "Scenes";
-  if (cat == "light") return "Lights";
-  if (cat == "cover") return "Blinds";
-  if (cat == "fan") return "Fans";
-  if (cat == "switch") return "Switches";
-  if (cat == "climate") return "Climate";
-  if (cat == "media") return "Media";
-  return "Pinned";
+  const auto *m = find_area_category_meta(cat);
+  return (m != nullptr) ? m->tile_label : "Pinned";
 }
 
 const char *area_header_title(const std::string &cat) noexcept {
-  if (cat == "pinned") return "PINNED";
-  if (cat == "scene") return "SCENES";
-  if (cat == "light") return "LIGHTS";
-  if (cat == "cover") return "BLINDS";
-  if (cat == "fan") return "FANS";
-  if (cat == "switch") return "SWITCHES";
-  if (cat == "climate") return "CLIMATE";
-  if (cat == "media") return "MEDIA";
-  return "AREA";
+  const auto *m = find_area_category_meta(cat);
+  return (m != nullptr) ? m->header_title : "AREA";
 }
+
+inline constexpr int pager_dir(const HitEvent &ev) noexcept {
+  return (ev.part == WidgetPart::Increment ||
+          (ev.part != WidgetPart::Decrement && ev.param > 0))
+             ? 1
+             : -1;
+}
+
+struct AreaCatNav {
+  std::string cats[8]{};
+  int cat_cnt{0};
+  int max_bar_slots{4};
+  bool has_more_overflow{false};
+  int bar_slots{0};
+  int more_slot{-1};
+  int start_i{0};
+  int over_cnt{0};
+  int more_per_pg{1};
+  int more_total_pages{1};
+  int active_idx{0};
+  int vis_active{0};
+
+  static AreaCatNav resolve(const DeviceRuntimeState &rs, const PersistedDevicePrefs &prefs) {
+    AreaCatNav nav{};
+    nav.cat_cnt = collect_area_categories(nav.cats);
+    nav.max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
+    const bool use_more_menu = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
+    nav.has_more_overflow = use_more_menu && (nav.cat_cnt > nav.max_bar_slots);
+    nav.bar_slots = nav.has_more_overflow ? nav.max_bar_slots : nav.cat_cnt;
+    nav.more_slot = nav.has_more_overflow ? (nav.max_bar_slots - 1) : -1;
+    nav.start_i = nav.has_more_overflow ? nav.more_slot : 0;
+    nav.over_cnt = std::max(0, nav.cat_cnt - nav.start_i);
+    nav.more_per_pg = std::max(1, effective_tile_grid_cols() * effective_tile_grid_rows());
+    nav.more_total_pages = std::max(1, (nav.over_cnt + nav.more_per_pg - 1) / nav.more_per_pg);
+    for (int i = 0; i < nav.cat_cnt; ++i) {
+      if (nav.cats[i] == rs.area.domain_filter) {
+        nav.active_idx = i;
+        break;
+      }
+    }
+    nav.vis_active =
+        (nav.has_more_overflow && nav.active_idx >= nav.more_slot) ? nav.more_slot : nav.active_idx;
+    return nav;
+  }
+};
 
 struct AreaEntityIconCtx {
   const BrowseSlotItem *slot{nullptr};
@@ -103,22 +160,9 @@ void draw_area_entity_tile_icon(Rgb565Surface &it, int gx, int gy, int ir,
 void draw_area_cat_glyph(Rgb565Surface &it, const std::string &cat,
                          int bx, int by, int ir, UiColor fg_c, bool sh) {
   const int icon_px = std::max(16, 2 * ir);
-  if (cat == "pinned") {
-    render_mdi_icon(it, "mdi:pin", bx, by, icon_px, fg_c, sh);
-  } else if (cat == "scene") {
-    render_mdi_icon(it, "mdi:creation", bx, by, icon_px, fg_c, sh, "mdi:star-four-points");
-  } else if (cat == "light") {
-    render_mdi_icon(it, "mdi:lightbulb-outline", bx, by, icon_px, fg_c, sh, "mdi:lightbulb");
-  } else if (cat == "cover") {
-    render_mdi_icon(it, "mdi:blinds-open", bx, by, icon_px, fg_c, sh, "mdi:blinds-horizontal");
-  } else if (cat == "fan") {
-    render_mdi_icon(it, "mdi:fan", bx, by, icon_px, fg_c, sh);
-  } else if (cat == "switch") {
-    render_mdi_icon(it, "mdi:toggle-switch", bx, by, icon_px, fg_c, sh);
-  } else if (cat == "climate") {
-    render_mdi_icon(it, "mdi:thermometer", bx, by, icon_px, fg_c, sh);
-  } else if (cat == "media") {
-    render_mdi_icon(it, "mdi:television-speaker", bx, by, icon_px, fg_c, sh, "mdi:speaker");
+  if (const auto *m = find_area_category_meta(cat)) {
+    render_mdi_icon(it, m->mdi_slug, bx, by, icon_px, fg_c, sh,
+                    (m->mdi_fallback != nullptr) ? m->mdi_fallback : m->mdi_slug);
   } else {
     render_mdi_icon(it, "mdi:view-grid", bx, by, icon_px, fg_c, sh, "mdi:apps");
   }
@@ -219,48 +263,35 @@ void build_color_swatches(UiColor out_c[4]) noexcept {
 
 LATTER_NOINLINE void render_area_more_categories_subpage(
     Rgb565Surface &it, const UiFrameContext &ctx, const DeviceRuntimeState &rs,
-    const std::string *cats, int cat_count, bool has_more_overflow, int max_bar_slots) {
-  const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
-  const int over_cnt = std::max(0, cat_count - start_i);
+    const AreaCatNav &nav) {
   const int cols = effective_tile_grid_cols();
-  const int rows = effective_tile_grid_rows();
-  const int per_pg = std::max(1, cols * rows);
-  const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
-  const int cur_pg = std::clamp(rs.area.more_cat_page, 0, total_pages - 1);
+  const int cur_pg = std::clamp(rs.area.more_cat_page, 0, nav.more_total_pages - 1);
 
   ui::TileGridEntry entries[8]{};
   int entry_cnt = 0;
-  for (int k = 0; k < over_cnt && entry_cnt < 8; ++k) {
-    const int g_idx = start_i + k;
-    const std::string &cat = cats[g_idx];
+  for (int k = 0; k < nav.over_cnt && entry_cnt < 8; ++k) {
+    const int g_idx = nav.start_i + k;
+    const std::string &cat = nav.cats[g_idx];
     const bool is_act = (cat == rs.area.domain_filter);
-    const int local = k % per_pg;
-    ui::TileGridEntry &e = entries[entry_cnt];
+    const int local = k % nav.more_per_pg;
+    ui::TileGridEntry &e = entries[entry_cnt++];
     e.label = area_more_tile_label(cat);
-    e.subtitle = nullptr;
     e.active = is_act;
-    e.disabled = false;
-    e.state = -1;
-    e.inverted_badge = false;
     e.has_accent = is_act;
     e.accent_c = ctx.theme_primary;
     e.text_c = is_act ? ctx.theme_primary : ctx.col_white;
     e.draw_icon_fn = draw_area_more_tile_icon;
-    e.icon_ctx = const_cast<std::string *>(&cats[g_idx]);
+    e.icon_ctx = const_cast<std::string *>(&nav.cats[g_idx]);
     e.widget_param = static_cast<int16_t>(g_idx);
-    e.col_span = 1U;
-    e.row_span = 1U;
     e.col = static_cast<int8_t>(local % cols);
     e.row = static_cast<int8_t>(local / cols);
-    e.visual_page = static_cast<int8_t>(k / per_pg);
-    ++entry_cnt;
+    e.visual_page = static_cast<int8_t>(k / nav.more_per_pg);
   }
 
   ui::TileGridPageSpec spec{};
   spec.page_id = PageId::AREA;
-  spec.card_widget_base = WidgetId::AREA_MORE_CAT_BASE;
   spec.cur_page = cur_pg;
-  spec.total_pages = total_pages;
+  spec.total_pages = nav.more_total_pages;
   spec.page_title_upper = "MORE CATEGORIES";
   spec.empty_message = "No extra categories";
   spec.has_back_btn = true;
@@ -299,35 +330,25 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
                                                   const DeviceRuntimeState &rs, bool is_cov) {
   const auto ly = layout();
   const int cx = ctx.cx;
-  const UiFontView font_small = ctx.font_small;
-  const Color &theme_primary = ctx.theme_primary;
-  const Color &col_silver = ctx.col_silver;
-  const Color &col_white = ctx.col_white;
-  const Color &col_slate = ctx.col_slate;
-  const Color card_bg_off = ui::chrome_card_bg_off();
-  const Color card_bg_on = ui::chrome_card_bg_on();
-  const Color card_brd_off = ui::chrome_card_brd_off();
-
   const uint16_t raw_caps = rs.area.light_insp_caps;
   const bool has_pos = is_cov
                            ? ((raw_caps == 0U) || ((raw_caps & kCoverCapPosition) != 0U))
                            : ((raw_caps == 0U) || ((raw_caps & kFanCapSpeed) != 0U));
-  const std::string hdr_name = to_ascii_upper(light_insp_name());
-  std::string fit_ln = fit_text_to_width_font(hdr_name, std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), font_small);
-  render_page_header(it, cx, fit_ln.c_str(), font_small);
+  const std::string fit_ln = fit_text_to_width_font(
+      to_ascii_upper(light_insp_name()),
+      std::min(dp_px(260), ly.safe_span(ly.hdr_y, dp_px(18))), ctx.font_small);
+  render_page_header(it, cx, fit_ln.c_str(), ctx.font_small);
 
   const int cur_pct = std::clamp(light_insp_bri_pct(), 0, 100);
   const bool is_on_st = light_insp_active() && (cur_pct > 0);
   char sub_st[48];
-  if (is_cov) {
-    if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Closed");
-    else if (cur_pct >= 99) std::snprintf(sub_st, sizeof(sub_st), "Open  •  100%%");
-    else std::snprintf(sub_st, sizeof(sub_st), "Open  •  %d%%", cur_pct);
+  if (!is_on_st || cur_pct == 0) {
+    std::snprintf(sub_st, sizeof(sub_st), "%s", is_cov ? "Closed" : "Off");
   } else {
-    if (!is_on_st || cur_pct == 0) std::snprintf(sub_st, sizeof(sub_st), "Off");
-    else std::snprintf(sub_st, sizeof(sub_st), "Running  •  %d%%", cur_pct);
+    std::snprintf(sub_st, sizeof(sub_st), "%s  •  %d%%",
+                  is_cov ? "Open" : "Running", (is_cov && cur_pct >= 99) ? 100 : cur_pct);
   }
-  render_sub_header(it, cx, sub_st, font_small, is_on_st ? col_silver : col_slate);
+  render_sub_header(it, cx, sub_st, ctx.font_small, is_on_st ? ctx.col_silver : ctx.col_slate);
 
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/true, /*has_back_btn=*/true);
   const int b_h = std::max(44, dp_px(56));
@@ -347,53 +368,40 @@ LATTER_NOINLINE void render_area_cover_fan_detail(Rgb565Surface &it, const UiFra
                          false, 0, 100,
                          is_cov ? kChromeCoverFill : kChromeFanFill,
                          is_cov ? "mdi:blinds-horizontal" : "mdi:fan",
-                         pct_buf, font_small, col_white, WidgetId::LIGHT_BRI_SLIDER);
+                         pct_buf, ctx.font_small, ctx.col_white, WidgetId::LIGHT_BRI_SLIDER);
     deck_top = b_cy + b_h / 2 + gap_y;
   }
 
   const int preset_vals[4] = {0, is_cov ? 25 : 33, is_cov ? 50 : 66, 100};
   const char *const cov_lbls[4] = {"Close", "25%", "50%", "Open"};
   const char *const fan_lbls[4] = {"Off", "33%", "66%", "100%"};
-  HomeHubPillGeom p_geoms[4]{};
-  const int deck_bot = std::min(cb.bot, deck_top + dp_px(124));
-  const bool two_r = home_hub_uses_two_rows(
-      4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-      LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, LATTER_CORNER_R,
-      LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  const int n_p = compute_home_hub_pill_deck(
-      4, deck_top, deck_bot, SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-      LATTER_IS_WEARABLE != 0, LATTER_PANEL_PPI, two_r, p_geoms, LATTER_CORNER_R,
-      LATTER_VIEW_SCALE_PCT, LATTER_IS_STATIONARY != 0);
-  for (int p = 0; p < n_p; ++p) {
+  ui::PillDeckItem presets[4]{};
+  for (int p = 0; p < 4; ++p) {
     const bool sel = (std::abs(cur_pct - preset_vals[p]) <= 4) &&
                      ((preset_vals[p] == 0) ? !is_on_st : is_on_st);
-    const char *lbl = is_cov ? cov_lbls[p] : fan_lbls[p];
-    ui::action_pill_centered(
-        it, p_geoms[p].cx, p_geoms[p].w, p_geoms[p].cy, p_geoms[p].h,
-        sel ? theme_primary : card_brd_off, sel ? card_bg_on : card_bg_off,
-        lbl, sel ? col_white : col_slate, font_small,
-        static_cast<uint16_t>(WidgetId::ENTITY_PRESET_BASE + p),
-        kHitTap, static_cast<int16_t>(preset_vals[p]),
-        std::max(p_geoms[p].h, p_geoms[p].hit_h));
+    presets[p] = {
+        is_cov ? cov_lbls[p] : fan_lbls[p],
+        static_cast<int16_t>(preset_vals[p]),
+        sel,
+        false,
+        nullptr,
+    };
   }
+  const int deck_bot = std::min(cb.bot, deck_top + dp_px(124));
+  ui::pill_deck(it, cb.top, deck_top, deck_bot, presets, 4,
+                ctx.font_small, ctx.font_micro, ctx.theme_primary, ctx.col_white, ctx.col_red);
 
-  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
 LATTER_NOINLINE void render_area_binary_detail(Rgb565Surface &it, const UiFrameContext &ctx,
                                                bool is_light_bin, int font_lh) {
   const auto ly = layout();
   const int cx = ctx.cx;
-  const UiFontView font_small = ctx.font_small;
-  const UiFontView font_btn_bold = ctx.font_btn_bold;
-  const Color &theme_primary = ctx.theme_primary;
-  const Color &col_white = ctx.col_white;
-  const Color &col_slate = ctx.col_slate;
-
-  render_page_header(it, cx, is_light_bin ? "LIGHT" : "SWITCH", font_small);
+  render_page_header(it, cx, is_light_bin ? "LIGHT" : "SWITCH", ctx.font_small);
 
   const bool is_on = light_insp_active();
-  const UiColor live_col = is_on ? (is_light_bin ? kChromeLightFill : theme_primary) : col_slate;
+  const UiColor live_col = is_on ? (is_light_bin ? kChromeLightFill : ctx.theme_primary) : ctx.col_slate;
   const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
   const std::string full_name =
       light_insp_name().empty() ? (is_light_bin ? std::string("Light") : std::string("Switch"))
@@ -401,9 +409,9 @@ LATTER_NOINLINE void render_area_binary_detail(Rgb565Surface &it, const UiFrameC
   const int name_max_w = std::min(ly.max_content_w(460),
                                   ly.safe_span(cb.top + cb.height() / 3, dp_px(20)));
   std::string name_lines[3];
-  int n_lines = ui::wrap_text_lines(full_name, name_max_w, font_small, name_lines, 3);
+  int n_lines = ui::wrap_text_lines(full_name, name_max_w, ctx.font_small, name_lines, 3);
   if (n_lines <= 0) {
-    name_lines[0] = fit_text_to_width_font(full_name, name_max_w, font_small);
+    name_lines[0] = fit_text_to_width_font(full_name, name_max_w, ctx.font_small);
     n_lines = 1;
   }
   const int line_gap = dp_px(4);
@@ -416,32 +424,24 @@ LATTER_NOINLINE void render_area_binary_detail(Rgb565Surface &it, const UiFrameC
   int y_cur = cb.top + std::max(0, (cb.height() - total_h) / 2);
 
   for (int li = 0; li < n_lines; ++li) {
-    ui::shadow_print(it, cx, y_cur + font_lh / 2, font_small, col_white,
+    ui::shadow_print(it, cx, y_cur + font_lh / 2, ctx.font_small, ctx.col_white,
                      TextAlign::CENTER, name_lines[li].c_str());
     y_cur += font_lh + ((li + 1 < n_lines) ? line_gap : 0);
   }
   const int st_cy = y_cur + st_gap + font_lh / 2;
-  ui::shadow_print(it, cx, st_cy, font_small, is_on ? live_col : col_slate,
+  ui::shadow_print(it, cx, st_cy, ctx.font_small, is_on ? live_col : ctx.col_slate,
                    TextAlign::CENTER, is_on ? "On" : "Off");
   const int orb_cy = y_cur + st_gap + font_lh + orb_gap + orb_r;
   draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, is_on ? 100 : 0, live_col,
-                     col_white, col_slate, font_btn_bold, font_small, false);
+                     ctx.col_white, ctx.col_slate, ctx.font_btn_bold, ctx.font_small, false);
 
-  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
 LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameContext &ctx,
                                               const DeviceRuntimeState &rs) {
   const auto ly = layout();
   const int cx = ctx.cx;
-  const UiFontView font_small = ctx.font_small;
-  const UiFontView font_micro = ctx.font_micro;
-  const UiFontView font_btn_bold = ctx.font_btn_bold;
-  const Color &theme_primary = ctx.theme_primary;
-  const Color &col_bg = ctx.col_bg;
-  const Color &col_white = ctx.col_white;
-  const Color &col_slate = ctx.col_slate;
-
   const uint16_t caps = area_light_insp_effective_caps(rs.area.light_insp_caps);
   const bool has_color = (caps & kLightCapColor) != 0U;
   const bool has_ct = (caps & kLightCapColorTemp) != 0U;
@@ -456,16 +456,15 @@ LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameCo
   const int cur_bri = std::clamp(light_insp_bri_pct(), 0, 100);
   const bool is_on = light_insp_active() && (cur_bri > 0);
   const UiColor live_col = !is_on
-      ? col_slate
+      ? ctx.col_slate
       : ((show_wheel && ((caps & kLightCapModeColor) != 0U || !has_ct || light_insp_mode() == 0))
              ? hsv_to_rgb(light_insp_hue_deg() / 360.0f, light_insp_sat(), 1.0f)
              : (has_ct ? kelvin_to_planckian_color(cur_k) : kChromeLightFill));
 
-  std::string light_hdr = light_insp_name();
-  if (light_hdr.empty()) light_hdr = "LIGHT";
-  else light_hdr = to_ascii_upper(light_hdr);
-  std::string fit_lh = fit_text_to_width_font(light_hdr, safe_span(ly.hdr_y, 20), font_small);
-  render_page_header(it, cx, fit_lh.c_str(), font_small);
+  const std::string light_hdr =
+      light_insp_name().empty() ? std::string("LIGHT") : to_ascii_upper(light_insp_name());
+  const std::string fit_lh = fit_text_to_width_font(light_hdr, safe_span(ly.hdr_y, 20), ctx.font_small);
+  render_page_header(it, cx, fit_lh.c_str(), ctx.font_small);
 
   char bri_lbl[12];
   if (!is_on) std::snprintf(bri_lbl, sizeof(bri_lbl), "Off");
@@ -488,15 +487,33 @@ LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameCo
     }
   }
 
-  if (has_color && is_expanded) {
+  const auto draw_bri_slider = [&](int sl_cx, int sl_cy, int sl_w, int sl_h, UiColor fill_c) {
+    ui::light_slider_bar(it, sl_cx, sl_cy, sl_w, sl_h,
+                         is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
+                         false, 0, 100, fill_c,
+                         "mdi:brightness-6", bri_lbl, ctx.font_small, ctx.col_white,
+                         WidgetId::LIGHT_BRI_SLIDER);
+  };
+  const auto draw_kelvin_slider = [&](int sl_cx, int sl_cy, int sl_w, int sl_h) {
+    const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
+    ui::light_slider_bar(it, sl_cx, sl_cy, sl_w, sl_h,
+                         k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
+                         "mdi:thermometer", kel_lbl, ctx.font_small, ctx.col_white,
+                         WidgetId::LIGHT_TEMP_SLIDER);
+  };
+  const auto draw_wheel_with_orb = [&](int min_orb_r, int inset_dp) {
     const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
     ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
-                        col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
+                        ctx.col_bg, ctx.col_white, WidgetId::COLOR_WHEEL_RING);
     const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
-    const int inner_r = std::max(18, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
-    draw_power_hub_orb(it, wg.cx, wg.cy, std::max(18, inner_r - dp_px(3)),
-                       is_on, cur_bri, live_col, col_white, col_slate,
-                       font_small, font_micro, true);
+    const int inner_r = std::max(min_orb_r, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
+    draw_power_hub_orb(it, wg.cx, wg.cy, std::max(min_orb_r, inner_r - dp_px(inset_dp)),
+                       is_on, cur_bri, live_col, ctx.col_white, ctx.col_slate,
+                       ctx.font_small, ctx.font_micro, true);
+  };
+
+  if (has_color && is_expanded) {
+    draw_wheel_with_orb(18, 3);
 
     const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
     const int right_cx = (ly.w * 3) / 4 - dp_px(10);
@@ -507,28 +524,18 @@ LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameCo
                             : (slider_h + gap_y + swatch_h);
     const int y0 = cb.top + std::max(0, (cb.height() - stack_h) / 2);
 
-    const int bri_cy = y0 + slider_h / 2;
-    ui::light_slider_bar(it, right_cx, bri_cy, right_w, slider_h,
-                         is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                         false, 0, 100, is_on ? live_col : kChromeLightFill,
-                         "mdi:brightness-6", bri_lbl, font_small, col_white,
-                         WidgetId::LIGHT_BRI_SLIDER);
-
+    draw_bri_slider(right_cx, y0 + slider_h / 2, right_w, slider_h,
+                    is_on ? live_col : kChromeLightFill);
     if (has_ct) {
-      const int kel_cy = y0 + slider_h + gap_y + slider_h / 2;
-      const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
-      ui::light_slider_bar(it, right_cx, kel_cy, right_w, slider_h,
-                           k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
-                           "mdi:thermometer", kel_lbl, font_small, col_white,
-                           WidgetId::LIGHT_TEMP_SLIDER);
+      draw_kelvin_slider(right_cx, y0 + slider_h + gap_y + slider_h / 2, right_w, slider_h);
       const int sw_cy = y0 + 2 * (slider_h + gap_y) + swatch_h / 2;
       ui::color_swatch_strip(it, right_cx, sw_cy, right_w, white_cs, 4,
-                             is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
+                             is_on ? active_w_sw : -1);
     } else {
       UiColor col_sw[4]{};
       build_color_swatches(col_sw);
       const int sw_cy = y0 + slider_h + gap_y + swatch_h / 2;
-      ui::color_swatch_strip(it, right_cx, sw_cy, right_w, col_sw, 4, -1, WidgetId::LIGHT_SWATCH_BASE);
+      ui::color_swatch_strip(it, right_cx, sw_cy, right_w, col_sw, 4, -1);
     }
   } else if (!has_color && !has_ct) {
     const ContentBand cb = ly.content_band(/*has_mode_bar=*/false, /*has_sub_hdr=*/false, /*has_back_btn=*/true);
@@ -537,88 +544,59 @@ LATTER_NOINLINE void render_area_light_detail(Rgb565Surface &it, const UiFrameCo
     const int block_h = 2 * orb_r + gap_y + slider_h;
     const int y0 = cb.top + std::max(0, (cb.height() - block_h) / 2);
     draw_power_hub_orb(it, cx, y0 + orb_r, orb_r, is_on, cur_bri, live_col,
-                       col_white, col_slate, font_btn_bold, font_small, true);
+                       ctx.col_white, ctx.col_slate, ctx.font_btn_bold, ctx.font_small, true);
     const int bri_cy = y0 + 2 * orb_r + gap_y + slider_h / 2;
     const int sl_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, slider_h, dp_px(14)));
-    ui::light_slider_bar(it, cx, bri_cy, sl_w, slider_h,
-                         is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                         false, 0, 100, kChromeLightFill,
-                         "mdi:brightness-6", bri_lbl, font_small, col_white,
-                         WidgetId::LIGHT_BRI_SLIDER);
+    draw_bri_slider(cx, bri_cy, sl_w, slider_h, kChromeLightFill);
   } else {
     const ui::LightSegGeom sg = ui::area_light_seg_geom();
     const int content_bot = show_seg_toggle ? (sg.top_y() - dp_px(4)) : (ly.back_y - dp_px(22));
 
     if (show_wheel) {
-      const ui::ColorWheelGeom wg = area_light_insp_wheel_geom(caps);
-      ui::hsv_color_wheel(it, wg, light_insp_hue_deg(), light_insp_sat(),
-                          col_bg, col_white, WidgetId::COLOR_WHEEL_RING);
-      const int eff_r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
-      const int inner_r = std::max(16, (eff_r_out * wg.inner_r_466) / std::max(1, wg.outer_r_466));
-      draw_power_hub_orb(it, wg.cx, wg.cy, std::max(16, inner_r - dp_px(2)),
-                         is_on, cur_bri, live_col, col_white, col_slate,
-                         font_small, font_micro, true);
-
-      const int bri_h = std::max(ly.min_hit_px(), dp_px(44));
-      const int bri_cy = content_bot - bri_h / 2;
-      const int bri_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, bri_h, dp_px(14)));
-      ui::light_slider_bar(it, cx, bri_cy, bri_w, bri_h,
-                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                           false, 0, 100, is_on ? live_col : kChromeLightFill,
-                           "mdi:brightness-6", bri_lbl, font_small, col_white,
-                           WidgetId::LIGHT_BRI_SLIDER);
+      draw_wheel_with_orb(16, 2);
+      const int bri_cy = content_bot - slider_h / 2;
+      const int bri_w = std::min(ly.light_slider_card_w(), ly.band_safe_span(bri_cy, slider_h, dp_px(14)));
+      draw_bri_slider(cx, bri_cy, bri_w, slider_h, is_on ? live_col : kChromeLightFill);
     } else {
       const int top_y = ly.hdr_y + ((ly.h < 400) ? dp_px(14) : dp_px(22));
-      const int bot_y = content_bot;
-      const int avail_h = std::max(140, bot_y - top_y);
-      const int eff_sl_h = std::max(ly.min_hit_px(), dp_px(44));
+      const int avail_h = std::max(140, content_bot - top_y);
       const int sw_vis_h = 2 * std::clamp(dp_px(18), std::max(13, dp_px(16)), dp_px(22));
       const int orb_r = std::clamp(
-          std::min(dp_px(26), (avail_h - 2 * eff_sl_h - sw_vis_h - 8) / 2), 16, dp_px(30));
+          std::min(dp_px(26), (avail_h - 2 * slider_h - sw_vis_h - 8) / 2), 16, dp_px(30));
       const int gap_y = std::clamp(
-          (avail_h - (2 * orb_r + 2 * eff_sl_h + sw_vis_h)) / 3, 2, dp_px(16));
-      const int block_h = 2 * orb_r + 2 * eff_sl_h + sw_vis_h + 3 * gap_y;
+          (avail_h - (2 * orb_r + 2 * slider_h + sw_vis_h)) / 3, 2, dp_px(16));
+      const int block_h = 2 * orb_r + 2 * slider_h + sw_vis_h + 3 * gap_y;
       const int y0 = top_y + std::max(0, (avail_h - block_h) / 2);
 
-      const int orb_cy = y0 + orb_r;
-      draw_power_hub_orb(it, cx, orb_cy, orb_r, is_on, cur_bri, live_col,
-                         col_white, col_slate, font_small, font_micro, false);
+      draw_power_hub_orb(it, cx, y0 + orb_r, orb_r, is_on, cur_bri, live_col,
+                         ctx.col_white, ctx.col_slate, ctx.font_small, ctx.font_micro, false);
 
-      const int bri_cy = y0 + 2 * orb_r + gap_y + eff_sl_h / 2;
-      const int kel_cy = bri_cy + eff_sl_h + gap_y;
-      const int sw_cy = kel_cy + eff_sl_h / 2 + gap_y + sw_vis_h / 2;
+      const int bri_cy = y0 + 2 * orb_r + gap_y + slider_h / 2;
+      const int kel_cy = bri_cy + slider_h + gap_y;
+      const int sw_cy = kel_cy + slider_h / 2 + gap_y + sw_vis_h / 2;
       const int sl_w = std::min({ly.light_slider_card_w(),
-                                 ly.band_safe_span(bri_cy, eff_sl_h, dp_px(14)),
-                                 ly.band_safe_span(kel_cy, eff_sl_h, dp_px(14))});
-      ui::light_slider_bar(it, cx, bri_cy, sl_w, eff_sl_h,
-                           is_on ? (static_cast<float>(cur_bri) / 100.0f) : 0.0f,
-                           false, 0, 100, is_on ? live_col : kChromeLightFill,
-                           "mdi:brightness-6", bri_lbl, font_small, col_white,
-                           WidgetId::LIGHT_BRI_SLIDER);
-
-      const float k_frac = static_cast<float>(cur_k - min_k) / static_cast<float>(max_k - min_k);
-      ui::light_slider_bar(it, cx, kel_cy, sl_w, eff_sl_h,
-                           k_frac, true, min_k, max_k, kelvin_to_planckian_color(cur_k),
-                           "mdi:thermometer", kel_lbl, font_small, col_white,
-                           WidgetId::LIGHT_TEMP_SLIDER);
+                                 ly.band_safe_span(bri_cy, slider_h, dp_px(14)),
+                                 ly.band_safe_span(kel_cy, slider_h, dp_px(14))});
+      draw_bri_slider(cx, bri_cy, sl_w, slider_h, is_on ? live_col : kChromeLightFill);
+      draw_kelvin_slider(cx, kel_cy, sl_w, slider_h);
 
       const int sw_w = std::min(sl_w, ly.band_safe_span(sw_cy, sw_vis_h, dp_px(16)));
       ui::color_swatch_strip(it, cx, sw_cy, sw_w, white_cs, 4,
-                             is_on ? active_w_sw : -1, WidgetId::LIGHT_SWATCH_BASE);
+                             is_on ? active_w_sw : -1);
     }
 
     if (show_seg_toggle) {
       const int seg_w = std::min(ly.max_content_w(280), ly.band_safe_span(sg.cy, sg.hit_h, dp_px(12)));
       ui::segmented_toggle(it, cx, sg.cy, seg_w, sg.h,
                            "Color", "White", is_white_tab,
-                           font_small, theme_primary, col_white, col_slate,
+                           ctx.font_small, ctx.theme_primary, ctx.col_white, ctx.col_slate,
                            is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
                            !is_white_tab ? WidgetId::LIGHT_COLOR_BTN : WidgetId::NONE,
                            /*row_hit_tier=*/true);
     }
   }
 
-  render_back_button(it, cx, font_small, ly.back_y, "< Back");
+  render_back_button(it, cx, ctx.font_small, ly.back_y, "< Back");
 }
 
 LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
@@ -632,7 +610,8 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
   const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
                               control_tile_grid_per_page());
 
-  const bool hide_picker_back = rs.area.active_area_id.empty() &&
+  const auto &ac = area_ctx_state();
+  const bool hide_picker_back = ac.area_id.empty() &&
                                 !persisted_prefs().home_screen_enabled &&
                                 is_on_anchor_root(rs, persisted_prefs());
 
@@ -650,7 +629,7 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
     clean_names[tile_cnt] = strip_trailing_paren_state(s.name);
     icon_slugs[tile_cnt] = s.icon.empty() ? std::string("mdi:map-marker") : s.icon;
     const bool is_text = s.id.empty() || (s.type == "text");
-    const bool is_act = !is_text && (s.active || s.id == rs.area.active_area_id);
+    const bool is_act = !is_text && (s.active || s.id == ac.area_id);
     tiles[tile_cnt] = ui::ControlTileItem{};
     ui::ControlTileItem &t = tiles[tile_cnt];
     t.title = clean_names[tile_cnt].c_str();
@@ -665,8 +644,7 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
     t.subtitle_c = is_act ? ctx.col_silver : ctx.col_slate;
     t.mdi_icon = icon_slugs[tile_cnt].c_str();
     t.mdi_fallback = "mdi:map-marker";
-    t.primary_wid = is_text ? WidgetId::NONE
-                            : static_cast<uint16_t>(WidgetId::AREA_PICKER_TILE_BASE + i);
+    t.widget_id = is_text ? WidgetId::NONE : WidgetId::CONTROL_TILE;
     t.param = static_cast<int16_t>(i);
     ++tile_cnt;
   }
@@ -689,36 +667,23 @@ LATTER_NOINLINE void render_area_picker_subpage(Rgb565Surface &it, const UiFrame
 
 LATTER_NOINLINE void render_area_overview_subpage(
     Rgb565Surface &it, const UiFrameContext &ctx, const DeviceRuntimeState &rs,
-    const AreaContextState &ac, const std::string *cats, int cat_count,
-    bool has_mode_bar, bool has_more_overflow, int max_bar_slots) {
+    const AreaContextState &ac, const AreaCatNav &nav) {
   const auto ly = layout();
   const int cx = ctx.cx;
-  const uint32_t now_ms = ctx.now_ms;
-  const std::string &area_domain_filter = rs.area.domain_filter;
-  const std::string &active_area_name = rs.area.active_area_name;
-  const float area_temp = ac.area_temp;
-  const float area_humidity = ac.area_humidity;
-  const std::string &area_action_feedback = rs.area.action_feedback;
-  const uint32_t area_feedback_timer = rs.area.feedback_timer;
-  const bool is_fb = is_feedback_active(now_ms, area_feedback_timer, kAreaFeedbackDurationMs, area_action_feedback);
-
-  const UiFontView font_small = ctx.font_small;
-  const UiFontView font_micro = ctx.font_micro;
-  const Color &theme_primary = ctx.theme_primary;
-  const Color &col_silver = ctx.col_silver;
-  const Color &col_white = ctx.col_white;
-  const Color &col_slate = ctx.col_slate;
-  const Color &col_gold = ctx.col_gold;
+  const std::string_view active_area_name =
+      ac.area_name.empty() ? std::string_view("Area Control") : std::string_view(ac.area_name);
+  const bool is_fb = is_feedback_active(
+      ctx.now_ms, rs.area.feedback_timer, kAreaFeedbackDurationMs, rs.area.action_feedback);
 
   const auto *ent_slots = rs.slots_for(latter_rpc::SlotChannel::AREA_ENTITIES);
   const int browse_page = rs.slot_page[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
   const int browse_total_pages = rs.slot_total_pages[static_cast<size_t>(latter_rpc::SlotChannel::AREA_ENTITIES)];
   const int cur_pg_0 = std::clamp(browse_page - 1, 0, std::max(0, browse_total_pages - 1));
 
-  const bool has_t = !std::isnan(area_temp);
-  const bool has_h = !std::isnan(area_humidity);
+  const bool has_t = !std::isnan(ac.area_temp);
+  const bool has_h = !std::isnan(ac.area_humidity);
   const int grid_top = ui::render_control_grid_header(
-      it, ctx, area_header_title(area_domain_filter), cur_pg_0, browse_total_pages,
+      it, ctx, area_header_title(rs.area.domain_filter), cur_pg_0, browse_total_pages,
       /*show_pips=*/true);
 
   const int mode_top = std::min(ly.app_dock_y - ly.dock_hit_r(), ly.mode_bar_zone_top());
@@ -733,55 +698,52 @@ LATTER_NOINLINE void render_area_overview_subpage(
     const int edge_left_x = cx - band_span / 2;
     const int edge_right_x = cx + band_span / 2;
     const bool compact_tele = (band_span < dp_px(380));
-    const UiFontView tele_font = (compact_tele && font_micro != nullptr) ? font_micro : font_small;
-    const int tele_font_em = (compact_tele && font_micro != nullptr) ? kAutoFonts.micro : kAutoFonts.small;
-    const Color tele_icon_c = kChromeTeleIce;
+    const UiFontView tele_font = (compact_tele && ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small;
+    const int tele_font_em = (compact_tele && ctx.font_micro != nullptr) ? kAutoFonts.micro : kAutoFonts.small;
     const int tele_ic = std::max(16, tele_font_em);
     const int tele_icon_slot = std::max(12, (tele_ic * 3 + 2) / 4);
     const int tele_txt_pad = compact_tele ? dp_px(3) : dp_px(4);
     char t_str[16] = "", h_str[16] = "";
     int w_t = 0, w_h = 0, x_off = 0, base = 0, th = 0;
     if (has_t) {
-      std::snprintf(t_str, sizeof(t_str), "%.0f°", area_temp);
+      std::snprintf(t_str, sizeof(t_str), "%.0f°", ac.area_temp);
       if (tele_font != nullptr) tele_font->measure(t_str, &w_t, &x_off, &base, &th);
     }
     if (has_h) {
-      std::snprintf(h_str, sizeof(h_str), "%.0f%%", area_humidity);
+      std::snprintf(h_str, sizeof(h_str), "%.0f%%", ac.area_humidity);
       if (tele_font != nullptr) tele_font->measure(h_str, &w_h, &x_off, &base, &th);
     }
-    const int tele_left_w = has_t ? (tele_icon_slot + tele_txt_pad + w_t) : 0;
-    const int tele_right_w = has_h ? (tele_icon_slot + tele_txt_pad + w_h) : 0;
 
     int sw_span = band_span;
     if (has_t || has_h) {
       if (has_t) {
         render_mdi_icon(it, "mdi:thermometer", edge_left_x + tele_icon_slot / 2, area_sw_y,
-                        tele_ic, tele_icon_c, true, "mdi:thermostat");
+                        tele_ic, kChromeTeleIce, true, "mdi:thermostat");
         ui::chrome_print(it, edge_left_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
-                         col_silver, TextAlign::CENTER_LEFT, t_str);
+                         ctx.col_silver, TextAlign::CENTER_LEFT, t_str);
       }
       if (has_h) {
         const int drop_x = edge_right_x - w_h - tele_txt_pad - tele_icon_slot;
         render_mdi_icon(it, "mdi:water", drop_x + tele_icon_slot / 2, area_sw_y,
-                        tele_ic, tele_icon_c, true);
+                        tele_ic, kChromeTeleIce, true);
         ui::chrome_print(it, drop_x + tele_icon_slot + tele_txt_pad, area_sw_y, tele_font,
-                         col_silver, TextAlign::CENTER_LEFT, h_str);
+                         ctx.col_silver, TextAlign::CENTER_LEFT, h_str);
       }
-      const int max_flank = std::max(tele_left_w, tele_right_w);
+      const int max_flank = std::max(has_t ? (tele_icon_slot + tele_txt_pad + w_t) : 0,
+                                     has_h ? (tele_icon_slot + tele_txt_pad + w_h) : 0);
       const int flank_gap = compact_tele ? dp_px(8) : dp_px(14);
       sw_span = std::min(sw_span, std::max(dp_px(92), band_span - 2 * (max_flank + flank_gap)));
     }
     int sw_vis_w = dp_px(140);
     if (is_fb) {
-      const std::string fit_fb = fit_text_to_width_font(area_action_feedback, sw_span, font_small);
-      ui::shadow_print(it, cx, area_sw_y, font_small, col_gold, TextAlign::CENTER, fit_fb.c_str());
+      ui::shadow_print_fit(it, cx, area_sw_y, ctx.font_small, ctx.col_gold, TextAlign::CENTER,
+                           rs.area.action_feedback, sw_span);
     } else {
-      const std::string area_lbl = active_area_name.empty() ? std::string("Select Area") : active_area_name;
       const std::string_view area_ic = ac.area_icon.empty()
                                            ? std::string_view("mdi:map-marker")
                                            : std::string_view(ac.area_icon);
-      sw_vis_w = ui::context_switcher_row(it, cx, area_sw_y, sw_span, area_ic, area_lbl,
-                                          font_small, kAutoFonts.small, col_silver, col_slate,
+      sw_vis_w = ui::context_switcher_row(it, cx, area_sw_y, sw_span, area_ic, std::string(active_area_name),
+                                          ctx.font_small, kAutoFonts.small, ctx.col_silver, ctx.col_slate,
                                           "mdi:map-marker");
     }
     const int sw_h = std::min(dp_px(32), std::max(24, (mode_top - grid_bot) - 4));
@@ -836,12 +798,11 @@ LATTER_NOINLINE void render_area_overview_subpage(
         (is_light && ((s.caps != 0U) || (level >= 0))) ||
         ((dtype == "cover" || dtype == "fan") && (level >= 0));
 
-    Color accent_c = theme_primary;
+    Color accent_c = ctx.theme_primary;
     if (is_light) accent_c = resolve_light_tile_color(s);
-    else if (is_scene) accent_c = col_gold;
+    else if (is_scene || dtype == "climate") accent_c = ctx.col_gold;
     else if (dtype == "fan") accent_c = kChromeFanAccent;
     else if (dtype == "cover") accent_c = kChromeCoverFill;
-    else if (dtype == "climate") accent_c = col_gold;
 
     char *sub_buf = tile_subs[tile_cnt];
     sub_buf[0] = '\0';
@@ -888,7 +849,7 @@ LATTER_NOINLINE void render_area_overview_subpage(
       std::snprintf(sub_buf, 40, is_act ? "On" : "Off");
     }
 
-    icon_ctxs[tile_cnt] = AreaEntityIconCtx{&s, col_gold};
+    icon_ctxs[tile_cnt] = AreaEntityIconCtx{&s, ctx.col_gold};
     t.title = tile_names[tile_cnt].c_str();
     t.subtitle = (sub_buf[0] != '\0') ? sub_buf : nullptr;
     t.active = is_act;
@@ -898,16 +859,10 @@ LATTER_NOINLINE void render_area_overview_subpage(
     t.has_rail = has_rail;
     t.rail_pct = std::clamp(level, 0, 100);
     t.accent_c = accent_c;
-    t.title_c = (is_scene || is_act) ? col_white : col_slate;
-    t.subtitle_c = is_act ? col_silver : kChromeMuted;
+    t.title_c = (is_scene || is_act) ? ctx.col_white : ctx.col_slate;
+    t.subtitle_c = is_act ? ctx.col_silver : kChromeMuted;
     t.draw_icon_fn = draw_area_entity_tile_icon;
     t.icon_ctx = &icon_ctxs[tile_cnt];
-    if (is_inspectable) {
-      t.medallion_wid = static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + idx);
-      t.primary_wid = static_cast<uint16_t>(WidgetId::AREA_CARD_TAP + idx);
-    } else {
-      t.primary_wid = static_cast<uint16_t>(WidgetId::AREA_CARD_TOGGLE + idx);
-    }
     t.param = static_cast<int16_t>(idx);
     ++tile_cnt;
   }
@@ -923,28 +878,15 @@ LATTER_NOINLINE void render_area_overview_subpage(
   gspec.empty_message = "No controls in this Area";
   ui::render_control_tile_grid(it, ctx, gspec);
 
-  if (has_mode_bar) {
-    int active_global_idx = 0;
-    for (int i = 0; i < cat_count; i++) {
-      if (cats[i] == area_domain_filter) {
-        active_global_idx = i;
-        break;
-      }
-    }
-    if (has_more_overflow) {
-      const int bar_slots = max_bar_slots;
-      const int more_slot = max_bar_slots - 1;
-      const int vis_active = (active_global_idx >= more_slot) ? more_slot : active_global_idx;
-      area_cat_dock_page() = 0;
-      AreaModeIconCtx ic{cats, cat_count, more_slot};
-      ui::mode_bar(it, cx, bar_slots, vis_active, 0,
-                   theme_primary, col_white, draw_area_mode_icon, &ic);
-    } else {
-      area_cat_dock_page() = get_mode_bar_start_index(cat_count, area_cat_dock_page(), ly.dock_slot_count);
-      AreaModeIconCtx ic{cats, cat_count, -1};
-      ui::mode_bar(it, cx, cat_count, active_global_idx, area_cat_dock_page(),
-                   theme_primary, col_white, draw_area_mode_icon, &ic);
-    }
+  if (nav.cat_cnt >= 1) {
+    area_cat_dock_page() = nav.has_more_overflow
+                               ? 0
+                               : get_mode_bar_start_index(nav.cat_cnt, area_cat_dock_page(), ly.dock_slot_count);
+    AreaModeIconCtx ic{nav.cats, nav.cat_cnt, nav.has_more_overflow ? nav.more_slot : -1};
+    ui::mode_bar(it, cx,
+                 nav.has_more_overflow ? nav.bar_slots : nav.cat_cnt,
+                 nav.has_more_overflow ? nav.vis_active : nav.active_idx,
+                 area_cat_dock_page(), ctx.theme_primary, ctx.col_white, draw_area_mode_icon, &ic);
   }
 }
 
@@ -987,34 +929,22 @@ void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx) {
     return;
   }
 
-  const auto ly = layout();
-  std::string cats[8];
-  const int cat_count = collect_area_categories(cats);
-  const bool has_mode_bar = (cat_count >= 1);
-  const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-  const bool use_more_menu =
-      (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-  const bool has_more_overflow = use_more_menu && (cat_count > max_bar_slots);
-
+  const AreaCatNav nav = AreaCatNav::resolve(rs, ctx.prefs());
   if (area_subpage == AreaSubpage::MORE_CATEGORIES) {
-    render_area_more_categories_subpage(it, ctx, rs, cats, cat_count, has_more_overflow, max_bar_slots);
+    render_area_more_categories_subpage(it, ctx, rs, nav);
     return;
   }
 
-  render_area_overview_subpage(it, ctx, rs, ac, cats, cat_count, has_mode_bar, has_more_overflow, max_bar_slots);
+  render_area_overview_subpage(it, ctx, rs, ac, nav);
 }
 
 namespace touch_detail {
-
-void do_select_active_area_latter() {
-  latter_core::emit_set_active_area(runtime_state().area.active_area_id);
-}
 
 void fetch_area_entities_browse() {
   const auto &rs = runtime_state();
   const int page = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
   latter_core::emit_area_browse_entities(
-      rs.area.active_area_id, rs.area.domain_filter, page,
+      area_ctx_state().area_id, rs.area.domain_filter, page,
       static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage));
 }
 
@@ -1023,7 +953,7 @@ void fetch_area_list_browse() {
   const int page = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
   const int per_pg = std::min(static_cast<int>(DeviceRuntimeState::kListSlotsPerPage),
                               control_tile_grid_per_page());
-  latter_core::emit_area_browse_list(rs.area.active_area_id, page, per_pg);
+  latter_core::emit_area_browse_list(area_ctx_state().area_id, page, per_pg);
 }
 
 }  // namespace touch_detail
@@ -1039,8 +969,6 @@ inline void update_area_light_inspector_hex(float hue_deg, float sat) {
 
 class AreaAppModule final : public IApp {
  public:
-  int id() const noexcept override { return PageId::AREA; }
-  const char *route() const noexcept override { return "app:area"; }
   bool has_mode_bar() const noexcept override { return true; }
   bool uses_wallpaper_backdrop() const noexcept override { return true; }
   bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &p) const noexcept override {
@@ -1050,7 +978,7 @@ class AreaAppModule final : public IApp {
     }
     return !p.home_screen_enabled &&
            resolve_anchor_dock_app(p) == PageId::AREA &&
-           rs.area.active_area_id.empty() &&
+           area_ctx_state().area_id.empty() &&
            (rs.nav.area_subpage == AreaSubpage::PICKER ||
             rs.area.browse_mode == "areas");
   }
@@ -1058,15 +986,10 @@ class AreaAppModule final : public IApp {
     auto &rs = runtime_state();
     area_cat_dock_page() = 0;
     rs.area.domain_filter = resolve_preferred_area_category();
-    std::string cats[8];
-    const int cat_cnt = collect_area_categories(cats);
-    int act_idx = 0;
-    for (int i = 0; i < cat_cnt; ++i) {
-      if (cats[i] == rs.area.domain_filter) { act_idx = i; break; }
-    }
-    sync_mode_bar_window(area_cat_dock_page(), act_idx, cat_cnt, layout().dock_slot_count);
-    touch_detail::snap_mode_bar_entry(area_cat_dock_page(), act_idx);
-    if (rs.area.active_area_id.empty()) {
+    const AreaCatNav nav = AreaCatNav::resolve(rs, persisted_prefs());
+    sync_mode_bar_window(area_cat_dock_page(), nav.active_idx, nav.cat_cnt, layout().dock_slot_count);
+    touch_detail::snap_mode_bar_entry(area_cat_dock_page(), nav.active_idx);
+    if (area_ctx_state().area_id.empty()) {
       rs.nav.area_subpage = AreaSubpage::PICKER;
       rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST) = 1;
       touch_detail::fetch_area_list_browse();
@@ -1090,11 +1013,11 @@ class AreaAppModule final : public IApp {
     const auto &prefs = ctx.prefs();
     const auto &ac = area_ctx_state();
     Fnv1a32 h{2166136261U ^ ac.telemetry_rev};
-    h.add_str(rs.area.active_area_id);
-    h.add_str(rs.area.active_area_name);
+    h.add_str(ac.area_id);
+    h.add_str(ac.area_name);
     h.add_str(rs.area.domain_filter);
     h.add_str(rs.area.browse_mode);
-    h.add_str(area_available_domains_csv());
+    h.add_str(ac.available_domains);
     h.add_u32(static_cast<uint32_t>(ac.area_climates_hash & 0xFFFFFFFFULL));
     h.add_u32(static_cast<uint32_t>(ac.area_climates_hash >> 32));
     for (const auto &cl : home_hub_state().area_climates) {
@@ -1158,81 +1081,52 @@ class AreaAppModule final : public IApp {
     auto &rs = runtime_state();
     const auto &prefs = persisted_prefs();
     const auto &ly = layout();
-    if (ev.rt == nullptr) return false;
-    if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
-      if (ev.h_dir != 0 && ev.start_y < ly.chin_guard_y()) {
-        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST));
-        if (tot > 1) {
-          const int next_pg = std::clamp(pg + ev.h_dir, 1, tot);
-          touch_detail::commit_swipe_gesture(ev.now_ms);
-          if (next_pg != pg) {
-            pg = next_pg;
-            touch_detail::fetch_area_list_browse();
-            mark_dirty_full();
-          } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, ev.h_dir, PageId::AREA, ev.now_ms);
-          }
-          ev.rt->schedule_disp();
-          return true;
-        }
+    if (ev.rt == nullptr || ev.h_dir == 0) return false;
+
+    auto step_channel = [&](latter_rpc::SlotChannel ch, int max_y, void (*fetch_fn)()) {
+      if (ev.start_y >= max_y) return false;
+      int &pg = rs.slot_page_for(ch);
+      const int tot = std::max(1, rs.slot_total_pages_for(ch));
+      if (tot <= 1) return false;
+      bool changed = false;
+      const int next_pg = touch_detail::step_h_pager_swipe(
+          pg, 1, tot, ev.h_dir, false, PageId::AREA, ev.now_ms, changed);
+      if (changed) {
+        pg = next_pg;
+        fetch_fn();
+        mark_dirty_full();
       }
-      return false;
+      ev.rt->schedule_disp();
+      return true;
+    };
+
+    if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
+      return step_channel(latter_rpc::SlotChannel::AREA_LIST, ly.chin_guard_y(),
+                          &touch_detail::fetch_area_list_browse);
     }
     if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
-      if (ev.h_dir != 0 && ev.start_y < ly.chin_guard_y()) {
-        std::string cats[8];
-        const int cat_cnt = collect_area_categories(cats);
-        const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-        const bool use_more_menu = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-        const int start_i = (use_more_menu && cat_cnt > max_bar_slots) ? (max_bar_slots - 1) : 0;
-        const int over_cnt = std::max(0, cat_cnt - start_i);
-        const int cols = effective_tile_grid_cols();
-        const int rows = effective_tile_grid_rows();
-        const int tot_pg = std::max(1, (over_cnt + std::max(1, cols * rows) - 1) / std::max(1, cols * rows));
-        if (tot_pg > 1) {
-          const int next_pg = std::clamp(rs.area.more_cat_page + ev.h_dir, 0, tot_pg - 1);
-          touch_detail::commit_swipe_gesture(ev.now_ms);
-          if (next_pg != rs.area.more_cat_page) {
-            rs.area.more_cat_page = next_pg;
-            mark_dirty_full();
-          } else {
-            edge_bounce().trigger(GestureAxisLock::Horizontal, ev.h_dir, PageId::AREA, ev.now_ms);
-          }
-          ev.rt->schedule_disp();
-          return true;
-        }
+      const AreaCatNav nav = AreaCatNav::resolve(rs, prefs);
+      if (ev.start_y < ly.chin_guard_y() && nav.more_total_pages > 1) {
+        bool changed = false;
+        rs.area.more_cat_page = touch_detail::step_h_pager_swipe(
+            rs.area.more_cat_page, 0, nav.more_total_pages - 1, ev.h_dir, false,
+            PageId::AREA, ev.now_ms, changed);
+        if (changed) mark_dirty_full();
+        ev.rt->schedule_disp();
+        return true;
       }
       return false;
     }
-    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW && ev.h_dir != 0) {
-      std::string cats[8];
-      const int cat_cnt = collect_area_categories(cats);
-      const int max_bar_slots = std::clamp(ly.dock_slot_count, 4, kMaxDockSlots);
-      const bool use_more_menu = (prefs.nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
+    if (rs.nav.area_subpage == AreaSubpage::OVERVIEW) {
+      const AreaCatNav nav = AreaCatNav::resolve(rs, prefs);
       auto commit_fn = [&]() { touch_detail::commit_swipe_gesture(ev.now_ms); };
-      if (cat_cnt > 1 && !has_more_overflow &&
-          touch_detail::handle_mode_bar_scroll_swipe(ev.h_dir, ev.start_y, cat_cnt,
+      if (nav.cat_cnt > 1 && !nav.has_more_overflow &&
+          touch_detail::handle_mode_bar_scroll_swipe(ev.h_dir, ev.start_y, nav.cat_cnt,
                                                      &area_cat_dock_page(), *ev.rt, commit_fn)) {
         return true;
       }
-      if (ev.start_y < ly.mode_bar_zone_top()) {
-        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        const int tot = std::max(1, rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES));
-        if (tot > 1) {
-          bool changed = false;
-          const int next_pg = touch_detail::step_h_pager_swipe(
-              pg, 1, tot, ev.h_dir, false, PageId::AREA, ev.now_ms, changed);
-          if (changed) {
-            pg = next_pg;
-            touch_detail::fetch_area_entities_browse();
-            mark_dirty_full();
-          }
-          ev.rt->schedule_disp();
-          return true;
-        }
-      }
+      return step_channel(latter_rpc::SlotChannel::AREA_ENTITIES, ly.mode_bar_zone_top(),
+                          &touch_detail::fetch_area_entities_browse);
     }
     return false;
   }
@@ -1261,13 +1155,8 @@ class AreaAppModule final : public IApp {
       last_light_bri_pct_ = cur_b;
       return false;
     }
-    if (cur_k != last_light_kelvin_) {
+    if (cur_k != last_light_kelvin_ || cur_b != last_light_bri_pct_) {
       last_light_kelvin_ = cur_k;
-      int ly0 = 0, ly1 = SCREEN_H - 1;
-      light_detail_slider_dirty_band(ly0, ly1);
-      mark_dirty_band(ly0, ly1);
-    }
-    if (cur_b != last_light_bri_pct_) {
       last_light_bri_pct_ = cur_b;
       int ly0 = 0, ly1 = SCREEN_H - 1;
       light_detail_slider_dirty_band(ly0, ly1);
@@ -1275,90 +1164,60 @@ class AreaAppModule final : public IApp {
     }
     return false;
   }
-  bool on_touch_down(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+  HitOutcome on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
     const auto &prefs = persisted_prefs();
     const auto &rt = ev.engine->runtime();
     auto &gest = touch_gesture();
     const uint16_t wid = ev.widget_id;
-    const uint32_t tkey = make_tap_target_key(PageId::AREA, wid, ev.param);
 
     const bool in_area_picker = (rs.nav.area_subpage == AreaSubpage::PICKER ||
                                  rs.area.browse_mode == "areas");
     if ((rs.nav.area_subpage > 0 || in_area_picker) && wid == WidgetId::BACK_BUTTON) {
-      if (touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        if (in_area_picker && rs.area.active_area_id.empty()) {
-          if (!prefs.home_screen_enabled && is_on_anchor_root(rs, prefs)) return true;
-          rs.nav.area_subpage = AreaSubpage::OVERVIEW;
-          if (rs.area.browse_mode == "areas") {
-            rs.area.browse_mode = "entities";
-          }
-          ev.engine->navigate_home(ev.now_ms);
-          return true;
+      if (!ev.allow()) return HitOutcome::NoRedraw;
+      if (in_area_picker && area_ctx_state().area_id.empty()) {
+        if (!prefs.home_screen_enabled && is_on_anchor_root(rs, prefs)) {
+          return HitOutcome::NoRedraw;
         }
-        const bool was_light_detail = (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
         rs.nav.area_subpage = AreaSubpage::OVERVIEW;
         if (rs.area.browse_mode == "areas") {
           rs.area.browse_mode = "entities";
         }
-        if ((in_area_picker || was_light_detail) &&
-            ev.engine->return_from_shortcut_origin(ev.now_ms)) {
-          return true;
-        }
-        mark_dirty_full();
-        rt.schedule_disp();
+        ev.engine->navigate_home(ev.now_ms);
+        return HitOutcome::NoRedraw;
       }
-      return true;
+      const bool was_light_detail = (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
+      rs.nav.area_subpage = AreaSubpage::OVERVIEW;
+      if (rs.area.browse_mode == "areas") {
+        rs.area.browse_mode = "entities";
+      }
+      if ((in_area_picker || was_light_detail) &&
+          ev.engine->return_from_shortcut_origin(ev.now_ms)) {
+        return HitOutcome::NoRedraw;
+      }
+      return HitOutcome::DirtyFull;
     }
+
     if (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
       const std::string &idom = light_insp_domain();
-      if (idom == "climate") return true;
-      if (idom == "cover" || idom == "fan") {
-        if (wid >= WidgetId::ENTITY_PRESET_BASE && wid < WidgetId::ENTITY_PRESET_BASE + 4 &&
-            touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-          gest.active = false;
-          rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
-          const int pct = std::clamp(static_cast<int>(ev.param), 0, 100);
-          light_insp_bri_pct() = pct;
-          light_insp_active() = (pct > 0);
-          const int sl_i = light_insp_slot();
-          if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
-            rs.area_entity_slots()[sl_i].level = pct;
-            rs.area_entity_slots()[sl_i].active = (pct > 0);
-          }
-          rs.area.target_entity_id = light_insp_entity_id();
-          if (pct == 0) {
-            rs.area.target_action = (idom == "cover") ? "close_cover" : "turn_off";
-            rs.area.target_level = 0;
-          } else if (pct >= 100 && idom == "cover") {
-            rs.area.target_action = "open_cover";
-            rs.area.target_level = 100;
-          } else {
-            rs.area.target_action = "set_level";
-            rs.area.target_level = pct;
-          }
-          rs.area.feedback_timer = ev.now_ms;
-          TouchGestureEngine::execute_area_action();
-          rt.schedule_disp();
-          return true;
-        }
-        if (wid == WidgetId::LIGHT_BRI_SLIDER && ev.hit != nullptr) {
-          rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
-          const int raw_b = static_cast<int>(ev.hit->norm_x(ev.tx) * 100.0f);
-          light_insp_bri_pct() = std::clamp(((raw_b + 2) / 5) * 5, 0, 100);
-          light_insp_active() = (light_insp_bri_pct() > 0);
-          rt.schedule_disp();
-        }
-        return true;
+      if (idom == "climate") return HitOutcome::Ignored;
+      if (wid == WidgetId::LIGHT_BRI_SLIDER && ev.hit != nullptr) {
+        rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
+        const int raw_b = static_cast<int>(ev.hit->norm_x(ev.tx) * 100.0f);
+        light_insp_bri_pct() = std::clamp(((raw_b + 2) / 5) * 5, 0, 100);
+        light_insp_active() = (light_insp_bri_pct() > 0);
+        if (idom == "cover" || idom == "fan") rt.schedule_disp();
+        else rt.schedule_slider_band_disp(*ev.hit);
+        return HitOutcome::KeepGesture;
       }
-      const int min_k = std::clamp(static_cast<int>(rs.area.light_insp_min_kelvin), 1500, 9000);
-      const int max_k = std::max(min_k + 200, std::clamp(static_cast<int>(rs.area.light_insp_max_kelvin), 1700, 10000));
-      if (wid == WidgetId::LIGHT_POWER_BTN && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        gest.active = false;
+      if (idom == "cover" || idom == "fan") return HitOutcome::Ignored;
+
+      if (wid == WidgetId::LIGHT_POWER_BTN) {
+        if (!ev.allow()) return HitOutcome::NoRedraw;
         const bool is_binary_insp =
-            (light_insp_domain() == "switch" || light_insp_domain() == "input_boolean") ||
-            (light_insp_domain() == "light" && rs.area.light_insp_caps == 0U && light_insp_bri_pct() < 0);
+            (idom == "switch" || idom == "input_boolean") ||
+            (idom == "light" && rs.area.light_insp_caps == 0U && light_insp_bri_pct() < 0);
         const bool next_on = is_binary_insp
                                  ? !light_insp_active()
                                  : !(light_insp_active() && light_insp_bri_pct() > 0);
@@ -1374,69 +1233,10 @@ class AreaAppModule final : public IApp {
             else if (next_on && sl->level == 0) sl->level = light_insp_bri_pct();
           }
         }
-        rs.area.target_entity_id = light_insp_entity_id();
-        rs.area.target_action = next_on ? "turn_on" : "turn_off";
-        rs.area.target_level = is_binary_insp ? (next_on ? 100 : 0) : (next_on ? light_insp_bri_pct() : 0);
-        rs.area.target_code.clear();
-        rs.area.feedback_timer = ev.now_ms;
-        TouchGestureEngine::execute_area_action();
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
-      }
-      if (wid >= WidgetId::LIGHT_SWATCH_BASE && wid < WidgetId::LIGHT_SWATCH_BASE + 4 &&
-          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        gest.active = false;
-        const int sw_i = static_cast<int>(wid - WidgetId::LIGHT_SWATCH_BASE);
-        const uint16_t caps = area_light_insp_effective_caps(rs.area.light_insp_caps);
-        const bool has_ct = (caps & kLightCapColorTemp) != 0U;
-        rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
-        light_insp_active() = true;
-        if (light_insp_bri_pct() <= 0) light_insp_bri_pct() = 75;
-        rs.area.target_entity_id = light_insp_entity_id();
-        if (has_ct) {
-          static constexpr int kTargets[4] = {2200, 2700, 4000, 6000};
-          const int span_k = min_k + ((max_k - min_k) * sw_i) / 3;
-          const int k_val = std::clamp((kTargets[sw_i] >= min_k && kTargets[sw_i] <= max_k) ? kTargets[sw_i] : span_k,
-                                       min_k, max_k);
-          light_insp_kelvin() = k_val;
-          if (BrowseSlotItem *sl = touch_detail::find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
-            sl->active = true;
-            sl->kelvin = k_val;
-            sl->has_color = false;
-          }
-          rs.area.target_action = "set_kelvin";
-          rs.area.target_level = k_val;
-          rs.area.target_code.clear();
-        } else {
-          static constexpr const char *kColorHexes[4] = {"#FFB347", "#FF6B6B", "#48CAE4", "#9B5DE5"};
-          const uint32_t rgb24 = parse_hex_rgb_u24(kColorHexes[sw_i], 0xFFB347U);
-          float hue = 35.0f, sat = 0.85f;
-          rgb24_to_hsv(rgb24, hue, sat);
-          light_insp_hue_deg() = hue;
-          light_insp_sat() = sat;
-          area_color_hex_param() = kColorHexes[sw_i];
-          if (BrowseSlotItem *sl = touch_detail::find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
-            sl->active = true;
-            sl->has_color = true;
-            sl->color_rgb = rgb24;
-          }
-          rs.area.target_action = "set_color";
-          rs.area.target_level = -1;
-          rs.area.target_code = kColorHexes[sw_i];
-        }
-        rs.area.feedback_timer = ev.now_ms;
-        TouchGestureEngine::execute_area_action();
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
-      }
-      if (wid == WidgetId::LIGHT_COLOR_BTN && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        gest.active = false;
-        light_insp_mode() = (light_insp_mode() == 0) ? 1 : 0;
-        mark_dirty_full();
-        rt.schedule_disp();
-        return true;
+        touch_detail::dispatch_light_insp_action(
+            next_on ? "turn_on" : "turn_off",
+            is_binary_insp ? (next_on ? 100 : 0) : (next_on ? light_insp_bri_pct() : 0), ev.now_ms);
+        return HitOutcome::DirtyFull;
       }
       if (wid == WidgetId::COLOR_WHEEL_RING) {
         const auto wg = area_light_insp_wheel_geom(rs.area.light_insp_caps);
@@ -1452,45 +1252,44 @@ class AreaAppModule final : public IApp {
           light_insp_sat() = sat;
           update_area_light_inspector_hex(hue, sat);
           const int r_out = (wg.max_r_px > 0) ? wg.max_r_px : dp_px(wg.outer_r_466);
-          rt.schedule_band_disp(std::max(0, wg.cy - r_out - 14), std::min(SCREEN_H - 1, wg.cy + r_out + 14));
+          rt.schedule_band_disp(std::max(0, wg.cy - r_out - 14),
+                                std::min(SCREEN_H - 1, wg.cy + r_out + 14));
+          return HitOutcome::KeepGesture;
         }
-        return true;
+        return HitOutcome::Ignored;
       }
       if (wid == WidgetId::LIGHT_TEMP_SLIDER && ev.hit != nullptr) {
+        const int min_k = std::clamp(static_cast<int>(rs.area.light_insp_min_kelvin), 1500, 9000);
+        const int max_k = std::max(min_k + 200,
+                                   std::clamp(static_cast<int>(rs.area.light_insp_max_kelvin), 1700, 10000));
         rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
         const int raw_k = min_k +
             static_cast<int>(ev.hit->norm_x(ev.tx) * static_cast<float>(max_k - min_k));
         light_insp_kelvin() = std::clamp(((raw_k + 50) / 100) * 100, min_k, max_k);
         rt.schedule_slider_band_disp(*ev.hit);
-        return true;
-      }
-      if (wid == WidgetId::LIGHT_BRI_SLIDER && ev.hit != nullptr) {
-        rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
-        const int raw_b = static_cast<int>(ev.hit->norm_x(ev.tx) * 100.0f);
-        light_insp_bri_pct() = std::clamp(((raw_b + 2) / 5) * 5, 0, 100);
-        light_insp_active() = (light_insp_bri_pct() > 0);
-        rt.schedule_slider_band_disp(*ev.hit);
+        return HitOutcome::KeepGesture;
       }
     }
-    return true;
+    return HitOutcome::Ignored;
   }
-  bool on_hit(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+
+  HitOutcome on_hit(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
-    const auto &rt = ev.engine->runtime();
+    const auto &prefs = persisted_prefs();
     const uint16_t wid = ev.widget_id;
-    const uint32_t tkey = make_tap_target_key(PageId::AREA, wid, ev.param);
     static constexpr const char *kClimModes[6] = {"heat", "cool", "heat_cool", "off", "fan_only", "dry"};
     static constexpr const char *kClimLabels[6] = {"Heat", "Cool", "Auto", "Off", "Fan", "Dry"};
 
-    if (wid == WidgetId::AREA_PICKER_PILL &&
-        touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+    if (wid == WidgetId::AREA_PICKER_PILL) {
       if (rs.nav.area_subpage == AreaSubpage::PICKER) {
-        if (rs.area.active_area_id.empty()) {
-          if (!persisted_prefs().home_screen_enabled && is_on_anchor_root(rs, persisted_prefs())) return true;
+        if (area_ctx_state().area_id.empty()) {
+          if (!prefs.home_screen_enabled && is_on_anchor_root(rs, prefs)) {
+            return HitOutcome::NoRedraw;
+          }
           rs.nav.area_subpage = AreaSubpage::OVERVIEW;
           ev.engine->navigate_home(ev.now_ms);
-          return true;
+          return HitOutcome::NoRedraw;
         }
         rs.nav.area_subpage = AreaSubpage::OVERVIEW;
       } else {
@@ -1503,270 +1302,308 @@ class AreaAppModule final : public IApp {
         }
         touch_detail::fetch_area_list_browse();
       }
-      mark_dirty_full();
-      rt.schedule_disp();
-      return true;
+      return HitOutcome::DirtyFull;
     }
+
+    auto step_area_slot_pager = [&](latter_rpc::SlotChannel ch, int delta, void (*fetch_fn)()) -> HitOutcome {
+      int &pg = rs.slot_page_for(ch);
+      const int tot = std::max(1, rs.slot_total_pages_for(ch));
+      const int next_pg = std::clamp(pg + delta, 1, tot);
+      if (next_pg == pg) return HitOutcome::NoRedraw;
+      pg = next_pg;
+      fetch_fn();
+      return HitOutcome::DirtyFull;
+    };
+
     if (rs.nav.area_subpage == AreaSubpage::PICKER || rs.area.browse_mode == "areas") {
-      int &a_pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_LIST);
-      const int a_tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_LIST);
       const int list_cap = static_cast<int>(DeviceRuntimeState::kListSlotsPerPage);
-      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT ||
-           wid == WidgetId::CHEVRON_UP || wid == WidgetId::CHEVRON_DOWN) &&
-          a_tot > 1 && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int delta = (wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_UP) ? -1 : 1;
-        const int next_pg = std::clamp(a_pg + delta, 1, a_tot);
-        if (next_pg != a_pg) {
-          a_pg = next_pg;
-          touch_detail::fetch_area_list_browse();
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
-      } else if (wid >= WidgetId::AREA_PICKER_TILE_BASE && wid < WidgetId::AREA_PICKER_TILE_BASE + list_cap &&
-                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::PAGER_CHEVRON ||
+          wid == WidgetId::CHEVRON_UP ||
+          wid == WidgetId::CHEVRON_DOWN) {
+        const int delta = (wid == WidgetId::PAGER_CHEVRON)
+                              ? pager_dir(ev)
+                              : ((wid == WidgetId::CHEVRON_UP) ? -1 : 1);
+        return step_area_slot_pager(
+            latter_rpc::SlotChannel::AREA_LIST, delta, &touch_detail::fetch_area_list_browse);
+      }
+      if (wid == WidgetId::CONTROL_TILE) {
         const int s_idx = std::clamp(static_cast<int>(ev.param), 0, list_cap - 1);
         const auto &asl = rs.area_list_slots()[s_idx];
         if (!asl.id.empty()) {
-          rs.area.active_area_id = asl.id;
-          rs.area.active_area_name = strip_trailing_paren_state(asl.name);
+          auto &ac_sel = area_ctx_state();
+          ac_sel.area_id = asl.id;
+          ac_sel.area_name = strip_trailing_paren_state(asl.name);
+          proto_domain_reducer().sync_active_area(ac_sel.area_id);
           rs.nav.area_subpage = AreaSubpage::OVERVIEW;
           rs.area.browse_mode = "entities";
           rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
           sync_home_hub_for_active_area(asl.id, home_hub_state());
-          touch_detail::do_select_active_area_latter();
+          latter_core::emit_set_active_area(ac_sel.area_id);
           touch_detail::fetch_area_entities_browse();
-          mark_dirty_full();
-          rt.schedule_disp();
+          return HitOutcome::DirtyFull;
         }
+        return HitOutcome::NoRedraw;
       }
-      return true;
+      return HitOutcome::Ignored;
     }
 
-    if (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL && light_insp_domain() == "climate") {
-      auto &hub = home_hub_state();
-      ThermostatZoneItem *ci = find_climate_item_by_id(light_insp_entity_id(), hub);
-      const uint16_t c_caps = (ci != nullptr && ci->caps != 0U) ? ci->caps : kClimateCapDefault;
-      const bool is_c = (c_caps & kClimateCapCelsius) != 0U;
+    if (rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL) {
+      const std::string &idom = light_insp_domain();
       const int sl_i = light_insp_slot();
-      if ((wid == WidgetId::CLIMATE_MINUS_BTN || wid == WidgetId::CLIMATE_PLUS_BTN) &&
-          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int cur_t = (ci != nullptr && ci->target_temp > 0)
-                              ? ci->target_temp
-                              : ((light_insp_bri_pct() > 0) ? light_insp_bri_pct() : (is_c ? 21 : 70));
-        const int next_t = step_thermostat_setpoint(
-            cur_t, (wid == WidgetId::CLIMATE_PLUS_BTN) ? 1 : -1, c_caps);
-        if (ci != nullptr) {
-          ci->target_temp = next_t;
-          for (auto &th : hub.thermostats) {
-            if (th.entity_id == ci->entity_id) th.target_temp = next_t;
-          }
-        }
-        light_insp_bri_pct() = next_t;
-        if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
-          rs.area_entity_slots()[sl_i].level = next_t;
-        }
-        hub.note_local_edit(light_insp_entity_id(), ev.now_ms);
+      auto dispatch_insp_action = [&](std::string action, int level, std::string code,
+                                      std::string fb, HitOutcome out) -> HitOutcome {
         rs.area.target_entity_id = light_insp_entity_id();
-        rs.area.target_action = "set_temperature";
-        rs.area.target_level = next_t;
-        char fb[36];
-        std::snprintf(fb, sizeof(fb), "Setpoint -> %d\xC2\xB0%c", next_t, is_c ? 'C' : 'F');
-        rs.area.action_feedback = fb;
+        rs.area.target_action = std::move(action);
+        rs.area.target_level = level;
+        rs.area.target_code = std::move(code);
+        if (!fb.empty()) rs.area.action_feedback = std::move(fb);
         rs.area.feedback_timer = ev.now_ms;
         TouchGestureEngine::execute_area_action();
-        rt.schedule_disp();
-      } else if (wid >= WidgetId::CLIMATE_MODE_BASE && wid < WidgetId::CLIMATE_MODE_BASE + 6 &&
-                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        const int m_i = static_cast<int>(wid - WidgetId::CLIMATE_MODE_BASE);
-        const bool next_on = (m_i != 3);
-        if (ci != nullptr) {
-          ci->mode = kClimModes[m_i];
-          for (auto &th : hub.thermostats) {
-            if (th.entity_id == ci->entity_id) th.mode = kClimModes[m_i];
+        return out;
+      };
+      if (idom == "climate") {
+        auto &hub = home_hub_state();
+        ThermostatZoneItem *ci = find_climate_item_by_id(light_insp_entity_id(), hub);
+        const uint16_t c_caps = (ci != nullptr && ci->caps != 0U) ? ci->caps : kClimateCapDefault;
+        const bool is_c = (c_caps & kClimateCapCelsius) != 0U;
+        if (wid == WidgetId::STEPPER_PAIR) {
+          const int cur_t = (ci != nullptr && ci->target_temp > 0)
+                                ? ci->target_temp
+                                : ((light_insp_bri_pct() > 0) ? light_insp_bri_pct() : (is_c ? 21 : 70));
+          const int next_t = step_thermostat_setpoint(
+              cur_t, (ev.part == WidgetPart::Increment) ? 1 : -1, c_caps);
+          if (ci != nullptr) {
+            ci->target_temp = next_t;
+            for (auto &th : hub.thermostats) {
+              if (th.entity_id == ci->entity_id) th.target_temp = next_t;
+            }
           }
+          light_insp_bri_pct() = next_t;
+          if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
+            rs.area_entity_slots()[sl_i].level = next_t;
+          }
+          hub.note_local_edit(light_insp_entity_id(), ev.now_ms);
+          char fb[36];
+          std::snprintf(fb, sizeof(fb), "Setpoint -> %d\xC2\xB0%c", next_t, is_c ? 'C' : 'F');
+          return dispatch_insp_action("set_temperature", next_t, {}, fb, HitOutcome::Schedule);
         }
-        light_insp_active() = next_on;
-        if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
-          rs.area_entity_slots()[sl_i].active = next_on;
+        if (wid == WidgetId::PILL_DECK_BTN) {
+          const int m_i = static_cast<int>(ev.param);
+          if (m_i < 0 || m_i >= 6) return HitOutcome::Ignored;
+          const bool next_on = (m_i != 3);
+          if (ci != nullptr) {
+            ci->mode = kClimModes[m_i];
+            for (auto &th : hub.thermostats) {
+              if (th.entity_id == ci->entity_id) th.mode = kClimModes[m_i];
+            }
+          }
+          light_insp_active() = next_on;
+          if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
+            rs.area_entity_slots()[sl_i].active = next_on;
+          }
+          hub.note_local_edit(light_insp_entity_id(), ev.now_ms);
+          return dispatch_insp_action(
+              std::string("hvac_") + kClimModes[m_i],
+              (ci != nullptr && ci->target_temp > 0) ? ci->target_temp : light_insp_bri_pct(),
+              {}, std::string("HVAC: ") + kClimLabels[m_i], HitOutcome::DirtyFull);
         }
-        hub.note_local_edit(light_insp_entity_id(), ev.now_ms);
-        rs.area.target_entity_id = light_insp_entity_id();
-        rs.area.target_action = std::string("hvac_") + kClimModes[m_i];
-        rs.area.target_level = (ci != nullptr && ci->target_temp > 0) ? ci->target_temp : light_insp_bri_pct();
-        rs.area.action_feedback = std::string("HVAC: ") + kClimLabels[m_i];
-        rs.area.feedback_timer = ev.now_ms;
-        mark_dirty_full();
-        TouchGestureEngine::execute_area_action();
-        rt.schedule_disp();
+        return HitOutcome::Ignored;
       }
-      return true;
+
+      if (idom == "cover" || idom == "fan") {
+        if (wid == WidgetId::PILL_DECK_BTN) {
+          rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
+          const int pct = std::clamp(static_cast<int>(ev.param), 0, 100);
+          light_insp_bri_pct() = pct;
+          light_insp_active() = (pct > 0);
+          if (sl_i >= 0 && sl_i < static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage)) {
+            rs.area_entity_slots()[sl_i].level = pct;
+            rs.area_entity_slots()[sl_i].active = (pct > 0);
+          }
+          const char *act = (pct == 0)
+                                ? ((idom == "cover") ? "close_cover" : "turn_off")
+                                : ((pct >= 100 && idom == "cover") ? "open_cover" : "set_level");
+          return dispatch_insp_action(act, (pct >= 100 && idom == "cover") ? 100 : pct, {}, {}, HitOutcome::DirtyFull);
+        }
+        return HitOutcome::Ignored;
+      }
+
+      if (wid == WidgetId::SWATCH_BTN) {
+        const int sw_i = std::clamp(
+            static_cast<int>(ev.slot_idx >= 0 ? ev.slot_idx : ev.param), 0, 3);
+        const uint16_t caps = area_light_insp_effective_caps(rs.area.light_insp_caps);
+        const bool has_ct = (caps & kLightCapColorTemp) != 0U;
+        rs.area.light_insp_local_edit_ms = (ev.now_ms == 0U) ? 1U : ev.now_ms;
+        light_insp_active() = true;
+        if (light_insp_bri_pct() <= 0) light_insp_bri_pct() = 75;
+        if (has_ct) {
+          int white_ks[4]{};
+          UiColor white_cs[4]{};
+          build_white_swatch_kelvins(
+              static_cast<int>(rs.area.light_insp_min_kelvin),
+              static_cast<int>(rs.area.light_insp_max_kelvin),
+              white_ks, white_cs);
+          const int k_val = white_ks[sw_i];
+          light_insp_kelvin() = k_val;
+          if (BrowseSlotItem *sl = touch_detail::find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
+            sl->active = true;
+            sl->kelvin = k_val;
+            sl->has_color = false;
+          }
+          return dispatch_insp_action("set_kelvin", k_val, {}, {}, HitOutcome::DirtyFull);
+        }
+        static constexpr const char *kColorHexes[4] = {"#FFB347", "#FF6B6B", "#48CAE4", "#9B5DE5"};
+        const uint32_t rgb24 = parse_hex_rgb_u24(kColorHexes[sw_i], 0xFFB347U);
+        float hue = 35.0f, sat = 0.85f;
+        rgb24_to_hsv(rgb24, hue, sat);
+        light_insp_hue_deg() = hue;
+        light_insp_sat() = sat;
+        area_color_hex_param() = kColorHexes[sw_i];
+        if (BrowseSlotItem *sl = touch_detail::find_area_entity_slot_by_id(rs, light_insp_entity_id())) {
+          sl->active = true;
+          sl->has_color = true;
+          sl->color_rgb = rgb24;
+        }
+        return dispatch_insp_action("set_color", -1, kColorHexes[sw_i], {}, HitOutcome::DirtyFull);
+      }
+      if (wid == WidgetId::LIGHT_COLOR_BTN) {
+        light_insp_mode() = (light_insp_mode() == 0) ? 1 : 0;
+        return HitOutcome::DirtyFull;
+      }
+      return HitOutcome::Ignored;
     }
 
+    const AreaCatNav nav = AreaCatNav::resolve(rs, prefs);
     if (rs.nav.area_subpage == AreaSubpage::MORE_CATEGORIES) {
-      std::string cats[8];
-      const int cat_cnt = collect_area_categories(cats);
-      const int max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
-      const bool use_more_menu =
-          (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
-      const int start_i = has_more_overflow ? (max_bar_slots - 1) : 0;
-      const int over_cnt = std::max(0, cat_cnt - start_i);
-      const int cols = effective_tile_grid_cols();
-      const int rows = effective_tile_grid_rows();
-      const int per_pg = std::max(1, cols * rows);
-      const int total_pages = std::max(1, (over_cnt + per_pg - 1) / per_pg);
-      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
-          total_pages > 1 && touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        const int delta = (wid == WidgetId::CHEVRON_LEFT) ? -1 : 1;
-        const int next_pg = std::clamp(rs.area.more_cat_page + delta, 0, total_pages - 1);
-        if (next_pg != rs.area.more_cat_page) {
-          rs.area.more_cat_page = next_pg;
-          mark_dirty_full();
-          rt.schedule_disp();
+      if (wid == WidgetId::PAGER_CHEVRON) {
+        if (nav.more_total_pages > 1) {
+          const int next_pg = std::clamp(
+              rs.area.more_cat_page + pager_dir(ev), 0, nav.more_total_pages - 1);
+          if (next_pg != rs.area.more_cat_page) {
+            rs.area.more_cat_page = next_pg;
+            return HitOutcome::DirtyFull;
+          }
         }
-        return true;
+        return HitOutcome::NoRedraw;
       }
-      if (wid >= WidgetId::AREA_MORE_CAT_BASE && wid < WidgetId::AREA_MORE_CAT_BASE + 8 &&
-          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      if (wid == WidgetId::TILE_GRID_CARD) {
         const int c_idx = (ev.hit != nullptr) ? static_cast<int>(ev.param) : -1;
-        if (c_idx >= 0 && c_idx < cat_cnt) {
-          rs.area.domain_filter = cats[c_idx];
+        if (c_idx >= 0 && c_idx < nav.cat_cnt) {
+          rs.area.domain_filter = nav.cats[c_idx];
           rs.nav.area_subpage = AreaSubpage::OVERVIEW;
           rs.area.more_cat_page = 0;
           rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
           touch_detail::fetch_area_entities_browse();
-          mark_dirty_full();
-          rt.schedule_disp();
+          return HitOutcome::DirtyFull;
         }
+        return HitOutcome::NoRedraw;
       }
-      return true;
+      return HitOutcome::Ignored;
     }
 
     if (rs.nav.area_subpage == AreaSubpage::OVERVIEW) {
-      std::string cats[8];
-      const int cat_cnt = collect_area_categories(cats);
-      const int max_bar_slots = std::clamp(layout().dock_slot_count, 4, kMaxDockSlots);
-      const bool use_more_menu =
-          (persisted_prefs().nav_bar_overflow_enum() == NavBarOverflowMode::MoreMenu);
-      const bool has_more_overflow = use_more_menu && (cat_cnt > max_bar_slots);
-      const int bar_slots = has_more_overflow ? max_bar_slots : cat_cnt;
-      const int more_slot = has_more_overflow ? (max_bar_slots - 1) : -1;
-      int cur_cat_idx = 0;
-      for (int i = 0; i < cat_cnt; ++i) {
-        if (cats[i] == rs.area.domain_filter) { cur_cat_idx = i; break; }
+      if (nav.cat_cnt >= 1) {
+        const int eff_cur_slot =
+            (nav.has_more_overflow && nav.active_idx >= nav.more_slot) ? -1 : nav.vis_active;
+        const HitOutcome mb = touch_detail::handle_mode_bar_tap(
+            ev, nav.bar_slots, eff_cur_slot,
+            nav.has_more_overflow ? nullptr : &area_cat_dock_page(),
+            [&](int bar_idx) {
+              if (nav.has_more_overflow && bar_idx == nav.more_slot) {
+                rs.nav.area_subpage = AreaSubpage::MORE_CATEGORIES;
+                rs.area.more_cat_page = 0;
+              } else if (bar_idx >= 0 && bar_idx < nav.cat_cnt) {
+                rs.area.domain_filter = nav.cats[bar_idx];
+                rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
+                touch_detail::fetch_area_entities_browse();
+              }
+            });
+        if (mb != HitOutcome::Ignored) return mb;
       }
-      const int vis_active = (has_more_overflow && cur_cat_idx >= more_slot) ? more_slot : cur_cat_idx;
-      if (cat_cnt >= 1 &&
-          touch_detail::handle_mode_bar_tap(
-              wid, ev.hit, ev.now_ms, PageId::AREA, bar_slots, vis_active,
-              has_more_overflow ? nullptr : &area_cat_dock_page(), rt,
-              [&](int bar_idx) {
-                if (has_more_overflow && bar_idx == more_slot) {
-                  rs.nav.area_subpage = AreaSubpage::MORE_CATEGORIES;
-                  rs.area.more_cat_page = 0;
-                  mark_dirty_full();
-                  rt.schedule_disp();
-                  return;
-                }
-                if (bar_idx >= 0 && bar_idx < cat_cnt) {
-                  rs.area.domain_filter = cats[bar_idx];
-                  rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES) = 1;
-                  touch_detail::fetch_area_entities_browse();
-                  mark_dirty_full();
-                  rt.schedule_disp();
-                }
-              })) {
-        return true;
+
+      if (wid == WidgetId::PAGER_CHEVRON) {
+        return step_area_slot_pager(
+            latter_rpc::SlotChannel::AREA_ENTITIES, pager_dir(ev), &touch_detail::fetch_area_entities_browse);
       }
-      const int card_cap = static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage);
-      if ((wid == WidgetId::CHEVRON_LEFT || wid == WidgetId::CHEVRON_RIGHT) &&
-          touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-        int &pg = rs.slot_page_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        const int tot = rs.slot_total_pages_for(latter_rpc::SlotChannel::AREA_ENTITIES);
-        const int next_pg = std::clamp(pg + ((wid == WidgetId::CHEVRON_LEFT) ? -1 : 1), 1, std::max(1, tot));
-        if (next_pg != pg) {
-          pg = next_pg;
-          touch_detail::fetch_area_entities_browse();
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
-      } else if (((wid >= WidgetId::AREA_CARD_TOGGLE && wid < WidgetId::AREA_CARD_TOGGLE + card_cap) ||
-                  (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + card_cap)) &&
-                 touch_router().allow_tap(ev.now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+
+      if (wid == WidgetId::CONTROL_TILE) {
+        const int card_cap = static_cast<int>(DeviceRuntimeState::kCardSlotsPerPage);
         const int idx = std::clamp(static_cast<int>(ev.param), 0, card_cap - 1);
         auto &sl = rs.area_entity_slots()[idx];
-        if (!sl.id.empty() && sl.type != "text") {
-          const bool is_card_body = (wid >= WidgetId::AREA_CARD_TAP && wid < WidgetId::AREA_CARD_TAP + card_cap);
-          const bool is_switch = (sl.type == "switch" || sl.type == "input_boolean");
-          const bool can_inspect_light = (sl.type == "light");
-          const bool can_inspect_cover = (sl.type == "cover") && ((sl.caps != 0U) || (sl.level >= 0));
-          const bool can_inspect_fan = (sl.type == "fan") && ((sl.caps != 0U) || (sl.level >= 0));
-          if (is_card_body &&
-              (can_inspect_light || is_switch || can_inspect_cover || can_inspect_fan || sl.type == "climate")) {
-            light_insp_entity_id() = sl.id;
-            light_insp_name() = strip_trailing_paren_state(sl.name);
-            light_insp_domain() = sl.type;
-            light_insp_slot() = idx;
-            light_insp_active() = sl.active;
-            rs.area.light_insp_caps = sl.caps;
-            rs.area.light_insp_local_edit_ms = 0U;
-            if (sl.type == "light") {
-              (void)sync_light_inspector_from_slot(sl, rs.area, true);
-            } else if (is_switch) {
-              rs.area.light_insp_caps = 0U;
-              light_insp_bri_pct() = -1;
-            } else if (sl.type == "climate") {
-              const ThermostatZoneItem *ci = find_climate_item_by_id_const(sl.id);
-              light_insp_bri_pct() = (ci != nullptr && ci->target_temp > 0)
-                                         ? ci->target_temp
-                                         : ((sl.level > 0) ? sl.level : 70);
-            } else if (sl.level >= 0) {
-              light_insp_bri_pct() = sl.level;
-            } else {
-              light_insp_bri_pct() = sl.active ? 100 : 0;
-            }
-            rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
-            mark_dirty_full();
-            rt.schedule_disp();
-          } else if (is_card_body && sl.type == "media_player") {
-            const std::string spk_id = sl.id;
-            std::string spk_name = strip_trailing_paren_state(sl.name);
-            if (spk_name.rfind("Speaker: ", 0) == 0 && spk_name.size() > 9U) {
-              spk_name.erase(0, 9U);
-            }
-            if (spk_name.empty()) {
-              spk_name = spk_id;
-            }
-            const std::string cur_spk = touch_detail::resolve_music_speaker_entity(rs);
-            ev.engine->launch_dock_app(PageId::MUSIC, ev.now_ms);
-            if (spk_id != cur_spk && spk_id.rfind("media_player.", 0) == 0) {
-              rs.music.target_speaker_id = spk_id;
-              rs.music.target_speaker_name = spk_name;
-              latter_runtime().speaker_activate_target(/*transfer_queue=*/false, ev.now_ms);
-            }
+        if (sl.id.empty() || sl.type == "text") return HitOutcome::NoRedraw;
+
+        const bool is_card_body = (ev.part == WidgetPart::Primary);
+        const bool is_switch = (sl.type == "switch" || sl.type == "input_boolean");
+        const bool can_inspect_light = (sl.type == "light");
+        const bool can_inspect_cover = (sl.type == "cover") && ((sl.caps != 0U) || (sl.level >= 0));
+        const bool can_inspect_fan = (sl.type == "fan") && ((sl.caps != 0U) || (sl.level >= 0));
+        if (is_card_body &&
+            (can_inspect_light || is_switch || can_inspect_cover || can_inspect_fan || sl.type == "climate")) {
+          light_insp_entity_id() = sl.id;
+          light_insp_name() = strip_trailing_paren_state(sl.name);
+          light_insp_domain() = sl.type;
+          light_insp_slot() = idx;
+          light_insp_active() = sl.active;
+          rs.area.light_insp_caps = sl.caps;
+          rs.area.light_insp_local_edit_ms = 0U;
+          if (sl.type == "light") {
+            (void)sync_light_inspector_from_slot(sl, rs.area, true);
+          } else if (is_switch) {
+            rs.area.light_insp_caps = 0U;
+            light_insp_bri_pct() = -1;
+          } else if (sl.type == "climate") {
+            const ThermostatZoneItem *ci = find_climate_item_by_id_const(sl.id);
+            light_insp_bri_pct() = (ci != nullptr && ci->target_temp > 0)
+                                       ? ci->target_temp
+                                       : ((sl.level > 0) ? sl.level : 70);
+          } else if (sl.level >= 0) {
+            light_insp_bri_pct() = sl.level;
           } else {
-            rs.area.target_entity_id = sl.id;
-            const bool next_act = (sl.type == "scene") ? true : !sl.active;
-            std::string verb = "toggle";
-            if (sl.type == "scene") verb = "turn_on";
-            else if (sl.type == "cover") verb = next_act ? "open_cover" : "close_cover";
-            else if (sl.type == "lock" || sl.id.rfind("lock.", 0) == 0) verb = next_act ? "unlock" : "lock";
-            else if (sl.type == "media_player") verb = "toggle";
-            else verb = next_act ? "turn_on" : "turn_off";
-            const std::string ok_fb = strip_trailing_paren_state(sl.name);
-            if (ev.engine->gate_or_dispatch_area_action(
-                    sl.id, verb, next_act ? 100 : 0, "PERIMETER PIN", ev.now_ms, ok_fb)) {
-              sl.active = next_act;
-              if (sl.type == "light" || sl.type == "fan") {
-                if (!next_act && sl.level >= 0) sl.level = 0;
-                else if (next_act && sl.level == 0) sl.level = 100;
-              }
-            }
+            light_insp_bri_pct() = sl.active ? 100 : 0;
+          }
+          rs.nav.area_subpage = AreaSubpage::LIGHT_DETAIL;
+          return HitOutcome::DirtyFull;
+        }
+        if (is_card_body && sl.type == "media_player") {
+          const std::string spk_id = sl.id;
+          std::string spk_name = strip_trailing_paren_state(sl.name);
+          if (spk_name.rfind("Speaker: ", 0) == 0 && spk_name.size() > 9U) {
+            spk_name.erase(0, 9U);
+          }
+          if (spk_name.empty()) {
+            spk_name = spk_id;
+          }
+          const std::string cur_spk = touch_detail::resolve_music_speaker_entity(rs);
+          ev.engine->launch_dock_app(PageId::MUSIC, ev.now_ms);
+          if (spk_id != cur_spk && spk_id.rfind("media_player.", 0) == 0) {
+            rs.music.target_speaker_id = spk_id;
+            rs.music.target_speaker_name = spk_name;
+            latter_runtime().music_op(latter_core::MusicRuntimeOp::SpeakerActivate, 0, ev.now_ms);
+          }
+          return HitOutcome::NoRedraw;
+        }
+
+        rs.area.target_entity_id = sl.id;
+        const bool next_act = (sl.type == "scene") ? true : !sl.active;
+        std::string verb = "toggle";
+        if (sl.type == "scene") verb = "turn_on";
+        else if (sl.type == "cover") verb = next_act ? "open_cover" : "close_cover";
+        else if (sl.type == "lock" || sl.id.rfind("lock.", 0) == 0) verb = next_act ? "unlock" : "lock";
+        else if (sl.type == "media_player") verb = "toggle";
+        else verb = next_act ? "turn_on" : "turn_off";
+        const std::string ok_fb = strip_trailing_paren_state(sl.name);
+        if (ev.engine->gate_or_dispatch_area_action(
+                sl.id, verb, next_act ? 100 : 0, "PERIMETER PIN", ev.now_ms, ok_fb)) {
+          sl.active = next_act;
+          if (sl.type == "light" || sl.type == "fan") {
+            if (!next_act && sl.level >= 0) sl.level = 0;
+            else if (next_act && sl.level == 0) sl.level = 100;
           }
         }
+        return HitOutcome::NoRedraw;
       }
     }
-    return true;
+    return HitOutcome::Ignored;
   }
 
  private:

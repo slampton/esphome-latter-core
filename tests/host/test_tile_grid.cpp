@@ -8,29 +8,16 @@ void test_tile_grid_traits_and_6geom_bezel_invariants() {
   using namespace latter_core;
   using namespace latter_ui;
 
-  struct BoardGeomSpec {
-    const char *name;
-    int w;
-    int h;
-    bool round;
-    bool wearable;
-    int corner_r;
-    int ppi;
-    int view_scale_pct;
-    bool stationary;
-    int expected_cols;
-    int expected_rows;
-  };
-  static constexpr BoardGeomSpec kBoards[9] = {
-      {"320x480_rect",      320, 480, false, false,   0, 165, 145, false, 2, 3},
-      {"410x502_wearable",  410, 502, false, true,  116, 315, 100, false, 2, 3},
-      {"466x466_round",     466, 466, true,  false, 233, 266, 100, false, 2, 3},
-      {"480x480_square",    480, 480, false, false,  76, 313, 100, false, 2, 3},
-      {"720x720_square",    720, 720, false, false,   0, 254, 145, true,  3, 3},
-      {"360x360_mini",      360, 360, true,  false, 180, 255, 100, false, 2, 2},
-      {"800x480_wide",      800, 480, false, false,   0, 187, 135, true,  4, 2},
-      {"1024x600_wide",    1024, 600, false, false,   0, 170, 145, true,  4, 3},
-      {"1280x800_tablet",  1280, 800, false, false,   0, 149, 150, true,  4, 3},
+  static constexpr int kExpectedGrid[9][2] = {
+      {2, 3},  // p4_320x480_rect
+      {2, 3},  // s3_410x502_wrist
+      {2, 3},  // s3_466x466_pocket
+      {2, 3},  // s3_480x480_mobile
+      {3, 3},  // p4_720x720_desk
+      {2, 2},  // s3_360x360_mini
+      {4, 2},  // p4_800x480_wide
+      {4, 3},  // p4_1024x600_wall
+      {4, 3},  // p4_1280x800_tab
   };
 
   // Extra edge-case trait checks
@@ -42,11 +29,12 @@ void test_tile_grid_traits_and_6geom_bezel_invariants() {
   static_assert(tile_grid_cols_for(800, 800, true, 266, 0, false) == 2);
   static_assert(tile_grid_rows_for(1024, 600, false, 266, 0, false) == 3);
 
-  for (const auto &b : kBoards) {
+  for (size_t bi = 0; bi < 9U; ++bi) {
+    const auto &b = kAllNinePanels[bi];
     const int cols = tile_grid_cols_for(b.w, b.h, b.round, b.ppi, b.view_scale_pct, b.stationary);
     const int rows = tile_grid_rows_for(b.w, b.h, b.round, b.ppi, b.view_scale_pct, b.stationary);
-    LATTER_CHECK(cols == b.expected_cols);
-    LATTER_CHECK(rows == b.expected_rows);
+    LATTER_CHECK(cols == kExpectedGrid[bi][0]);
+    LATTER_CHECK(rows == kExpectedGrid[bi][1]);
 
     const auto geom = compute_tile_grid_geom(b.w, b.h, b.corner_r, b.round, cols, rows,
                                              b.ppi, b.view_scale_pct, b.stationary);
@@ -67,10 +55,15 @@ void test_tile_grid_traits_and_6geom_bezel_invariants() {
           for (int cw = 1; cw <= cols - c; ++cw) {
             const TileRect tr = tile_grid_cell_rect(geom, c, r, cw, rh);
             LATTER_CHECK(tr.w >= min_hit && tr.h >= min_hit);
-            LATTER_CHECK(is_inside_bezel_for(tr.x, tr.y, b.w, b.h, b.round, b.wearable, 5, b.corner_r));
-            LATTER_CHECK(is_inside_bezel_for(tr.x + tr.w - 1, tr.y, b.w, b.h, b.round, b.wearable, 5, b.corner_r));
-            LATTER_CHECK(is_inside_bezel_for(tr.x, tr.y + tr.h - 1, b.w, b.h, b.round, b.wearable, 5, b.corner_r));
-            LATTER_CHECK(is_inside_bezel_for(tr.x + tr.w - 1, tr.y + tr.h - 1, b.w, b.h, b.round, b.wearable, 5, b.corner_r));
+            const int corners[4][2] = {
+                {tr.x, tr.y},
+                {tr.x + tr.w - 1, tr.y},
+                {tr.x, tr.y + tr.h - 1},
+                {tr.x + tr.w - 1, tr.y + tr.h - 1},
+            };
+            for (const auto &pt : corners) {
+              LATTER_CHECK(is_inside_bezel_for(pt[0], pt[1], b.w, b.h, b.round, b.wearable, 5, b.corner_r));
+            }
           }
         }
       }
@@ -110,18 +103,29 @@ void test_tile_grid_solver_reflow_and_compaction() {
       }
       return nullptr;
     };
-    const auto *p10 = find_pl(10);
-    const auto *p11 = find_pl(11);
-    const auto *p12 = find_pl(12);
-    const auto *p13 = find_pl(13);
-    const auto *p14 = find_pl(14);
-    const auto *p15 = find_pl(15);
-    LATTER_CHECK(p10 != nullptr && p10->visual_page == 0 && p10->col == 0 && p10->row == 0 && p10->col_span == 2 && p10->row_span == 2);
-    LATTER_CHECK(p11 != nullptr && p11->visual_page == 0 && p11->col == 2 && p11->row == 0 && p11->col_span == 1 && p11->row_span == 1);
-    LATTER_CHECK(p12 != nullptr && p12->visual_page == 0 && p12->col == 2 && p12->row == 1 && p12->col_span == 1 && p12->row_span == 2);
-    LATTER_CHECK(p13 != nullptr && p13->visual_page == 0 && p13->col == 0 && p13->row == 2 && p13->col_span == 2 && p13->row_span == 1);
-    LATTER_CHECK(p14 != nullptr && p14->visual_page == 1 && p14->col == 0 && p14->row == 0 && p14->col_span == 3 && p14->row_span == 1 && p14->source_page == 0);
-    LATTER_CHECK(p15 != nullptr && p15->visual_page == 1 && p15->col == 0 && p15->row == 1 && p15->col_span == 1 && p15->row_span == 1);
+    struct ExpectedPl {
+      int16_t idx;
+      int8_t vis_pg;
+      int8_t col;
+      int8_t row;
+      uint8_t cs;
+      uint8_t rs;
+      int8_t src_pg;
+    };
+    static constexpr ExpectedPl kExp[6] = {
+        {10, 0, 0, 0, 2, 2, -1},
+        {11, 0, 2, 0, 1, 1, -1},
+        {12, 0, 2, 1, 1, 2, -1},
+        {13, 0, 0, 2, 2, 1, -1},
+        {14, 1, 0, 0, 3, 1, 0},
+        {15, 1, 0, 1, 1, 1, -1},
+    };
+    for (const auto &e : kExp) {
+      const auto *p = find_pl(e.idx);
+      LATTER_CHECK(p != nullptr && p->visual_page == e.vis_pg && p->col == e.col &&
+                   p->row == e.row && p->col_span == e.cs && p->row_span == e.rs);
+      if (e.src_pg >= 0) LATTER_CHECK(p->source_page == e.src_pg);
+    }
   }
 
   // 3. Cross-device 3x3 -> 2x3 reflow + empty logical page compaction + custom title inheritance
@@ -301,7 +305,7 @@ void test_tile_grid_render_and_horizontal_touch() {
   using namespace latter_core;
   using namespace latter_ui;
 
-  HostSurfaceFixture fix{};
+  auto &fix = shared_ui_fixture();
   reset_runtime_state();
   reset_all_proto_rev_guards();
   touch_router() = TouchRouter{};
@@ -342,46 +346,34 @@ void test_tile_grid_render_and_horizontal_touch() {
   LATTER_CHECK(pinned_total_pages() >= 2);
 
   // 1. Render PageId::PINNED page 0 and verify tiles + CHEVRON_RIGHT (CHEVRON_LEFT disabled on page 0)
-  rs.nav.gui_page = PageId::PINNED;
   rs.nav.pinned_menu_page = 0;
   rs.nav.menu_scroll_active = false;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::PINNED);
 
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_LEFT) == nullptr);
-  const HitRegion *chev_r = frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Decrement) == nullptr);
+  const HitRegion *chev_r = frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment);
   LATTER_CHECK(chev_r != nullptr);
   const int min_7mm = mm_to_px(7.0f);
   LATTER_CHECK(chev_r->width() + 2 * static_cast<int>(chev_r->hit_pad) >= min_7mm);
   LATTER_CHECK(chev_r->height() + 2 * static_cast<int>(chev_r->hit_pad) >= min_7mm);
 
   // On 3x3 (9 slots) / 4x3 (12 slots), verify slots >= 6 exist and dispatch cleanly!
-  MockRpcOutbox rpc_box{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&rpc_box);
-  link_state().ha_connected = true;
-
-  if (per_pg > 6) {
-    // Slot 7 has state = 7 % 3 == 1 (off, tappable!)
-    const HitRegion *slot7 = frame_hits().find_by_id(static_cast<uint16_t>(WidgetId::PINNED_CARD_BASE + 7));
-    LATTER_CHECK(slot7 != nullptr && slot7->param == 7);
-    eng.on_touch_down(slot7->cx(), slot7->cy(), 10000U);
-    eng.on_touch_up(10035U);
-    std::string wire;
-    for (const auto &f : rpc_box.published) wire += f;
-    LATTER_CHECK(wire.find("light.pin_7") != std::string::npos);
+  {
+    ScopedRpcOutbox rpc{};
+    if (per_pg > 6) {
+      // Slot 7 has state = 7 % 3 == 1 (off, tappable!)
+      const HitRegion *slot7 = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 7);
+      LATTER_CHECK(slot7 != nullptr && slot7->param == 7);
+      tap_hit(eng, slot7, 10000U);
+      LATTER_CHECK(rpc.contains("light.pin_7"));
+    }
   }
-  reset_test_rpc_outbox();
 
   // 2. Horizontal swipe RIGHT on page 0 -> boundary edge bounce (Horizontal) & full-frame bounce flag!
   const int swipe_dx = KinematicMetrics::for_ppi(LATTER_PANEL_PPI).swipe_live_px + 14;
   edge_bounce().clear();
   reset_test_spies();
-  eng.on_touch_down(SCREEN_CX - swipe_dx / 2, SCREEN_CY, 12000U);
-  eng.on_touch_move(SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 12040U);
-  eng.on_touch_up(12060U);
+  drag_points(eng, SCREEN_CX - swipe_dx / 2, SCREEN_CY, SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 12000U);
   LATTER_CHECK(!rs.nav.menu_scroll_active);
   LATTER_CHECK(edge_bounce().is_active(PageId::PINNED, GestureAxisLock::Horizontal, 12080U));
   LATTER_CHECK(any_page_horiz_bounce_active(PageId::PINNED, 0, 12080U));
@@ -389,9 +381,7 @@ void test_tile_grid_render_and_horizontal_touch() {
 
   // 3. Horizontal swipe LEFT on page 0 -> advances to page 1 via menu_scroll_transition!
   reset_test_spies();
-  eng.on_touch_down(SCREEN_CX + swipe_dx / 2, SCREEN_CY, 13000U);
-  eng.on_touch_move(SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 13040U);
-  eng.on_touch_up(13060U);
+  drag_points(eng, SCREEN_CX + swipe_dx / 2, SCREEN_CY, SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 13000U);
   LATTER_CHECK(rs.nav.menu_scroll_active);
   LATTER_CHECK(rs.nav.menu_scroll_dir == 1);
   LATTER_CHECK(rs.nav.menu_scroll_target_page == 1);
@@ -400,25 +390,16 @@ void test_tile_grid_render_and_horizontal_touch() {
   // Render mid-scroll horizontal transition cleanly without crashes
   rs.nav.menu_scroll_start_ms = 13060U;
   fix.ctx.now_ms = 13140U;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::PINNED);
 
   // Complete scroll to page 1 and tap CHEVRON_LEFT -> navigates back to page 0!
   rs.nav.menu_scroll_active = false;
   rs.nav.pinned_menu_page = 1;
   fix.ctx.now_ms = 14000U;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::PINNED);
 
-  const HitRegion *chev_l = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
-  LATTER_CHECK(chev_l != nullptr);
   reset_test_spies();
-  eng.on_touch_down(chev_l->cx(), chev_l->cy(), 14100U);
-  eng.on_touch_up(14135U);
+  tap_slot(eng, WidgetId::PAGER_CHEVRON, -1, 14100U, WidgetPart::Decrement);
   LATTER_CHECK(rs.nav.menu_scroll_active);
   LATTER_CHECK(rs.nav.menu_scroll_dir == -1);
   LATTER_CHECK(rs.nav.menu_scroll_target_page == 0);
@@ -457,65 +438,49 @@ void test_tile_grid_render_and_horizontal_touch() {
     push_span("Wide Bar", 0, 0, 2, 1, 1);
     push_span("Unit", 0, 1, 1, 1, 0);
   }
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0) != nullptr);
-  LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 1) != nullptr);
+  fix.render_page_full(PageId::PINNED);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0) != nullptr);
+  LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 1) != nullptr);
 
   // 5. Tools Launcher shares the tile-grid renderer, horizontal edge bounce, and >= 16 slot range
-  rs.nav.gui_page = PageId::TOOLS;
   rs.nav.tools_subpage = ToolsSubpage::LAUNCHER;
   rs.nav.tools_menu_page = 0;
   rs.nav.menu_scroll_active = false;
   persisted_prefs() = PersistedDevicePrefs{};
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::TOOLS, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::TOOLS);
 
-  const HitRegion *tool0 = frame_hits().find_by_id(WidgetId::TOOLS_CARD_BASE + 0);
+  const HitRegion *tool0 = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
   LATTER_CHECK(tool0 != nullptr && tool0->param > 0);
   edge_bounce().clear();
-  eng.on_touch_down(SCREEN_CX - swipe_dx / 2, SCREEN_CY, 16000U);
-  eng.on_touch_move(SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 16040U);
-  eng.on_touch_up(16060U);
+  drag_points(eng, SCREEN_CX - swipe_dx / 2, SCREEN_CY, SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 16000U);
   LATTER_CHECK(edge_bounce().is_active(PageId::TOOLS, GestureAxisLock::Horizontal, 16080U));
   LATTER_CHECK(any_page_horiz_bounce_active(PageId::TOOLS, 0, 16080U));
 
   // Tapping a Tools launcher tile launches its subpage
-  eng.on_touch_down(tool0->cx(), tool0->cy(), 17000U);
-  eng.on_touch_up(17035U);
+  tap_hit(eng, tool0, 17000U);
   LATTER_CHECK(rs.nav.tools_subpage == tool0->param);
 
   // 6. System Root Menu (system_menu_mode == 0) shares the adaptive tile-grid renderer & horizontal paging
-  rs.nav.gui_page = PageId::SYSTEM;
   rs.nav.system_menu_mode = SystemMenuMode::DASHBOARD;
   rs.nav.system_dashboard_page = 0;
   rs.nav.menu_scroll_active = false;
-  dirty_band() = DirtyBandTracker{};
-  (void)dirty_band().begin_frame(PageId::SYSTEM, 0, 0U, true);
-  frame_hits().clear();
-  render_active_page(fix.surf, fix.ctx);
+  fix.render_page_full(PageId::SYSTEM);
 
-  const HitRegion *sys0 = frame_hits().find_by_id(WidgetId::SYSTEM_CARD_BASE + 0);
+  const HitRegion *sys0 = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
   LATTER_CHECK(sys0 != nullptr && sys0->param == static_cast<int16_t>(RouteId::SETTINGS_DISPLAY));
   const int sys_total_pages = system_dashboard_page_count();
   if (cols * rows >= system_dashboard_item_count()) {
     LATTER_CHECK(sys_total_pages == 1);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) == nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) == nullptr);
   } else {
     LATTER_CHECK(sys_total_pages >= 2);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::CHEVRON_RIGHT) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::PAGER_CHEVRON, -1, WidgetPart::Increment) != nullptr);
   }
 
   // Horizontal swipe RIGHT on page 0 -> boundary edge bounce (Horizontal) & full-frame bounce flag
   edge_bounce().clear();
   reset_test_spies();
-  eng.on_touch_down(SCREEN_CX - swipe_dx / 2, SCREEN_CY, 18000U);
-  eng.on_touch_move(SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 18040U);
-  eng.on_touch_up(18060U);
+  drag_points(eng, SCREEN_CX - swipe_dx / 2, SCREEN_CY, SCREEN_CX + swipe_dx / 2 + 4, SCREEN_CY, 18000U);
   LATTER_CHECK(!rs.nav.menu_scroll_active);
   LATTER_CHECK(edge_bounce().is_active(PageId::SYSTEM, GestureAxisLock::Horizontal, 18080U));
   LATTER_CHECK(any_page_horiz_bounce_active(PageId::SYSTEM, 0, 18080U));
@@ -523,38 +488,26 @@ void test_tile_grid_render_and_horizontal_touch() {
   if (sys_total_pages > 1) {
     // Horizontal swipe LEFT on page 0 -> advances to page 1 via MENU_SCROLL_TRANSITION
     reset_test_spies();
-    eng.on_touch_down(SCREEN_CX + swipe_dx / 2, SCREEN_CY, 19000U);
-    eng.on_touch_move(SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 19040U);
-    eng.on_touch_up(19060U);
+    drag_points(eng, SCREEN_CX + swipe_dx / 2, SCREEN_CY, SCREEN_CX - swipe_dx / 2 - 4, SCREEN_CY, 19000U);
     LATTER_CHECK(rs.nav.menu_scroll_active);
     LATTER_CHECK(rs.nav.menu_scroll_dir == 1);
     LATTER_CHECK(rs.nav.menu_scroll_target_page == 1);
 
     rs.nav.menu_scroll_active = false;
     rs.nav.system_dashboard_page = 1;
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::SYSTEM, 0, 0U, true);
-    frame_hits().clear();
-    render_active_page(fix.surf, fix.ctx);
-    const HitRegion *sys_chev_l = frame_hits().find_by_id(WidgetId::CHEVRON_LEFT);
-    LATTER_CHECK(sys_chev_l != nullptr);
-    eng.on_touch_down(sys_chev_l->cx(), sys_chev_l->cy(), 19500U);
-    eng.on_touch_up(19535U);
+    fix.render_page_full(PageId::SYSTEM);
+    tap_slot(eng, WidgetId::PAGER_CHEVRON, -1, 19500U, WidgetPart::Decrement);
     LATTER_CHECK(rs.nav.menu_scroll_active && rs.nav.menu_scroll_dir == -1 && rs.nav.menu_scroll_target_page == 0);
 
     rs.nav.menu_scroll_active = false;
     rs.nav.system_dashboard_page = 0;
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::SYSTEM, 0, 0U, true);
-    frame_hits().clear();
-    render_active_page(fix.surf, fix.ctx);
-    sys0 = frame_hits().find_by_id(WidgetId::SYSTEM_CARD_BASE + 0);
+    fix.render_page_full(PageId::SYSTEM);
+    sys0 = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
     LATTER_CHECK(sys0 != nullptr && sys0->param == static_cast<int16_t>(RouteId::SETTINGS_DISPLAY));
   }
 
   // Tapping Display tile launches SystemMenuMode::DISPLAY
-  eng.on_touch_down(sys0->cx(), sys0->cy(), 20000U);
-  eng.on_touch_up(20035U);
+  tap_hit(eng, sys0, 20000U);
   LATTER_CHECK(rs.nav.system_menu_mode == SystemMenuMode::DISPLAY);
 }
 
@@ -677,7 +630,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
   // 3. ui::grid_tile subtitle rendering across all 4 aspect layouts (1x1, 2x1, 1x2, 2x2)
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     auto draw_dummy_icon = +[](Rgb565Surface &surf, int ix, int iy, int ir,
                                UiColor col, bool sh, void *) {
       render_mdi_icon(surf, "mdi:lightbulb", ix, iy, std::max(14, 2 * ir), col, sh);
@@ -708,10 +661,10 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
       ui::grid_tile(fix.surf, SCREEN_CX, SCREEN_CY, tc.w, tc.h,
                     "Desk Lamp", true, false, fix.ctx.col_gold, fix.ctx.col_white,
                     fix.ctx.font_small, draw_dummy_icon, nullptr,
-                    WidgetId::PINNED_CARD_BASE, 0, false, true, tc.cs, tc.rs,
-                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/nullptr, false);
+                    WidgetId::TILE_GRID_CARD, 0, false, true, tc.cs, tc.rs,
+                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/nullptr, false, 0);
       const std::vector<uint16_t> px_no_sub = fix.pixels;
-      const HitRegion *h_no_lp = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+      const HitRegion *h_no_lp = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
       LATTER_CHECK(h_no_lp != nullptr && (h_no_lp->flags & kHitLongPress) == 0U);
 
       fix.fill(0U);
@@ -719,10 +672,10 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
       ui::grid_tile(fix.surf, SCREEN_CX, SCREEN_CY, tc.w, tc.h,
                     "Desk Lamp", true, false, fix.ctx.col_gold, fix.ctx.col_white,
                     fix.ctx.font_small, draw_dummy_icon, nullptr,
-                    WidgetId::PINNED_CARD_BASE, 0, false, true, tc.cs, tc.rs,
-                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/"75%", true);
+                    WidgetId::TILE_GRID_CARD, 0, false, true, tc.cs, tc.rs,
+                    /*entity_state=*/1, fix.ctx.font_date, /*subtitle=*/"75%", true, 0);
       LATTER_CHECK(fix.pixels != px_no_sub);
-      const HitRegion *h_lp = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+      const HitRegion *h_lp = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
       LATTER_CHECK(h_lp != nullptr && (h_lp->flags & kHitLongPress) != 0U);
     }
   }
@@ -730,7 +683,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
   // 4. End-to-end touch flow: subpage jump + < Back, action="none", action="inspect" & long-press ->
   //    latter_set_slots hydration (light + climate) -> < Back return to exact Pinned page!
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     reset_runtime_state();
     reset_all_proto_rev_guards();
     home_hub_state() = HomeHubState{};
@@ -741,10 +694,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     eng.runtime() = UiTouchRuntime{};
     eng.runtime().panel_is_on = true;
 
-    MockRpcOutbox rpc_box{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&rpc_box);
-    link_state().ha_connected = true;
+    ScopedRpcOutbox rpc{};
 
     auto &rs = runtime_state();
     auto &sc = shortcuts_state();
@@ -758,34 +708,22 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
     // Page 0: [0] page jump -> logical page 3 ("Kitchen"), [1] read-only sensor (action="none"),
     //         [2] toggleable light (supports long-press inspector), [3] inspectable climate (action="inspect")
-    ShortcutItem p_jump{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"page","t":"3","l":"Kitchen","bs":"glass","ac":"gold","p":0,"c":0,"r":0,"cs":1,"rs":1})", p_jump));
-    ShortcutItem p_sensor{};
-    LATTER_CHECK(parse_shortcut_record(
+    const char *const kPinJson[5] = {
+        R"({"k":"page","t":"3","l":"Kitchen","bs":"glass","ac":"gold","p":0,"c":0,"r":0,"cs":1,"rs":1})",
         "{\"k\":\"entity\",\"t\":\"sensor.temp\",\"a\":\"none\",\"l\":\"Temp\",\"i\":\"mdi:thermometer\",\"s\":-1,\"bs\":\"glass\",\"ac\":\"default\",\"p\":0,\"c\":1,\"r\":0,\"cs\":1,\"rs\":1,\"v\":\"72\xC2\xB0""F\"}",
-        p_sensor));
-    ShortcutItem p_light{};
-    LATTER_CHECK(parse_shortcut_record(
         R"({"k":"entity","t":"light.office","a":"toggle","l":"Office","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"gold","p":0,"c":0,"r":1,"cs":1,"rs":1,"v":"60%"})",
-        p_light));
-    ShortcutItem p_clim{};
-    LATTER_CHECK(parse_shortcut_record(
         "{\"k\":\"entity\",\"t\":\"climate.office\",\"a\":\"inspect\",\"l\":\"HVAC\",\"i\":\"mdi:thermostat\",\"s\":1,\"bs\":\"glass\",\"ac\":\"primary\",\"p\":0,\"c\":1,\"r\":1,\"cs\":1,\"rs\":1,\"v\":\"71\xC2\xB0""F\"}",
-        p_clim));
-    // Logical page 3 (compacted to visual page 1): [4] a kitchen light
-    ShortcutItem p_kit{};
-    LATTER_CHECK(parse_shortcut_record(
         R"({"k":"entity","t":"light.kitchen","a":"toggle","l":"Island","i":"mdi:lightbulb","s":0,"bs":"glass","ac":"default","p":3,"c":0,"r":0,"cs":1,"rs":1})",
-        p_kit));
-    sc.pinned_items = {p_jump, p_sensor, p_light, p_clim, p_kit};
+    };
+    for (const char *rec : kPinJson) {
+      ShortcutItem it{};
+      LATTER_CHECK(parse_shortcut_record(rec, it));
+      sc.pinned_items.push_back(std::move(it));
+    }
 
     auto render_now = [&](uint32_t ts) {
       fix.ctx.now_ms = ts;
-      dirty_band() = DirtyBandTracker{};
-      (void)dirty_band().begin_frame(rs.nav.gui_page, 0, 0U, true);
-      frame_hits().clear();
-      render_active_page(fix.surf, fix.ctx);
+      fix.render_page_full(rs.nav.gui_page);
     };
 
     rs.nav.gui_page = PageId::PINNED;
@@ -797,39 +735,33 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(frame_hits().find_by_id(WidgetId::BACK_BUTTON) == nullptr);
 
     // Check long-press hit flags: page jump (0) and sensor (1) have NO kHitLongPress; light (2) & climate (3) DO!
-    const HitRegion *h_jump = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
-    const HitRegion *h_sens = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 1);
-    const HitRegion *h_lgt = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 2);
-    const HitRegion *h_clim = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 3);
+    const HitRegion *h_jump = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
+    const HitRegion *h_sens = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 1);
+    const HitRegion *h_lgt = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 2);
+    const HitRegion *h_clim = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 3);
     LATTER_CHECK(h_jump != nullptr && (h_jump->flags & kHitLongPress) == 0U);
     LATTER_CHECK(h_sens != nullptr && (h_sens->flags & kHitLongPress) == 0U);
     LATTER_CHECK(h_lgt != nullptr && (h_lgt->flags & kHitLongPress) != 0U);
     LATTER_CHECK(h_clim != nullptr && (h_clim->flags & kHitLongPress) != 0U);
 
     // 4a. Tap action="none" sensor -> silent no-op (no RPC, no feedback)
-    rpc_box.published.clear();
+    rpc.clear();
     rs.nav.pinned_feedback.clear();
-    eng.on_touch_down(h_sens->cx(), h_sens->cy(), 2000U);
-    eng.on_touch_up(2030U);
-    LATTER_CHECK(rpc_box.published.empty());
+    tap_hit(eng, h_sens, 2000U, 30U);
+    LATTER_CHECK(rpc.empty());
     LATTER_CHECK(rs.nav.pinned_feedback.empty());
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED && rs.nav.pinned_menu_page == 0);
 
     // 4b. Tap ShortcutKind::PAGE tile -> jumps to visual page 1 (logical page 3), shows < Back, hides home pill
-    eng.on_touch_down(h_jump->cx(), h_jump->cy(), 3000U);
-    eng.on_touch_up(3030U);
+    tap_hit(eng, h_jump, 3000U, 30U);
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
     LATTER_CHECK(rs.nav.pinned_menu_page == 1);
     LATTER_CHECK(rs.nav.pinned_return_page == 0);
     LATTER_CHECK(!can_go_home(rs));
 
     render_now(3100U);
-    const HitRegion *h_pin_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-    LATTER_CHECK(h_pin_back != nullptr);
-
     // Tap < Back on Pinned subpage -> returns to page 0 and restores can_go_home()
-    eng.on_touch_down(h_pin_back->cx(), h_pin_back->cy(), 3500U);
-    eng.on_touch_up(3530U);
+    tap_wid(eng, WidgetId::BACK_BUTTON, 3500U, 30U);
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
     LATTER_CHECK(rs.nav.pinned_menu_page == 0);
     LATTER_CHECK(rs.nav.pinned_return_page == -1);
@@ -837,16 +769,13 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
     // Jump again, then long-press light on subpage 1 -> opens Light Inspector -> hydrate -> < Back returns to page 1!
     render_now(4000U);
-    h_jump = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
-    LATTER_CHECK(h_jump != nullptr);
-    eng.on_touch_down(h_jump->cx(), h_jump->cy(), 4100U);
-    eng.on_touch_up(4130U);
+    tap_slot(eng, WidgetId::TILE_GRID_CARD, 0, 4100U, WidgetPart::Primary, 30U);
     LATTER_CHECK(rs.nav.pinned_menu_page == 1 && rs.nav.pinned_return_page == 0);
 
     render_now(4200U);
-    const HitRegion *h_kit = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0);
+    const HitRegion *h_kit = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
     LATTER_CHECK(h_kit != nullptr && (h_kit->flags & kHitLongPress) != 0U);
-    rpc_box.published.clear();
+    rpc.clear();
     eng.on_touch_down(h_kit->cx(), h_kit->cy(), 5000U);
     eng.tick(5000U + kinematics::kLongPressHoldMs + 10U);
     eng.on_touch_up(5000U + kinematics::kLongPressHoldMs + 40U);
@@ -858,11 +787,9 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
     LATTER_CHECK(rs.nav.shortcut_origin_pinned_page == 1);
     LATTER_CHECK(rs.nav.pinned_return_page == -1);
-    std::string rpc_wire;
-    for (const auto &f : rpc_box.published) rpc_wire += f;
-    LATTER_CHECK(rpc_wire.find("\"s\":\"area_browse\"") != std::string::npos);
-    LATTER_CHECK(rpc_wire.find("\"mode\":\"entity\"") != std::string::npos);
-    LATTER_CHECK(rpc_wire.find("\"domain_filter\":\"light.kitchen\"") != std::string::npos);
+    LATTER_CHECK(rpc.contains("\"s\":\"area_browse\""));
+    LATTER_CHECK(rpc.contains("\"mode\":\"entity\""));
+    LATTER_CHECK(rpc.contains("\"domain_filter\":\"light.kitchen\""));
 
     // Hydrate light via apply_slots_action(mode="area_entity")
     const std::string light_slot =
@@ -877,21 +804,15 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
 
     // Render Light Inspector and press < Back -> returns straight to Pinned page 1!
     render_now(5800U);
-    const HitRegion *h_insp_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-    LATTER_CHECK(h_insp_back != nullptr);
-    eng.on_touch_down(h_insp_back->cx(), h_insp_back->cy(), 6000U);
-    eng.on_touch_up(6030U);
+    tap_wid(eng, WidgetId::BACK_BUTTON, 6000U, 30U);
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
     LATTER_CHECK(rs.nav.pinned_menu_page == 1);
 
     // 4c. Tap action="inspect" climate tile on page 0 -> opens Climate Inspector -> hydrates area_climates -> < Back to page 0!
     rs.nav.pinned_menu_page = 0;
     render_now(7000U);
-    h_clim = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 3);
-    LATTER_CHECK(h_clim != nullptr);
-    rpc_box.published.clear();
-    eng.on_touch_down(h_clim->cx(), h_clim->cy(), 7100U);
-    eng.on_touch_up(7130U);
+    rpc.clear();
+    tap_slot(eng, WidgetId::TILE_GRID_CARD, 3, 7100U, WidgetPart::Primary, 30U);
 
     LATTER_CHECK(rs.nav.gui_page == PageId::AREA);
     LATTER_CHECK(rs.nav.area_subpage == AreaSubpage::LIGHT_DETAIL);
@@ -899,9 +820,7 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(rs.area.light_insp_domain == "climate");
     LATTER_CHECK(rs.nav.shortcut_origin == ShortcutOrigin::PINNED_APP);
     LATTER_CHECK(rs.nav.shortcut_origin_pinned_page == 0);
-    rpc_wire.clear();
-    for (const auto &f : rpc_box.published) rpc_wire += f;
-    LATTER_CHECK(rpc_wire.find("\"domain_filter\":\"climate.office\"") != std::string::npos);
+    LATTER_CHECK(rpc.contains("\"domain_filter\":\"climate.office\""));
 
     // Hydrate climate via apply_slots_action(mode="area_entity"):
     // lv=target_temp, k=current_temp, caps=caps, sub=hvac_mode
@@ -919,16 +838,12 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     LATTER_CHECK(clim_item->caps == 79U);
 
     render_now(7300U);
-    h_insp_back = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-    LATTER_CHECK(h_insp_back != nullptr);
-    eng.on_touch_down(h_insp_back->cx(), h_insp_back->cy(), 7500U);
-    eng.on_touch_up(7530U);
+    tap_wid(eng, WidgetId::BACK_BUTTON, 7500U, 30U);
     LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
     LATTER_CHECK(rs.nav.pinned_menu_page == 0);
 
     // FW-23: Jump Page 0 -> Page 1 (visual), open entity inspector from Page 1, tap < Back ->
     // returns to Page 1 with pinned_return_page == 0 preserved (second < Back returns to Page 0).
-    rs.nav.pinned_menu_page = 0;
     rs.nav.pinned_return_page = 0;
     rs.nav.pinned_menu_page = 1;
     ShortcutItem insp_tile{};
@@ -939,23 +854,17 @@ void test_pinned_phase1_subtitles_subpages_and_inspector() {
     insp_tile.state = 1;
     sc.pinned_items.push_back(insp_tile);
     render_now(7600U);
-    const HitRegion *jump_slot = frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE);
+    const HitRegion *jump_slot = frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0);
     if (jump_slot != nullptr) {
-      eng.on_touch_down(jump_slot->cx(), jump_slot->cy(), 7700U);
-      eng.on_touch_up(7730U);
+      tap_hit(eng, jump_slot, 7700U, 30U);
       if (rs.nav.gui_page == PageId::AREA) {
         render_now(7800U);
-        const HitRegion *ret1 = frame_hits().find_by_id(WidgetId::BACK_BUTTON);
-        LATTER_CHECK(ret1 != nullptr);
-        eng.on_touch_down(ret1->cx(), ret1->cy(), 7900U);
-        eng.on_touch_up(7930U);
+        tap_wid(eng, WidgetId::BACK_BUTTON, 7900U, 30U);
         LATTER_CHECK(rs.nav.gui_page == PageId::PINNED);
         LATTER_CHECK(rs.nav.pinned_menu_page == 1);
         LATTER_CHECK(rs.nav.pinned_return_page == 0);
       }
     }
-
-    reset_test_rpc_outbox();
   }
 }
 
@@ -965,26 +874,25 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
 
   // 1. JSON shortcut wire parsing for valid/invalid #RRGGBB custom accents
   {
-    ShortcutItem sky{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"entity","t":"light.sky","a":"toggle","l":"Sky","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"#38BDF8","p":0,"c":0,"r":0,"cs":1,"rs":1,"v":"90%"})",
-        sky));
-    LATTER_CHECK(sky.accent == ShortcutAccent::CUSTOM);
-    LATTER_CHECK(sky.custom_accent_rgb == 0x38BDF8U);
-
-    ShortcutItem amber{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"route","t":"app:music","l":"Music","bs":"inverted","ac":"#ff6600"})", amber));
-    LATTER_CHECK(amber.accent == ShortcutAccent::CUSTOM);
-    LATTER_CHECK(amber.custom_accent_rgb == 0xFF6600U);
-
-    ShortcutItem pg_dark{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"page","t":"2","l":"Cinema","i":"mdi:movie","bs":"inverted","ac":"#1E1B4B","p":0,"c":1,"r":0,"cs":1,"rs":1})",
-        pg_dark));
-    LATTER_CHECK(pg_dark.kind == ShortcutKind::PAGE);
-    LATTER_CHECK(pg_dark.accent == ShortcutAccent::CUSTOM);
-    LATTER_CHECK(pg_dark.custom_accent_rgb == 0x1E1B4BU);
+    struct CustomCase {
+      const char *json;
+      ShortcutKind kind;
+      uint32_t rgb;
+    };
+    static constexpr CustomCase kCustom[3] = {
+        {R"({"k":"entity","t":"light.sky","a":"toggle","l":"Sky","i":"mdi:lightbulb","s":1,"bs":"glass","ac":"#38BDF8","p":0,"c":0,"r":0,"cs":1,"rs":1,"v":"90%"})",
+         ShortcutKind::ENTITY, 0x38BDF8U},
+        {R"({"k":"route","t":"app:music","l":"Music","bs":"inverted","ac":"#ff6600"})",
+         ShortcutKind::ROUTE, 0xFF6600U},
+        {R"({"k":"page","t":"2","l":"Cinema","i":"mdi:movie","bs":"inverted","ac":"#1E1B4B","p":0,"c":1,"r":0,"cs":1,"rs":1})",
+         ShortcutKind::PAGE, 0x1E1B4BU},
+    };
+    for (const auto &tc : kCustom) {
+      ShortcutItem it{};
+      LATTER_CHECK(parse_shortcut_record(tc.json, it));
+      LATTER_CHECK(it.kind == tc.kind);
+      LATTER_CHECK(it.accent == ShortcutAccent::CUSTOM && it.custom_accent_rgb == tc.rgb);
+    }
 
     // Invalid hex accents fall back cleanly to DEFAULT with custom_accent_rgb == 0U
     const char *const kBadAccents[] = {"#123", "#GGGGGG", "38BDF8", "#1234567", "#"};
@@ -994,8 +902,7 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
           std::string(R"({"k":"entity","t":"light.test","a":"toggle","l":"Test","i":"mdi:lightbulb","s":1,"bs":"glass","ac":")") +
           bad + "\"}";
       LATTER_CHECK(parse_shortcut_record(rec, fb));
-      LATTER_CHECK(fb.accent == ShortcutAccent::DEFAULT);
-      LATTER_CHECK(fb.custom_accent_rgb == 0U);
+      LATTER_CHECK(fb.accent == ShortcutAccent::DEFAULT && fb.custom_accent_rgb == 0U);
     }
   }
 
@@ -1026,7 +933,14 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
   {
     static_assert(kHibernateSnapshotVersion == 2U);
 
-    auto check_roundtrip = [](const ShortcutItem &src) {
+    const char *const kSnapRecs[3] = {
+        R"({"k":"route","t":"weather:moon","l":"Moon","bs":"inverted","ac":"#38BDF8"})",
+        R"({"k":"entity","t":"light.office","a":"toggle","l":"Office","i":"mdi:lightbulb","cf":1,"s":1,"bs":"glass","ac":"#FF6600","p":0,"c":0,"r":0,"cs":1,"rs":1})",
+        R"({"k":"page","t":"3","l":"Suite","i":"mdi:bed","bs":"inverted","ac":"#2E1065","p":0,"c":0,"r":0,"cs":1,"rs":1})",
+    };
+    for (const char *rec : kSnapRecs) {
+      ShortcutItem src{};
+      LATTER_CHECK(parse_shortcut_record(rec, src));
       reset_hibernate_snapshot_for_test();
       auto &sc = shortcuts_state();
       sc.clear();
@@ -1044,23 +958,7 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
       LATTER_CHECK(out.custom_accent_rgb == src.custom_accent_rgb);
       LATTER_CHECK(out.badge_style == src.badge_style);
       reset_hibernate_snapshot_for_test();
-    };
-
-    ShortcutItem r_src{};
-    LATTER_CHECK(parse_shortcut_record(R"({"k":"route","t":"weather:moon","l":"Moon","bs":"inverted","ac":"#38BDF8"})", r_src));
-    check_roundtrip(r_src);
-
-    ShortcutItem e_src{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"entity","t":"light.office","a":"toggle","l":"Office","i":"mdi:lightbulb","cf":1,"s":1,"bs":"glass","ac":"#FF6600","p":0,"c":0,"r":0,"cs":1,"rs":1})",
-        e_src));
-    check_roundtrip(e_src);
-
-    ShortcutItem p_src{};
-    LATTER_CHECK(parse_shortcut_record(
-        R"({"k":"page","t":"3","l":"Suite","i":"mdi:bed","bs":"inverted","ac":"#2E1065","p":0,"c":0,"r":0,"cs":1,"rs":1})",
-        p_src));
-    check_roundtrip(p_src);
+    }
   }
 
   // 4. resolve_shortcut_accent_color() & inverted_badge_glyph_color() contrast polarity
@@ -1072,7 +970,7 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     static_assert(inverted_badge_glyph_color(UiColor{0xFDE047U}) == kChromeShadow);
     static_assert(inverted_badge_glyph_color(UiColor{0xFFFFFFU}) == kChromeShadow);
 
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     const UiColor c_sky = ui::resolve_shortcut_accent_color(
         ShortcutAccent::CUSTOM, fix.ctx, fix.ctx.theme_primary, 0x38BDF8U);
     LATTER_CHECK(c_sky == UiColor(0x38, 0xBD, 0xF8));
@@ -1083,7 +981,7 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
 
   // 5. Render PageId::PINNED with custom-colored glass tile + custom dark-colored inverted tile
   {
-    HostSurfaceFixture fix{};
+    auto &fix = shared_ui_fixture();
     reset_runtime_state();
     auto &rs = runtime_state();
     auto &sc = shortcuts_state();
@@ -1103,25 +1001,16 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
         t_dark_inv));
     sc.pinned_items = {t_glass, t_dark_inv};
 
-    rs.nav.gui_page = PageId::PINNED;
     rs.nav.pinned_menu_page = 0;
     rs.nav.menu_scroll_active = false;
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-    frame_hits().clear();
-    render_active_page(fix.surf, fix.ctx);
+    fix.render_page_full(PageId::PINNED);
     const std::vector<uint16_t> custom_px = fix.pixels;
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 0) != nullptr);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::PINNED_CARD_BASE + 1) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 0) != nullptr);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::TILE_GRID_CARD, 1) != nullptr);
 
     // Change custom dark inverted tile to a light custom color and confirm pixels differ
     sc.pinned_items[1].custom_accent_rgb = 0xFDE047U;
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::PINNED, 0, 0U, true);
-    frame_hits().clear();
-    render_active_page(fix.surf, fix.ctx);
+    fix.render_page_full(PageId::PINNED);
     LATTER_CHECK(fix.pixels != custom_px);
 
     // Also render Home Dock with a custom dark inverted orb cleanly
@@ -1129,14 +1018,9 @@ void test_pinned_phase2_custom_accent_and_inverted_contrast() {
     LATTER_CHECK(parse_shortcut_record(
         R"({"k":"route","t":"app:pinned","l":"Pinned","bs":"inverted","ac":"#1E1B4B"})", d_inv));
     sc.dock_items = {d_inv};
-    rs.nav.gui_page = PageId::HOME;
     rs.nav.home_subpage = 0;
-    fix.fill(0U);
-    dirty_band() = DirtyBandTracker{};
-    (void)dirty_band().begin_frame(PageId::HOME, 0, 0U, true);
-    frame_hits().clear();
-    render_active_page(fix.surf, fix.ctx);
-    LATTER_CHECK(frame_hits().find_by_id(WidgetId::DOCK_SLOT_BASE + 0) != nullptr);
+    fix.render_page_full(PageId::HOME);
+    LATTER_CHECK(frame_hits().find_by_slot_part(WidgetId::DOCK_SLOT, 0) != nullptr);
   }
 }
 

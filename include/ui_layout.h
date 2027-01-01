@@ -176,7 +176,6 @@ struct UiLayout {
   constexpr bool home_activity_two_line() const { return home_act.max_rows >= 2; }
   constexpr int home_activity_max_rows() const { return home_act.max_rows; }
   constexpr int home_activity_w() const { return home_act.card_w; }
-  constexpr int home_activity_pitch() const { return home_act.pitch; }
   constexpr int home_activity_h_for_rows(int rows) const {
     return (rows >= 2 && home_act.max_rows >= 2) ? home_act.row2_h : home_act.row1_h;
   }
@@ -234,13 +233,6 @@ struct UiLayout {
     }
     const int avail = (bot > top + 40) ? (bot - top) : 40;
     return ContentBand{top, top + avail, avail, top + avail / 2};
-  }
-
-  constexpr ExpandedSplitLayout expanded_split(bool has_mode_bar, bool has_sub_hdr = false,
-                                               bool has_back_btn = false,
-                                               int master_ratio_pct = 38) const noexcept {
-    const ContentBand cb = content_band(has_mode_bar, has_sub_hdr, has_back_btn);
-    return compute_expanded_split_layout(spec, cb.top, cb.bot, master_ratio_pct);
   }
 
   // Symmetric safe band for full-screen takeovers and modals (no Home pill or mode bar):

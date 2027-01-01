@@ -25,7 +25,6 @@ void bind_showcase_test_runtime(latter_ui::TouchGestureEngine &eng,
 void seed_full_nav_fixture() {
   using namespace latter_ui;
   using namespace latter_core;
-  auto &rs = runtime_state();
   auto &ac = area_ctx_state();
   ac.telemetry_epoch = 1U;
   ac.telemetry_rev = 1U;
@@ -49,9 +48,7 @@ void seed_full_nav_fixture() {
       CameraRecord{"camera.front", "Front Door", "front_entry", 63U, "lock.front"},
       CameraRecord{"camera.drive", "Driveway", "driveway", 9U, ""},
   };
-  rs.area.active_area_id = "living_area";
-  rs.area.available_domains_csv = ac.available_domains;
-  rs.remote.slots.assign(1U, RemoteSlotItem{"media_player.living_tv", "Living TV", false});
+  remote_slots().assign(1U, RemoteSlotItem{"media_player.living_tv", "Living TV", false});
   auto &ms = media_state();
   ms.title = "Midnight City";
   ms.artist = "M83";
@@ -188,7 +185,7 @@ void test_nav_all_routes_and_trait_gating() {
 
   // Unconfigured Remote safely no-ops
   {
-    rs.remote.slots.clear();
+    remote_slots().clear();
     (void)eng.execute_device_ui_command("nav:home", 35000U);
     LATTER_CHECK(!eng.navigate_route("app:remote", 35100U));
     LATTER_CHECK(!eng.navigate_route("remote:devices", 35200U));
@@ -395,39 +392,44 @@ void test_showcase_va_cycle_and_rendering() {
   LATTER_CHECK(!rs.voice.tts_received);
   LATTER_CHECK(!rs.voice.vad_active);
 
-  HostSurfaceFixture fx{};
-  auto check_phase = [&](uint32_t dt_ms, bool exp_vad, bool exp_tts, std::string_view exp_status) {
-    fx.fill(0U);
-    fx.ctx.now_ms = 10000U + dt_ms;
-    const auto st = SystemTakeoverState::from_context(fx.ctx);
-    LATTER_CHECK(st.va_active);
-    LATTER_CHECK(st.va_vad_active == exp_vad);
-    LATTER_CHECK(st.va_tts_received == exp_tts);
-    LATTER_CHECK(st.va_status_text == exp_status);
-    LATTER_CHECK(st.va_visual_profile_opt == "rim_aura");
-    LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
+  auto &fx = shared_ui_fixture();
+  struct PhaseCase {
+    uint32_t dt_ms;
+    bool vad;
+    bool tts;
+    const char *status;
   };
-
-  // 0..1800ms Listening -> 1800..3800ms VAD -> 3800..5600ms Thinking -> 5600..8400ms Responding -> wrap!
-  check_phase(0U, false, false, "Listening...");
-  check_phase(1799U, false, false, "Listening...");
-  check_phase(1800U, true, false, "Listening...");
-  check_phase(3799U, true, false, "Listening...");
-  check_phase(3800U, false, false, "Thinking...");
-  check_phase(5599U, false, false, "Thinking...");
-  check_phase(5600U, false, true, "Responding...");
-  check_phase(8399U, false, true, "Responding...");
-  check_phase(8400U, false, false, "Listening...");
+  static constexpr PhaseCase kPhases[] = {
+      {0U,    false, false, "Listening..."},
+      {1799U, false, false, "Listening..."},
+      {1800U, true,  false, "Listening..."},
+      {3799U, true,  false, "Listening..."},
+      {3800U, false, false, "Thinking..."},
+      {5599U, false, false, "Thinking..."},
+      {5600U, false, true,  "Responding..."},
+      {8399U, false, true,  "Responding..."},
+      {8400U, false, false, "Listening..."},
+  };
+  for (const auto &p : kPhases) {
+    fx.fill(0U);
+    fx.ctx.now_ms = 10000U + p.dt_ms;
+    const auto st = SystemTakeoverState::from_context(fx.ctx);
+    LATTER_CHECK(st.va_active && st.va_vad_active == p.vad && st.va_tts_received == p.tts);
+    LATTER_CHECK(st.va_status_text == p.status && st.va_visual_profile_opt == "rim_aura");
+    LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, st));
+  }
 
   // Verify canonical profiles resolve cleanly and retired profiles have zero legacy aliases
   (void)eng.execute_device_ui_command("showcase:va:speaking:solaris", 19000U);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19000U)) == "solaris");
   (void)eng.execute_device_ui_command("showcase:va:thinking:reticle", 19100U);
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19100U)) == "reticle");
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Aether", 19125U));
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Rings", 19150U));
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Light Bar", 19200U));
-  LATTER_CHECK(!eng.execute_device_ui_command("showcase:va:listening:Dot Wave", 19300U));
+  uint32_t rej_ts = 19125U;
+  for (const char *retired : {"Aether", "Rings", "Light Bar", "Dot Wave"}) {
+    LATTER_CHECK(!eng.execute_device_ui_command(
+        std::string("showcase:va:listening:") + retired, rej_ts));
+    rej_ts += 50U;
+  }
   LATTER_CHECK(std::string_view(effective_va_visual_profile_cstr(persisted_prefs(), rs, 19300U)) == "reticle");
 
   // Cadence controller keeps 20ms anim poller alive for VA preview
@@ -535,7 +537,7 @@ void test_showcase_live_triggers_and_screensavers() {
   LATTER_CHECK(pending_game_sfx() == 0);
 
   // 4. Silent Find My & Alarm previews (never touch real audio/ringing flags!)
-  HostSurfaceFixture fx{};
+  auto &fx = shared_ui_fixture();
   (void)eng.execute_device_ui_command("showcase:find_my:on", 29000U);
   LATTER_CHECK(rs.showcase.silent_find_my && !rs.alarms.find_my_active);
   fx.fill(0U);
@@ -587,48 +589,33 @@ void test_showcase_touch_rules_and_reel() {
   (void)eng.execute_device_ui_command("showcase:brightness:70", 10100U);
   (void)eng.execute_device_ui_command("showcase:va:speaking:nebula", 10200U);
 
-  HostSurfaceFixture fx{};
-  fx.fill(0U);
-  fx.ctx.now_ms = 10250U;
-  frame_hits().clear();
-  LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, SystemTakeoverState::from_context(fx.ctx)));
-  const HitRegion *va_btn = frame_hits().find_by_id(WidgetId::VA_CANCEL_BTN);
-  LATTER_CHECK(va_btn != nullptr);
+  auto &fx = shared_ui_fixture();
+  auto dismiss_takeover_btn = [&](uint32_t render_ms, uint16_t wid, uint32_t tap_ms) {
+    fx.fill(0U);
+    fx.ctx.now_ms = render_ms;
+    frame_hits().clear();
+    LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, SystemTakeoverState::from_context(fx.ctx)));
+    const HitRegion *btn = frame_hits().find_by_id(wid);
+    LATTER_CHECK(btn != nullptr);
+    eng.on_touch_down(btn->cx(), btn->cy(), tap_ms);
+    LATTER_CHECK(rs.showcase.is_active(tap_ms));
+    LATTER_CHECK(rs.showcase.brightness_override_pct == 70U);
+  };
 
   reset_test_spies();
-  eng.on_touch_down(va_btn->cx(), va_btn->cy(), 11000U);
+  dismiss_takeover_btn(10250U, WidgetId::VA_CANCEL_BTN, 11000U);
   LATTER_CHECK(rs.showcase.va_stage == 0U);
-  LATTER_CHECK(rs.showcase.is_active(11000U));
-  LATTER_CHECK(rs.showcase.brightness_override_pct == 70U);
   LATTER_CHECK(spy_runtime().cancel_va_calls == 0);
 
   // 2. HA-directed showcase:find_my:on -> tapping ALERT_DISMISS_BTN clears ONLY silent_find_my
   (void)eng.execute_device_ui_command("showcase:find_my:on", 12000U);
-  fx.fill(0U);
-  fx.ctx.now_ms = 12050U;
-  frame_hits().clear();
-  LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, SystemTakeoverState::from_context(fx.ctx)));
-  const HitRegion *fm_btn = frame_hits().find_by_id(WidgetId::ALERT_DISMISS_BTN);
-  LATTER_CHECK(fm_btn != nullptr);
-
-  eng.on_touch_down(fm_btn->cx(), fm_btn->cy(), 12500U);
+  dismiss_takeover_btn(12050U, WidgetId::ALERT_DISMISS_BTN, 12500U);
   LATTER_CHECK(!rs.showcase.silent_find_my);
-  LATTER_CHECK(rs.showcase.is_active(12500U));
-  LATTER_CHECK(rs.showcase.brightness_override_pct == 70U);
 
   // 3. HA-directed showcase:alarm:on -> tapping ALERT_SNOOZE_BTN clears ONLY silent_alarm
   (void)eng.execute_device_ui_command("showcase:alarm:on", 13000U);
-  fx.fill(0U);
-  fx.ctx.now_ms = 13050U;
-  frame_hits().clear();
-  LATTER_CHECK(render_system_takeovers(fx.surf, fx.ctx, SystemTakeoverState::from_context(fx.ctx)));
-  const HitRegion *snz_btn = frame_hits().find_by_id(WidgetId::ALERT_SNOOZE_BTN);
-  LATTER_CHECK(snz_btn != nullptr);
-
-  eng.on_touch_down(snz_btn->cx(), snz_btn->cy(), 13500U);
+  dismiss_takeover_btn(13050U, WidgetId::ALERT_SNOOZE_BTN, 13500U);
   LATTER_CHECK(!rs.showcase.silent_alarm);
-  LATTER_CHECK(rs.showcase.is_active(13500U));
-  LATTER_CHECK(rs.showcase.brightness_override_pct == 70U);
 
   // 4. Standalone showcase:reel skips unconfigured steps (no media/area/thermostat/cameras/remote)
   // and exits cleanly on first physical touch while staying on current screen!
@@ -698,29 +685,34 @@ void test_showcase_verifier_regressions() {
 
   // Regression #2: Persisted screensaver eligibility matrix & clear_showcase() exit actions
   {
-    PersistedDevicePrefs p{};
-    p.bedtime_active = true;
-    p.bedtime_display = 0U;  // Screen Off
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, true, true) == ScreensaverExitAction::TURN_SCREEN_OFF);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, false) == ScreensaverExitAction::TURN_SCREEN_OFF);
-
-    p.bedtime_display = 1U;  // Ambient Clock
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, false) == ScreensaverExitAction::TURN_SCREEN_OFF);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, true) == ScreensaverExitAction::KEEP_SCREENSAVER);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, true, false) == ScreensaverExitAction::KEEP_SCREENSAVER);
-
-    p.bedtime_active = false;
-    p.screensaver_mode = 0U;  // Docked Only
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, false) == ScreensaverExitAction::TURN_SCREEN_OFF);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, true) == ScreensaverExitAction::KEEP_SCREENSAVER);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, true, false) == ScreensaverExitAction::KEEP_SCREENSAVER);
-
-    p.screensaver_mode = 1U;  // Always
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, false) == ScreensaverExitAction::KEEP_SCREENSAVER);
-
-    p.screensaver_mode = 2U;  // Never
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, true, true) == ScreensaverExitAction::WAKE_TO_ACTIVE);
-    LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, false, false) == ScreensaverExitAction::TURN_SCREEN_OFF);
+    struct ExitCase {
+      bool bedtime;
+      uint8_t bed_disp;
+      uint8_t ss_mode;
+      bool stationary;
+      bool usb;
+      ScreensaverExitAction exp;
+    };
+    static constexpr ExitCase kExitCases[] = {
+        {true,  0U, 0U, true,  true,  ScreensaverExitAction::TURN_SCREEN_OFF},
+        {true,  0U, 0U, false, false, ScreensaverExitAction::TURN_SCREEN_OFF},
+        {true,  1U, 0U, false, false, ScreensaverExitAction::TURN_SCREEN_OFF},
+        {true,  1U, 0U, false, true,  ScreensaverExitAction::KEEP_SCREENSAVER},
+        {true,  1U, 0U, true,  false, ScreensaverExitAction::KEEP_SCREENSAVER},
+        {false, 0U, 0U, false, false, ScreensaverExitAction::TURN_SCREEN_OFF},
+        {false, 0U, 0U, false, true,  ScreensaverExitAction::KEEP_SCREENSAVER},
+        {false, 0U, 0U, true,  false, ScreensaverExitAction::KEEP_SCREENSAVER},
+        {false, 0U, 1U, false, false, ScreensaverExitAction::KEEP_SCREENSAVER},
+        {false, 0U, 2U, true,  true,  ScreensaverExitAction::WAKE_TO_ACTIVE},
+        {false, 0U, 2U, false, false, ScreensaverExitAction::TURN_SCREEN_OFF},
+    };
+    for (const auto &c : kExitCases) {
+      PersistedDevicePrefs p{};
+      p.bedtime_active = c.bedtime;
+      p.bedtime_display = c.bed_disp;
+      p.screensaver_mode = c.ss_mode;
+      LATTER_CHECK(evaluate_persisted_screensaver_exit_action(p, c.stationary, c.usb) == c.exp);
+    }
 
     // Live clear_showcase() under Bedtime Screen Off -> turns screen off!
     prefs = PersistedDevicePrefs{};
@@ -777,16 +769,23 @@ void test_showcase_verifier_regressions() {
     LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30100U)) == "thunderstorm_night");
 
     // Shorthand aliases resolve dynamically without magic-index drift (Pouring & Windy Day/Night parity)
-    (void)eng.execute_device_ui_command("showcase:weather:pouring", 30110U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30110U)) == "pouring_day");
-    (void)eng.execute_device_ui_command("showcase:weather:pouring_night", 30120U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30120U)) == "pouring_night");
-    (void)eng.execute_device_ui_command("showcase:weather:snow", 30130U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30130U)) == "snow_day");
-    (void)eng.execute_device_ui_command("showcase:weather:windy", 30140U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30140U)) == "windy_day");
-    (void)eng.execute_device_ui_command("showcase:weather:windy_night", 30150U);
-    LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, 30150U)) == "windy_night");
+    struct WxAlias {
+      const char *arg;
+      const char *exp;
+    };
+    static constexpr WxAlias kWxAliases[] = {
+        {"pouring", "pouring_day"},
+        {"pouring_night", "pouring_night"},
+        {"snow", "snow_day"},
+        {"windy", "windy_day"},
+        {"windy_night", "windy_night"},
+    };
+    uint32_t wx_ts = 30110U;
+    for (const auto &a : kWxAliases) {
+      (void)eng.execute_device_ui_command(std::string("showcase:weather:") + a.arg, wx_ts);
+      LATTER_CHECK(std::string_view(effective_weather_sim_cstr(device_prefs_state(), rs, wx_ts)) == a.exp);
+      wx_ts += 10U;
+    }
     (void)eng.execute_device_ui_command("showcase:weather:thunderstorm_night", 30160U);
 
     // Simulate inbound HA device_prefs push mid-showcase changing weather_sim_condition to 2 ("sunny_day")
@@ -804,20 +803,18 @@ void test_showcase_verifier_regressions() {
     reset_runtime_state();
     persisted_prefs() = PersistedDevicePrefs{};
     bind_showcase_test_runtime(eng, pri);
-    link_state().ha_connected = true;
     latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
-    MockRpcOutbox outbox{};
-    bind_test_rpc_outbox(&outbox);
+    ScopedRpcOutbox outbox{};
 
     // Baseline idle init
     LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(40000U, false));
-    LATTER_CHECK(outbox.published.empty());
+    LATTER_CHECK(outbox.empty());
 
     // Showcase-owned timer slot 0 + stopwatch must emit ZERO RPCs to HA!
     (void)eng.execute_device_ui_command("showcase:timer:300", 40100U);
     (void)eng.execute_device_ui_command("showcase:stopwatch:start", 40200U);
     LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(41000U, false));
-    LATTER_CHECK(outbox.published.empty());
+    LATTER_CHECK(outbox.empty());
 
     // Real user timer on slot 1 DOES emit cleanly (with slot 1 remaining 120, not slot 0's 300, and sw_run=0)
     auto &s1 = timer_slots()[1];
@@ -827,12 +824,11 @@ void test_showcase_verifier_regressions() {
     s1.target_ms = 41000U + 120000U;
     sync_multi_timer_state();
     LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(41500U, false));
-    reset_test_rpc_outbox();
-    LATTER_CHECK(outbox.published.size() == 1U);
+    LATTER_CHECK(outbox.size() == 1U);
     LATTER_CHECK(latter_core::timer_alarm_sync_tracker().last_emitted_rem == 120);
     LATTER_CHECK(!latter_core::timer_alarm_sync_tracker().sw_running);
-    LATTER_CHECK(outbox.published[0].find("\"remaining_sec\":\"120\"") != std::string::npos);
-    LATTER_CHECK(outbox.published[0].find("\"stopwatch_running\":\"0\"") != std::string::npos);
+    LATTER_CHECK(outbox.contains("\"remaining_sec\":120"));
+    LATTER_CHECK(outbox.contains("\"stopwatch_running\":false"));
   }
 
   // Regression #5: Grace-defer Photo Frame on in-place Aurora -> Photo Frame switch

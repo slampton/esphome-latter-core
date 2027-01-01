@@ -410,31 +410,22 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
       const int cs = std::max(8, gs(16));
       const int gx0 = icon_x - 2 * cs - cs / 2;
       const int gy0 = icon_y - 2 * cs - cs / 2;
-      auto cell_at = [&](int c, int r, UiColor col) {
-        render_bevel_block_cell(it, gx0 + c * cs, gy0 + r * cs, cs, col,
-                                mix_color_q8(col, ctx.col_white, 110), scale_color(col, 0.52f));
+      const UiColor piece_cols[4] = {ctx.col_cyan, ctx.col_orange, ctx.col_gold, ctx.col_magenta};
+      static constexpr uint8_t kPieces[4][4][2] = {
+          {{0, 4}, {1, 4}, {2, 4}, {3, 4}},
+          {{4, 4}, {4, 3}, {4, 2}, {3, 3}},
+          {{0, 2}, {1, 2}, {0, 3}, {1, 3}},
+          {{2, 0}, {1, 1}, {2, 1}, {3, 1}},
       };
-      // Cyan I-bar bottom left
-      cell_at(0, 4, ctx.col_cyan);
-      cell_at(1, 4, ctx.col_cyan);
-      cell_at(2, 4, ctx.col_cyan);
-      cell_at(3, 4, ctx.col_cyan);
-      // Orange L-piece bottom right
-      cell_at(4, 4, ctx.col_orange);
-      cell_at(4, 3, ctx.col_orange);
-      cell_at(4, 2, ctx.col_orange);
-      cell_at(3, 3, ctx.col_orange);
-      // Gold O-square left middle
-      cell_at(0, 2, ctx.col_gold);
-      cell_at(1, 2, ctx.col_gold);
-      cell_at(0, 3, ctx.col_gold);
-      cell_at(1, 3, ctx.col_gold);
-      // Floating Magenta T-piece falling above
-      cell_at(2, 0, ctx.col_magenta);
-      cell_at(1, 1, ctx.col_magenta);
-      cell_at(2, 1, ctx.col_magenta);
-      cell_at(3, 1, ctx.col_magenta);
-      // Ghost outline at row 2-3
+      for (int p = 0; p < 4; ++p) {
+        const UiColor col = piece_cols[p];
+        const UiColor hi = mix_color_q8(col, ctx.col_white, 110);
+        const UiColor lo = scale_color(col, 0.52f);
+        for (int k = 0; k < 4; ++k) {
+          render_bevel_block_cell(it, gx0 + kPieces[p][k][0] * cs, gy0 + kPieces[p][k][1] * cs,
+                                  cs, col, hi, lo);
+        }
+      }
       fast_rect_outline(it, gx0 + 2 * cs + 1, gy0 + 3 * cs + 1, cs - 2, cs - 2, ctx.col_magenta);
 
     } else {
@@ -519,36 +510,21 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
   const int stepper_h = (game_count > 1) ? std::max(22, dp_px(28)) : 0;
   const int avail_stage_h = std::max(dp_px(112), play_top_y - top_zone);
 
-  int card_cy = 0;
-  int base_title_y = 0;
-  int base_score_y = 0;
-  int pips_y = play_top_y - dp_px(16);
-  if (stacked_hero) {
-    const int icon_half = gs(48);
-    const int stack_h = 2 * icon_half + dp_px(48);
-    const int free_air = std::max(dp_px(12), avail_stage_h - stack_h - stepper_h);
-    const int top_air = (game_count > 1) ? ((free_air * 24) / 100) : (free_air / 2);
-    const int mid_air = (game_count > 1) ? std::max(dp_px(8), (free_air * 32) / 100) : 0;
-    card_cy = top_zone + top_air + icon_half;
-    base_title_y = card_cy + icon_half + dp_px(14);
-    base_score_y = base_title_y + dp_px(24);
-    if (game_count > 1) {
-      pips_y = std::min(play_top_y - stepper_h / 2 - dp_px(10),
-                        base_score_y + dp_px(10) + mid_air + stepper_h / 2);
-    }
-  } else {
-    const int hero_half = std::max(gs(52), dp_px(32));
-    const int free_air = std::max(dp_px(16), avail_stage_h - 2 * hero_half - stepper_h);
-    const int top_air = (game_count > 1) ? ((free_air * 26) / 100) : (free_air / 2);
-    const int mid_air = (game_count > 1) ? std::max(dp_px(10), (free_air * 31) / 100) : 0;
-    card_cy = top_zone + top_air + hero_half;
-    base_title_y = card_cy - dp_px(16);
-    base_score_y = card_cy + dp_px(22);
-    if (game_count > 1) {
-      pips_y = std::min(play_top_y - stepper_h / 2 - dp_px(12),
-                        card_cy + hero_half + mid_air + stepper_h / 2);
-    }
-  }
+  const int hero_half = stacked_hero ? gs(48) : std::max(gs(52), dp_px(32));
+  const int stack_h = 2 * hero_half + (stacked_hero ? dp_px(48) : 0);
+  const int free_air = std::max(dp_px(stacked_hero ? 12 : 16), avail_stage_h - stack_h - stepper_h);
+  const int top_air = (game_count > 1) ? ((free_air * (stacked_hero ? 24 : 26)) / 100) : (free_air / 2);
+  const int mid_air = (game_count > 1)
+                          ? std::max(dp_px(stacked_hero ? 8 : 10), (free_air * (stacked_hero ? 32 : 31)) / 100)
+                          : 0;
+  const int card_cy = top_zone + top_air + hero_half;
+  const int base_title_y = stacked_hero ? (card_cy + hero_half + dp_px(14)) : (card_cy - dp_px(16));
+  const int base_score_y = stacked_hero ? (base_title_y + dp_px(24)) : (card_cy + dp_px(22));
+  const int hero_bot = stacked_hero ? (base_score_y + dp_px(10)) : (card_cy + hero_half);
+  const int pips_y = (game_count > 1)
+                         ? std::min(play_top_y - stepper_h / 2 - dp_px(stacked_hero ? 10 : 12),
+                                    hero_bot + mid_air + stepper_h / 2)
+                         : (play_top_y - dp_px(16));
   const int hero_span = std::min(dp_px(340), ly.safe_span(card_cy, dp_px(18)));
   const int icon_cx = stacked_hero ? cx : (cx - (hero_span * 32) / 100);
   const int text_cx = stacked_hero ? cx : (cx + (hero_span * 17) / 100);
@@ -574,8 +550,10 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
     const int stepper_top = (game_count > 1) ? (pips_y - stepper_h / 2) : play_top_y;
     const int hero_h = std::max(dp_px(76), stepper_top - hero_top - dp_px(4));
     if (game_count > 1) {
-      frame_hits().add_rect(0, hero_top, flank_w, hero_h, WidgetId::GAMES_PREV_BTN, kHitTap, -1);
-      frame_hits().add_rect(SCREEN_W - flank_w, hero_top, flank_w, hero_h, WidgetId::GAMES_NEXT_BTN, kHitTap, 1);
+      frame_hits().add_rect(0, hero_top, flank_w, hero_h, WidgetId::PAGER_CHEVRON,
+                            kHitTap | kHitRapid, -1, 0, 0, WidgetPart::Decrement);
+      frame_hits().add_rect(SCREEN_W - flank_w, hero_top, flank_w, hero_h, WidgetId::PAGER_CHEVRON,
+                            kHitTap | kHitRapid, 1, 0, 0, WidgetPart::Increment);
       frame_hits().add_rect(flank_w, hero_top, SCREEN_W - 2 * flank_w, hero_h,
                             WidgetId::GAMES_HERO_CARD, kHitTap, static_cast<int16_t>(cur_game_id));
     } else {
@@ -590,11 +568,13 @@ void render_games_launcher(Rgb565Surface &it, const UiFrameContext &ctx,
   const int active_pip = (menu_scroll_active && game_count > 1)
                              ? std::clamp(menu_scroll_target_page, 0, game_count - 1)
                              : game_carousel_idx;
+  const uint16_t step_wid = (!menu_scroll_active && game_count > 1)
+                                ? WidgetId::PAGER_CHEVRON
+                                : WidgetId::NONE;
   ui::arcade_carousel_stepper(
       it, cx, pips_y, game_count, active_pip,
       ctx.theme_primary, ctx.col_white, kChromePipInactive,
-      (!menu_scroll_active && game_count > 1) ? WidgetId::GAMES_PREV_BTN : WidgetId::NONE,
-      (!menu_scroll_active && game_count > 1) ? WidgetId::GAMES_NEXT_BTN : WidgetId::NONE);
+      step_wid, step_wid);
 
   // Center PLAY on SCREEN_CX and place MUTE on the right flank with generous non-overlapping clearance
   const int spk_pad = std::max(4, (ly.min_hit_px() - (2 * spk_r + 1) + 1) / 2);
@@ -878,46 +858,45 @@ bool active_game_needs_anim(uint32_t now_ms) noexcept {
 uint32_t active_game_idle_sig() noexcept {
   const auto &rs = runtime_state();
   const auto &prefs = persisted_prefs();
-  uint32_t sig = 2166136261U;
-  auto mix = [&](uint32_t v) { sig = (sig ^ v) * 16777619U; };
-  mix(static_cast<uint32_t>(rs.nav.active_game));
-  mix(prefs.game_sound_effects ? 1U : 0U);
-  mix(game_input().empty() ? 0U : 1U);
+  Fnv1a32 h;
+  h.add_i32(rs.nav.active_game);
+  h.add_bool(prefs.game_sound_effects);
+  h.add_bool(!game_input().empty());
   if (rs.nav.active_game <= 0) {
     int enabled_ids[kMaxGamesLauncherItems]{};
     const int cnt = collect_enabled_games(enabled_ids, prefs);
     if (cnt > 0) {
       const int slot = std::clamp(rs.nav.game_carousel_idx, 0, cnt - 1);
-      mix(static_cast<uint32_t>(get_game_high_score(enabled_ids[slot])));
+      h.add_i32(get_game_high_score(enabled_ids[slot]));
     }
-    return sig;
+    return h.finish_non_zero();
   }
-  mix(static_cast<uint32_t>(get_game_high_score(rs.nav.active_game)));
+  h.add_i32(get_game_high_score(rs.nav.active_game));
   const GameArena *arena = peek_game_arena();
-  if (arena == nullptr) return sig;
+  if (arena == nullptr) return h.finish_non_zero();
   if (rs.nav.active_game == GameId::BRICKS) {
-    mix(static_cast<uint32_t>(static_cast<int>(std::round(arena->bricks.smooth_paddle_x))));
-    mix(arena->bricks.ball_launched ? 1U : 0U);
-    mix(arena->bricks.round_over ? 1U : 0U);
+    h.add_i32(static_cast<int>(std::round(arena->bricks.smooth_paddle_x)));
+    h.add_bool(arena->bricks.ball_launched);
+    h.add_bool(arena->bricks.round_over);
   }
 #if !LATTER_HAS_IMU
   if (rs.nav.active_game == GameId::BLOCKS) {
-    mix(arena->blocks.game_over ? 1U : 0U);
-    mix(static_cast<uint32_t>(arena->blocks.score));
+    h.add_bool(arena->blocks.game_over);
+    h.add_i32(arena->blocks.score);
   } else if (rs.nav.active_game == GameId::DROP_FOUR) {
     const auto &d4 = arena->drop4;
-    mix(static_cast<uint32_t>(d4.hover_col + 2));
-    mix(d4.mode_2p ? 1U : 0U);
-    mix(static_cast<uint32_t>(d4.cur_player));
-    mix(static_cast<uint32_t>(d4.winner));
-    mix(d4.is_draw ? 1U : 0U);
-    mix(static_cast<uint32_t>(d4.ai_streak));
-    mix(static_cast<uint32_t>(d4.p1_moves));
-    mix(d4.falling ? 1U : 0U);
-    mix(d4.ai_thinking ? 1U : 0U);
+    h.add_i32(d4.hover_col + 2);
+    h.add_bool(d4.mode_2p);
+    h.add_u32(d4.cur_player);
+    h.add_u32(d4.winner);
+    h.add_bool(d4.is_draw);
+    h.add_i32(d4.ai_streak);
+    h.add_i32(d4.p1_moves);
+    h.add_bool(d4.falling);
+    h.add_bool(d4.ai_thinking);
   }
 #endif
-  return sig;
+  return h.finish_non_zero();
 }
 
 bool active_game_is_round_over() noexcept {
@@ -996,9 +975,12 @@ bool drop4_update_hover(int tx, int ty) noexcept {
   if (d4.winner == 0U && !d4.is_draw && !d4.falling && !d4.ai_thinking &&
       (d4.mode_2p || d4.cur_player == 1U)) {
     const HitRegion *hit = frame_hits().hit_test(tx, ty, kHitTap);
-    if (hit != nullptr && hit->widget_id >= WidgetId::GAME_COL_BASE &&
-        hit->widget_id < WidgetId::GAME_COL_BASE + 7) {
-      next_col = static_cast<int8_t>(hit->widget_id - WidgetId::GAME_COL_BASE);
+    if (hit != nullptr && hit->widget_id == WidgetId::GAME_COL) {
+      const int col = (hit->slot_idx >= 0) ? static_cast<int>(hit->slot_idx)
+                                           : static_cast<int>(hit->param);
+      if (col >= 0 && col < 7) {
+        next_col = static_cast<int8_t>(col);
+      }
     }
   }
   if (next_col != d4.hover_col) {
@@ -1077,10 +1059,19 @@ GameInputQueue &game_input() {
 
 namespace {
 
+#if LATTER_HAS_GAMES
+void step_games_carousel_scroll(DeviceRuntimeState &rs, int game_cnt, int dir, uint32_t now_ms) {
+  const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
+  rs.nav.game_carousel_idx = cur_slot;
+  rs.nav.menu_scroll_active = true;
+  rs.nav.menu_scroll_dir = dir;
+  rs.nav.menu_scroll_target_page = step_wrap(cur_slot, dir, game_cnt);
+  latter_runtime().menu_scroll_transition(now_ms);
+}
+#endif
+
 class GamesAppModule final : public IApp {
  public:
-  int id() const noexcept override { return PageId::GAMES; }
-  const char *route() const noexcept override { return "app:games"; }
   uint32_t required_caps() const noexcept override { return kProtoCapGames; }
   bool is_at_root(const DeviceRuntimeState &rs, const PersistedDevicePrefs &) const noexcept override {
     return rs.nav.active_game == 0;
@@ -1137,7 +1128,7 @@ class GamesAppModule final : public IApp {
     rs.nav.menu_scroll_active = false;
   }
   void on_exit(uint32_t) noexcept override {
-    latter_runtime().stop_alarm_sound();
+    latter_runtime().sound_op(latter_core::SoundRuntimeOp::StopAlarm);
     teardown_active_game_session();
     touch_engine().clear_game_drag_state();
   }
@@ -1171,12 +1162,7 @@ class GamesAppModule final : public IApp {
       touch_detail::commit_swipe_gesture(ev.now_ms);
       const int game_cnt = active_games_launcher_count(persisted_prefs());
       if (game_cnt > 1) {
-        const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
-        rs.nav.game_carousel_idx = cur_slot;
-        rs.nav.menu_scroll_active = true;
-        rs.nav.menu_scroll_dir = ev.h_dir;
-        rs.nav.menu_scroll_target_page = step_wrap(cur_slot, ev.h_dir, game_cnt);
-        latter_runtime().menu_scroll_transition(ev.now_ms);
+        step_games_carousel_scroll(rs, game_cnt, ev.h_dir, ev.now_ms);
       } else {
         bool changed = false;
         (void)step_pager_index(0, 0, 0, ev.h_dir, false, GestureAxisLock::Horizontal,
@@ -1189,19 +1175,13 @@ class GamesAppModule final : public IApp {
         game_input().held_cmd == GameInputCmd::NONE && !ev.blocks_drag_stepped) {
       const HitRegion *start_hit = frame_hits().hit_test(ev.start_x, ev.start_y, kHitTap);
       const bool on_board = (start_hit == nullptr || start_hit->widget_id == WidgetId::GAME_BOARD_TAP);
-      if (on_board) {
-        if (ev.h_dir != 0) {
-          touch_detail::commit_swipe_gesture(ev.now_ms);
-          game_input().push((ev.h_dir < 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT);
-          ev.rt->schedule_disp();
-          return true;
-        }
-        if (ev.v_dir < 0) {
-          touch_detail::commit_swipe_gesture(ev.now_ms);
-          game_input().push(GameInputCmd::HARD_DROP);
-          ev.rt->schedule_disp();
-          return true;
-        }
+      if (on_board && (ev.h_dir != 0 || ev.v_dir < 0)) {
+        touch_detail::commit_swipe_gesture(ev.now_ms);
+        game_input().push((ev.h_dir != 0)
+                              ? ((ev.h_dir < 0) ? GameInputCmd::RIGHT : GameInputCmd::LEFT)
+                              : GameInputCmd::HARD_DROP);
+        ev.rt->schedule_disp();
+        return true;
       }
     }
 #else
@@ -1213,182 +1193,153 @@ class GamesAppModule final : public IApp {
     out_sub = rs.nav.active_game;
     out_drill = 0;
   }
-  bool on_touch_down(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+  HitOutcome on_touch_down(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
+    if (rs.nav.active_game <= 0) return HitOutcome::Ignored;
+
+    const uint16_t wid = ev.widget_id;
+    if (wid == WidgetId::BACK_BUTTON) return HitOutcome::Ignored;
+    if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) return HitOutcome::Ignored;
+
     const auto &rt = ev.engine->runtime();
     auto &gest = touch_gesture();
-    const uint16_t wid = ev.widget_id;
     const uint32_t now_ms = ev.now_ms;
-    const uint32_t tkey = make_tap_target_key(PageId::GAMES, wid, 0);
 
-    if (rs.nav.active_game > 0) {
-      if (wid == WidgetId::BACK_BUTTON) {
-        return true;
-      }
-      if (wid == WidgetId::GAME_OVER_CTA && active_game_is_round_over()) {
-        return true;
-      }
-      if (rs.nav.active_game == GameId::BLOCKS) {
-        if (wid == WidgetId::GAME_CTRL_LEFT) {
-          game_input().push(GameInputCmd::LEFT);
-          game_input().set_held(GameInputCmd::LEFT, now_ms);
-          gest.tap_cancelled = true;
-          rt.schedule_disp();
-        } else if (wid == WidgetId::GAME_CTRL_RIGHT) {
-          game_input().push(GameInputCmd::RIGHT);
-          game_input().set_held(GameInputCmd::RIGHT, now_ms);
-          gest.tap_cancelled = true;
-          rt.schedule_disp();
-        } else if (wid == WidgetId::GAME_CTRL_ROTATE) {
-          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
-            game_input().push(GameInputCmd::ROTATE);
-            rt.schedule_disp();
-          }
-          gest.tap_cancelled = true;
-        } else if (wid == WidgetId::GAME_CTRL_DROP) {
-          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
-            game_input().push(GameInputCmd::HARD_DROP);
-            rt.schedule_disp();
-          }
-          gest.tap_cancelled = true;
-        } else if (wid == WidgetId::GAME_CTRL_HOLD) {
-          if (touch_router().allow_tap(now_ms, 35U, tkey)) {
-            game_input().push(GameInputCmd::HOLD);
-            rt.schedule_disp();
-          }
-          gest.tap_cancelled = true;
-        } else if (wid == WidgetId::GAME_BOARD_TAP && !active_game_is_round_over()) {
-          ev.engine->begin_blocks_drag(ev.tx, ev.ty);
-        }
-        return true;
-      }
-      if (rs.nav.active_game == GameId::DROP_FOUR) {
-        if (wid == WidgetId::GAME_MODE_AI) {
-          drop4_clear_hover();
-          game_input().push(GameInputCmd::MODE_AI);
-          gest.tap_cancelled = true;
-          mark_dirty_full();
-          rt.schedule_disp();
-        } else if (wid == WidgetId::GAME_MODE_2P) {
-          drop4_clear_hover();
-          game_input().push(GameInputCmd::MODE_2P);
-          gest.tap_cancelled = true;
-          mark_dirty_full();
-          rt.schedule_disp();
-        } else if (!active_game_is_round_over()) {
-          if (drop4_update_hover(ev.tx, ev.ty)) {
-            mark_dirty_full();
-            rt.schedule_disp();
-          }
-          gest.tap_cancelled = true;
-        }
-        return true;
-      }
-      if (rs.nav.active_game == GameId::BRICKS) {
-#if LATTER_HAS_IMU
-        if (!active_game_is_round_over()) {
-          rs.nav.game_action_pending = true;
-          rt.schedule_disp();
-        }
-#else
-        if (!active_game_is_round_over() && bricks_touch_slider_event(ev.tx, ev.ty, false)) {
-          gest.tap_cancelled = true;
-          mark_dirty_full();
-          rt.schedule_disp();
-        }
-#endif
-        return true;
-      }
-      if (rs.nav.active_game == GameId::MARBLES) {
+    if (rs.nav.active_game == GameId::BLOCKS) {
+      if (wid == WidgetId::GAME_CTRL_LEFT || wid == WidgetId::GAME_CTRL_RIGHT) {
+        const auto cmd = (wid == WidgetId::GAME_CTRL_LEFT) ? GameInputCmd::LEFT : GameInputCmd::RIGHT;
+        game_input().push(cmd);
+        game_input().set_held(cmd, now_ms);
         gest.tap_cancelled = true;
-        return true;
-      }
-      if (rs.nav.active_game == GameId::ARCHERY) {
-        if (!active_game_is_round_over()) {
-          rs.nav.game_action_pending = true;
+        rt.schedule_disp();
+      } else if (wid == WidgetId::GAME_CTRL_ROTATE || wid == WidgetId::GAME_CTRL_DROP ||
+                 wid == WidgetId::GAME_CTRL_HOLD) {
+        const auto cmd = (wid == WidgetId::GAME_CTRL_ROTATE)
+                             ? GameInputCmd::ROTATE
+                             : ((wid == WidgetId::GAME_CTRL_DROP) ? GameInputCmd::HARD_DROP
+                                                                  : GameInputCmd::HOLD);
+        if (ev.allow(35U)) {
+          game_input().push(cmd);
           rt.schedule_disp();
         }
+        gest.tap_cancelled = true;
+      } else if (wid == WidgetId::GAME_BOARD_TAP && !active_game_is_round_over()) {
+        ev.engine->begin_blocks_drag(ev.tx, ev.ty);
       }
+      return HitOutcome::KeepGesture;
     }
-    return true;
+
+    if (rs.nav.active_game == GameId::DROP_FOUR) {
+      if (wid == WidgetId::GAME_MODE_AI || wid == WidgetId::GAME_MODE_2P) {
+        drop4_clear_hover();
+        game_input().push((wid == WidgetId::GAME_MODE_AI) ? GameInputCmd::MODE_AI : GameInputCmd::MODE_2P);
+        gest.tap_cancelled = true;
+        return HitOutcome::DirtyFull;
+      }
+      if (!active_game_is_round_over()) {
+        if (drop4_update_hover(ev.tx, ev.ty)) {
+          mark_dirty_full();
+          rt.schedule_disp();
+        }
+        gest.tap_cancelled = true;
+      }
+      return HitOutcome::KeepGesture;
+    }
+
+    if (rs.nav.active_game == GameId::BRICKS) {
+#if LATTER_HAS_IMU
+      if (!active_game_is_round_over()) {
+        rs.nav.game_action_pending = true;
+        rt.schedule_disp();
+      }
+#else
+      if (!active_game_is_round_over() && bricks_touch_slider_event(ev.tx, ev.ty, false)) {
+        gest.tap_cancelled = true;
+        mark_dirty_full();
+        rt.schedule_disp();
+      }
+#endif
+      return HitOutcome::KeepGesture;
+    }
+
+    if (rs.nav.active_game == GameId::MARBLES) {
+      gest.tap_cancelled = true;
+      return HitOutcome::KeepGesture;
+    }
+
+    if (rs.nav.active_game == GameId::ARCHERY) {
+      if (!active_game_is_round_over()) {
+        rs.nav.game_action_pending = true;
+        rt.schedule_disp();
+      }
+      return HitOutcome::KeepGesture;
+    }
+    return HitOutcome::Ignored;
   }
-  bool on_hit(const HitEvent &ev) override {
-    if (ev.engine == nullptr) return false;
+  HitOutcome on_hit(const HitEvent &ev) override {
+    if (ev.engine == nullptr) return HitOutcome::Ignored;
     auto &rs = runtime_state();
     const auto &rt = ev.engine->runtime();
     const uint16_t wid = ev.widget_id;
     const uint32_t now_rel = ev.now_ms;
-    const uint32_t tkey = make_tap_target_key(PageId::GAMES, wid, ev.param);
 
     if (rs.nav.active_game > 0 && wid == WidgetId::BACK_BUTTON) {
-      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        teardown_active_game_session();
-        ev.engine->clear_game_drag_state();
-        latter_runtime().stop_alarm_sound();
-        if (ev.engine->return_from_shortcut_origin(now_rel)) {
-          return true;
-        }
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-      return true;
+      teardown_active_game_session();
+      ev.engine->clear_game_drag_state();
+      latter_runtime().sound_op(latter_core::SoundRuntimeOp::StopAlarm);
+      return ev.engine->return_from_shortcut_origin(now_rel)
+                 ? HitOutcome::NoRedraw
+                 : HitOutcome::DirtyFull;
     }
     if (wid == WidgetId::GAME_OVER_CTA && rs.nav.active_game > 0 && active_game_is_round_over()) {
-      if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
-        game_input().push(GameInputCmd::PLAY_AGAIN);
-        mark_dirty_full();
-        rt.schedule_disp();
-      }
-      return true;
+      game_input().push(GameInputCmd::PLAY_AGAIN);
+      return HitOutcome::DirtyFull;
     }
     if (rs.nav.active_game == GameId::BLOCKS) {
       if (wid == WidgetId::GAME_BOARD_TAP && !ev.engine->blocks_drag_stepped()) {
         game_input().push(GameInputCmd::ROTATE);
         rt.schedule_disp();
       }
-    } else if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active) {
-      if (wid == WidgetId::GAMES_SOUND_BTN &&
-          touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      return HitOutcome::Ignored;
+    }
+    if (rs.nav.active_game == 0 && !rs.nav.menu_scroll_active) {
+      if (wid == WidgetId::GAMES_SOUND_BTN) {
         rt.sw_toggle(PrefKey::GAME_SOUND_EFFECTS);
-        rt.schedule_disp();
-      } else if ((wid == WidgetId::GAMES_PLAY_BTN || wid == WidgetId::GAMES_HERO_CARD) &&
-                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+        return HitOutcome::Schedule;
+      }
+      if (wid == WidgetId::GAMES_PLAY_BTN || wid == WidgetId::GAMES_HERO_CARD) {
         int enabled_ids[kMaxGamesLauncherItems]{};
         const int game_cnt = collect_enabled_games(enabled_ids, persisted_prefs());
-        if (game_cnt > 0) {
-          const int slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
-          rs.nav.game_carousel_idx = slot;
-          const int resolved_game =
-              (ev.hit != nullptr && ev.param >= 1 && ev.param <= GameId::COUNT &&
-               game_supported_for_imu(static_cast<int>(ev.param), LATTER_HAS_IMU != 0))
-                  ? static_cast<int>(ev.param)
-                  : enabled_ids[slot];
-          rs.nav.active_game = resolved_game;
-          game_input().clear();
+        if (game_cnt <= 0) return HitOutcome::NoRedraw;
+        const int slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
+        rs.nav.game_carousel_idx = slot;
+        const int resolved_game =
+            (ev.hit != nullptr && ev.param >= 1 && ev.param <= GameId::COUNT &&
+             game_supported_for_imu(static_cast<int>(ev.param), LATTER_HAS_IMU != 0))
+                ? static_cast<int>(ev.param)
+                : enabled_ids[slot];
+        rs.nav.active_game = resolved_game;
+        game_input().clear();
+        audio_arbitrator().cancel_media_idle_debounce();
+        if (rt.local_mp_playing) {
+          latter_runtime().music_op(latter_core::MusicRuntimeOp::PauseLocal);
           audio_arbitrator().cancel_media_idle_debounce();
-          if (rt.local_mp_playing) {
-            latter_runtime().pause_local_mp();
-            audio_arbitrator().cancel_media_idle_debounce();
-          }
-          mark_dirty_full();
-          rt.schedule_disp();
         }
-      } else if ((wid == WidgetId::GAMES_PREV_BTN || wid == WidgetId::GAMES_NEXT_BTN) &&
-                 touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_RAPID, tkey)) {
+        return HitOutcome::DirtyFull;
+      }
+      if (wid == WidgetId::PAGER_CHEVRON) {
+#if LATTER_HAS_GAMES
         const int game_cnt = active_games_launcher_count(persisted_prefs());
         if (game_cnt > 1) {
-          const int cur_slot = std::clamp(rs.nav.game_carousel_idx, 0, game_cnt - 1);
-          rs.nav.game_carousel_idx = cur_slot;
-          const int dir = (wid == WidgetId::GAMES_NEXT_BTN) ? 1 : -1;
-          rs.nav.menu_scroll_active = true;
-          rs.nav.menu_scroll_dir = dir;
-          rs.nav.menu_scroll_target_page = step_wrap(cur_slot, dir, game_cnt);
-          latter_runtime().menu_scroll_transition(now_rel);
+          const int dir = (ev.part == WidgetPart::Increment || ev.param > 0) ? 1 : -1;
+          step_games_carousel_scroll(rs, game_cnt, dir, now_rel);
         }
+#endif
+        return HitOutcome::NoRedraw;
       }
     }
-    return true;
+    return HitOutcome::Ignored;
   }
   bool on_hardware_button(const HardwareButtonEvent &ev) noexcept override {
 #if LATTER_HAS_GAMES

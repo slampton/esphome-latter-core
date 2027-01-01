@@ -32,6 +32,23 @@ std::array<IApp *, kAppModuleCount> &app_modules_table() noexcept {
   return kAppModules;
 }
 
+static constexpr std::array<const char *, kAppModuleCount> kAppRoutes = {{
+    "app:clock",     // PageId::CLOCK    = 0
+    "app:home",      // PageId::HOME     = 1
+    "app:music",     // PageId::MUSIC    = 2
+    "app:games",     // PageId::GAMES    = 3
+    "app:settings",  // PageId::SYSTEM   = 4
+    "app:weather",   // PageId::WEATHER  = 5
+    "app:area",      // PageId::AREA     = 6
+    "app:remote",    // PageId::REMOTE   = 7
+    "app:tools",     // PageId::TOOLS    = 8
+    "app:home_hub",  // PageId::HOME_HUB = 9
+    "app:time",      // PageId::TIME     = 10
+    "app:pinned",    // PageId::PINNED   = 11
+    "app:calendar",  // PageId::CALENDAR = 12
+    "app:cameras",   // PageId::CAMERAS  = 13
+}};
+
 static_assert(PageId::CLOCK == 0 && PageId::HOME == 1 && PageId::MUSIC == 2 &&
               PageId::GAMES == 3 && PageId::SYSTEM == 4 && PageId::WEATHER == 5 &&
               PageId::AREA == 6 && PageId::REMOTE == 7 && PageId::TOOLS == 8 &&
@@ -57,11 +74,14 @@ IApp &active_app_module(const DeviceRuntimeState &rs) noexcept {
   return app_module(rs.nav.gui_page);
 }
 
+const char *app_module_route(int page_id) noexcept {
+  return is_valid_page_id(page_id) ? kAppRoutes[static_cast<size_t>(page_id)] : "";
+}
+
 bool can_launch_app_module(int page_id, uint32_t device_caps, uint8_t role_bit) noexcept {
-  if (!is_valid_page_id(page_id)) return false;
-  const IApp &mod = app_module(page_id);
-  const uint32_t req = mod.required_caps();
-  return ((device_caps & req) == req) && ((mod.min_role_mask() & role_bit) != 0U);
+  if (!is_valid_page_id(page_id) || role_bit == 0U) return false;
+  const uint32_t req = app_module(page_id).required_caps();
+  return (device_caps & req) == req;
 }
 
 void sync_tracked_active_page(int page_id) noexcept {

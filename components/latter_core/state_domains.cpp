@@ -83,11 +83,21 @@ int parse_thermostats_summary_records(std::string_view raw,
 
 namespace {
 
-void append_alarms_meta_records(std::string_view raw, PsramVector<AlarmPanelItem> &out) {
+struct ParsedHubMetaRow {
+  PsramString entity_id{};
+  PsramString name{};
+  PsramString area_id{};
+  uint32_t raw_caps{0U};
+};
+
+template <typename EmitFn>
+void parse_hub_meta_rows_(std::string_view raw, int max_keep, int existing_count,
+                          const char *trunc_tag, EmitFn &&emit_fn) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
   if (!cur.enter_array(arr)) return;
+  int kept = existing_count;
   uint32_t dropped = 0U;
   std::string key_scratch;
   while (cur.next_elem(arr)) {
@@ -95,179 +105,107 @@ void append_alarms_meta_records(std::string_view raw, PsramVector<AlarmPanelItem
       if (!cur.skip_value()) break;
       continue;
     }
-    if (static_cast<int>(out.size()) >= kMaxAlarmPanels) {
+    if (kept >= max_keep) {
       ++dropped;
       if (!cur.skip_value()) break;
       continue;
     }
     JsonObjectIter obj{};
     if (!cur.enter_object(obj)) break;
-    AlarmPanelItem dst{};
-    uint32_t raw_caps = 0U;
+    ParsedHubMetaRow row{};
     std::string_view key;
     bool ok = true;
     while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "id") {
-        ok = cur.read_string_or_null(dst.entity_id);
-      } else if (key == "n") {
-        ok = cur.read_string_or_null(dst.name);
-      } else if (key == "a") {
-        ok = cur.read_string_or_null(dst.area_id);
-      } else if (key == "c") {
-        ok = cur.read_u32_or(raw_caps, 0U);
-      } else {
-        ok = cur.skip_value();
-      }
+      if (key == "id") ok = cur.read_string_or_null(row.entity_id);
+      else if (key == "n") ok = cur.read_string_or_null(row.name);
+      else if (key == "a") ok = cur.read_string_or_null(row.area_id);
+      else if (key == "c") ok = cur.read_u32_or(row.raw_caps, 0U);
+      else ok = cur.skip_value();
       if (!ok) break;
     }
     if (!ok || !cur.ok()) break;
-    if (dst.entity_id.empty()) continue;
-    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
-    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kAlarmCapDefault;
-    out.push_back(std::move(dst));
+    if (row.entity_id.empty()) continue;
+    if (row.name.empty()) row.name = fallback_entity_label_sv(row.entity_id);
+    if (emit_fn(std::move(row))) ++kept;
+    else ++dropped;
   }
-  if (dropped > 0U) note_proto_truncated_records("home_hub_alarms", dropped);
+  if (dropped > 0U) note_proto_truncated_records(trunc_tag, dropped);
+}
+
+void append_alarms_meta_records(std::string_view raw, PsramVector<AlarmPanelItem> &out) {
+  parse_hub_meta_rows_(raw, kMaxAlarmPanels, static_cast<int>(out.size()), "home_hub_alarms",
+                       [&](ParsedHubMetaRow &&r) {
+                         AlarmPanelItem dst{};
+                         dst.entity_id = std::move(r.entity_id);
+                         dst.name = std::move(r.name);
+                         dst.area_id = std::move(r.area_id);
+                         dst.caps = (r.raw_caps != 0U) ? static_cast<uint16_t>(r.raw_caps & 0xFFFFU)
+                                                       : kAlarmCapDefault;
+                         out.push_back(std::move(dst));
+                         return true;
+                       });
 }
 
 void append_thermostats_meta_records(std::string_view raw, PsramVector<ThermostatZoneItem> &out) {
-  if (raw.empty()) return;
-  JsonCursor cur(raw);
-  JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return;
-  uint32_t dropped = 0U;
-  std::string key_scratch;
-  while (cur.next_elem(arr)) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (static_cast<int>(out.size()) >= kMaxThermostatZones) {
-      ++dropped;
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    ThermostatZoneItem dst{};
-    uint32_t raw_caps = 0U;
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "id") {
-        ok = cur.read_string_or_null(dst.entity_id);
-      } else if (key == "n") {
-        ok = cur.read_string_or_null(dst.name);
-      } else if (key == "a") {
-        ok = cur.read_string_or_null(dst.area_id);
-      } else if (key == "c") {
-        ok = cur.read_u32_or(raw_caps, 0U);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    if (dst.entity_id.empty()) continue;
-    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
-    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kClimateCapDefault;
-    out.push_back(std::move(dst));
-  }
-  if (dropped > 0U) note_proto_truncated_records("home_hub_thermostats", dropped);
+  parse_hub_meta_rows_(raw, kMaxThermostatZones, static_cast<int>(out.size()),
+                       "home_hub_thermostats", [&](ParsedHubMetaRow &&r) {
+                         ThermostatZoneItem dst{};
+                         dst.entity_id = std::move(r.entity_id);
+                         dst.name = std::move(r.name);
+                         dst.area_id = std::move(r.area_id);
+                         dst.caps = (r.raw_caps != 0U) ? static_cast<uint16_t>(r.raw_caps & 0xFFFFU)
+                                                       : kClimateCapDefault;
+                         out.push_back(std::move(dst));
+                         return true;
+                       });
 }
 
 void append_entry_meta_records(std::string_view raw, bool is_lock,
                                PsramVector<EntryControlItem> &out, int max_of_kind) {
-  if (raw.empty()) return;
-  JsonCursor cur(raw);
-  JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return;
   int existing_of_kind = 0;
   for (const auto &it : out) {
     if (it.is_lock == is_lock) ++existing_of_kind;
   }
-  uint32_t dropped = 0U;
-  std::string key_scratch;
-  while (cur.next_elem(arr)) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (existing_of_kind >= max_of_kind || static_cast<int>(out.size()) >= kMaxEntryItems) {
-      ++dropped;
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    EntryControlItem dst{};
-    dst.is_lock = is_lock;
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "id") {
-        ok = cur.read_string_or_null(dst.entity_id);
-      } else if (key == "n") {
-        ok = cur.read_string_or_null(dst.name);
-      } else if (key == "a") {
-        ok = cur.read_string_or_null(dst.area_id);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    if (dst.entity_id.empty()) continue;
-    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
-    out.push_back(std::move(dst));
-    ++existing_of_kind;
-  }
-  if (dropped > 0U) note_proto_truncated_records(is_lock ? "home_hub_locks" : "home_hub_garages", dropped);
+  parse_hub_meta_rows_(
+      raw, max_of_kind, existing_of_kind, is_lock ? "home_hub_locks" : "home_hub_garages",
+      [&](ParsedHubMetaRow &&r) {
+        if (static_cast<int>(out.size()) >= kMaxEntryItems) return false;
+        EntryControlItem dst{};
+        dst.is_lock = is_lock;
+        dst.entity_id = std::move(r.entity_id);
+        dst.name = std::move(r.name);
+        dst.area_id = std::move(r.area_id);
+        out.push_back(std::move(dst));
+        return true;
+      });
 }
 
 void append_vacuums_meta_records(std::string_view raw, PsramVector<VacuumUnitItem> &out) {
+  parse_hub_meta_rows_(raw, kMaxVacuumUnits, static_cast<int>(out.size()), "home_hub_vacuums",
+                       [&](ParsedHubMetaRow &&r) {
+                         VacuumUnitItem dst{};
+                         dst.entity_id = std::move(r.entity_id);
+                         dst.name = std::move(r.name);
+                         dst.area_id = std::move(r.area_id);
+                         dst.caps = (r.raw_caps != 0U) ? static_cast<uint16_t>(r.raw_caps & 0xFFFFU)
+                                                       : kVacuumCapDefault;
+                         out.push_back(std::move(dst));
+                         return true;
+                       });
+}
+
+template <typename Fn>
+void for_each_json_string_elem_(std::string_view raw, Fn &&fn) {
   if (raw.empty()) return;
   JsonCursor cur(raw);
   JsonArrayIter arr{};
   if (!cur.enter_array(arr)) return;
-  uint32_t dropped = 0U;
-  std::string key_scratch;
+  std::string_view sv;
+  std::string scratch;
   while (cur.next_elem(arr)) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    if (static_cast<int>(out.size()) >= kMaxVacuumUnits) {
-      ++dropped;
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    VacuumUnitItem dst{};
-    uint32_t raw_caps = 0U;
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "id") {
-        ok = cur.read_string_or_null(dst.entity_id);
-      } else if (key == "n") {
-        ok = cur.read_string_or_null(dst.name);
-      } else if (key == "a") {
-        ok = cur.read_string_or_null(dst.area_id);
-      } else if (key == "c") {
-        ok = cur.read_u32_or(raw_caps, 0U);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    if (dst.entity_id.empty()) continue;
-    if (dst.name.empty()) dst.name = fallback_entity_label_sv(dst.entity_id);
-    dst.caps = (raw_caps != 0U) ? static_cast<uint16_t>(raw_caps & 0xFFFFU) : kVacuumCapDefault;
-    out.push_back(std::move(dst));
+    if (!cur.read_string_view_or_null(sv, scratch)) break;
+    if (!fn(sv)) break;
   }
-  if (dropped > 0U) note_proto_truncated_records("home_hub_vacuums", dropped);
 }
 
 void append_remote_meta_records(std::string_view raw, PsramVector<RemoteSlotItem> &out) {
@@ -356,7 +294,7 @@ uint64_t hash_cameras_catalog(const CamerasState &st) noexcept {
   h = fnv1a_64_mix(h, st.camera_snapshot_url);
   h = fnv1a_64_mix(h, st.camera_stream_url);
   h = fnv1a_64_mix(h, st.camera_grid_url);
-  h = fnv1a_64_mix(h, st.screensaver_cameras);
+  h ^= st.screensaver_cameras.wire_hash * kFnv1a64Prime;
   for (const auto &c : st.records) {
     h = fnv1a_64_mix(h, c.entity_id);
     h = fnv1a_64_mix(h, c.name);
@@ -435,6 +373,63 @@ void parse_pinned_page_titles_json(std::string_view raw_obj, PsramVector<PinnedP
   }
 }
 
+template <typename ClearFn>
+bool advance_chunk_staging_(int raw_cidx, int raw_ccnt, int max_chunks, uint32_t epoch,
+                            uint32_t rev, uint32_t &stage_epoch, uint32_t &stage_rev,
+                            uint16_t &stage_next_chunk, uint16_t &stage_chunk_count,
+                            uint16_t &out_chunk_idx, uint16_t &out_chunk_cnt, ClearFn &&clear_fn) {
+  if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > max_chunks) {
+    return false;
+  }
+  out_chunk_idx = static_cast<uint16_t>(raw_cidx);
+  out_chunk_cnt = static_cast<uint16_t>(raw_ccnt);
+  if (out_chunk_idx == 0U) {
+    if (stage_chunk_count > 0U && stage_epoch == epoch && rev < stage_rev) return false;
+    clear_fn();
+    stage_epoch = epoch;
+    stage_rev = rev;
+    stage_chunk_count = out_chunk_cnt;
+    stage_next_chunk = 1U;
+    return true;
+  }
+  if (stage_epoch != epoch || stage_rev != rev) return false;
+  if (stage_chunk_count != out_chunk_cnt || out_chunk_idx != stage_next_chunk) {
+    clear_fn();
+    return false;
+  }
+  stage_next_chunk = static_cast<uint16_t>(out_chunk_idx + 1U);
+  return true;
+}
+
+template <typename VecT>
+const auto *find_by_entity_id_(const VecT &vec, std::string_view eid) noexcept {
+  for (const auto &item : vec) {
+    if (item.entity_id == eid) return &item;
+  }
+  return static_cast<const typename VecT::value_type *>(nullptr);
+}
+
+inline bool is_hub_edit_guarded_(const HomeHubState &hub, uint32_t now_ms) noexcept {
+  return !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
+         static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
+         static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+}
+
+bool reconcile_climate_edit_holdoff_(PsramVector<ThermostatZoneItem> &items,
+                                     std::string_view entity_id,
+                                     std::string_view saved_mode,
+                                     int saved_target) {
+  bool matched_all = true;
+  for (auto &it : items) {
+    if (it.entity_id == entity_id && (it.mode != saved_mode || it.target_temp != saved_target)) {
+      matched_all = false;
+      it.mode = saved_mode;
+      it.target_temp = saved_target;
+    }
+  }
+  return matched_all;
+}
+
 }  // namespace
 
 // Parse Protocol v1 JSON area_telemetry payload
@@ -450,21 +445,15 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
   const uint32_t prev_epoch = st.telemetry_epoch;
   if (!is_newer_epoch_rev(st.telemetry_epoch, st.telemetry_rev, epoch, rev)) return false;
 
-  const bool hub_edit_guard =
-      !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
-      static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
-      static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+  const bool hub_edit_guard = is_hub_edit_guarded_(hub, now_ms);
   bool saved_therm_opt = false;
   std::string saved_therm_mode;
   int saved_therm_target = -1;
   if (hub_edit_guard && !is_alarm_entity_target(hub.local_edit_entity)) {
-    for (const auto &ac_item : hub.area_climates) {
-      if (ac_item.entity_id == hub.local_edit_entity) {
-        saved_therm_opt = true;
-        saved_therm_mode = ac_item.mode;
-        saved_therm_target = ac_item.target_temp;
-        break;
-      }
+    if (const auto *ac = find_by_entity_id_(hub.area_climates, hub.local_edit_entity)) {
+      saved_therm_opt = true;
+      saved_therm_mode = ac->mode;
+      saved_therm_target = ac->target_temp;
     }
   }
 
@@ -571,30 +560,13 @@ bool parse_proto_area_telemetry_payload(std::string_view payload,
     st.boot_synced = true;
   }
 
-  if (hub_edit_guard && saved_therm_opt) {
-    bool matched_all = true;
-    for (auto &ac_item : hub.area_climates) {
-      if (ac_item.entity_id == hub.local_edit_entity) {
-        if (ac_item.mode != saved_therm_mode || ac_item.target_temp != saved_therm_target) {
-          matched_all = false;
-          ac_item.mode = saved_therm_mode;
-          ac_item.target_temp = saved_therm_target;
-        }
-      }
-    }
-    if (matched_all) {
-      bool in_hub_therms = false;
-      for (const auto &th_item : hub.thermostats) {
-        if (th_item.entity_id == hub.local_edit_entity &&
-            (th_item.mode != saved_therm_mode || th_item.target_temp != saved_therm_target)) {
-          in_hub_therms = true;
-          break;
-        }
-      }
-      if (!in_hub_therms) {
-        hub.local_edit_entity.clear();
-        hub.local_edit_ms = 0U;
-      }
+  if (hub_edit_guard && saved_therm_opt &&
+      reconcile_climate_edit_holdoff_(hub.area_climates, hub.local_edit_entity, saved_therm_mode,
+                                      saved_therm_target)) {
+    const auto *th = find_by_entity_id_(hub.thermostats, hub.local_edit_entity);
+    if (th == nullptr || (th->mode == saved_therm_mode && th->target_temp == saved_therm_target)) {
+      hub.local_edit_entity.clear();
+      hub.local_edit_ms = 0U;
     }
   }
 
@@ -617,7 +589,7 @@ bool parse_proto_device_media_urls_payload(std::string_view payload, AreaContext
   }
   if (!is_newer_epoch_rev(st.media_epoch, st.media_rev, epoch, rev)) return false;
 
-  std::string wp_url, ss_url, va_url;
+  PsramString wp_url, ss_url, va_url;
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
   if (!cur.enter_object(obj)) return false;
@@ -707,8 +679,8 @@ bool parse_proto_device_runtime_config_payload(std::string_view payload,
   st.activity_sources = std::move(act_sources);
   st.security_pin_policy = std::move(pin_policy);
   hub.home_categories = std::move(home_cats);
-  st.local_tz_info.assign(local_tz_raw);
-  st.world_clocks_summary.assign(world_clocks_raw);
+  st.set_local_tz_json(local_tz_raw);
+  st.set_world_clocks_json(world_clocks_raw);
   return true;
 }
 
@@ -755,29 +727,15 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
   }
   if (!cur.ok()) return false;
 
-  if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitHomeHubMaxChunks) {
+  uint16_t chunk_idx = 0U, chunk_cnt = 0U;
+  if (!advance_chunk_staging_(raw_cidx, raw_ccnt, kLimitHomeHubMaxChunks, epoch, rev,
+                              hub.stage_epoch, hub.stage_rev, hub.stage_next_chunk,
+                              hub.stage_chunk_count, chunk_idx, chunk_cnt,
+                              [&]() { hub.clear_catalog_staging(); })) {
     return false;
   }
-  const uint16_t chunk_idx = static_cast<uint16_t>(raw_cidx);
-  const uint16_t chunk_cnt = static_cast<uint16_t>(raw_ccnt);
-
   if (chunk_idx == 0U) {
-    if (hub.stage_chunk_count > 0U && hub.stage_epoch == epoch && rev < hub.stage_rev) {
-      return false;
-    }
-    hub.clear_catalog_staging();
-    hub.stage_epoch = epoch;
-    hub.stage_rev = rev;
-    hub.stage_chunk_count = chunk_cnt;
-    hub.stage_next_chunk = 1U;
     (void)parse_broadcast_phrases(phrases_raw, hub.stage_broadcast_phrases);
-  } else {
-    if (hub.stage_epoch != epoch || hub.stage_rev != rev) return false;
-    if (hub.stage_chunk_count != chunk_cnt || chunk_idx != hub.stage_next_chunk) {
-      hub.clear_catalog_staging();
-      return false;
-    }
-    hub.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
   append_alarms_meta_records(alarms_raw, hub.stage_alarms);
@@ -803,21 +761,13 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
 
   // Preserve live states by entity_id across catalog re-commits to prevent blank flicker.
   for (auto &dst : hub.stage_alarms) {
-    for (const auto &old : hub.alarms) {
-      if (old.entity_id == dst.entity_id) {
-        dst.state = old.state;
-        break;
-      }
-    }
+    if (const auto *old = find_by_entity_id_(hub.alarms, dst.entity_id)) dst.state = old->state;
   }
   for (auto &dst : hub.stage_thermostats) {
-    for (const auto &old : hub.thermostats) {
-      if (old.entity_id == dst.entity_id) {
-        dst.mode = old.mode;
-        dst.target_temp = old.target_temp;
-        dst.current_temp = old.current_temp;
-        break;
-      }
+    if (const auto *old = find_by_entity_id_(hub.thermostats, dst.entity_id)) {
+      dst.mode = old->mode;
+      dst.target_temp = old->target_temp;
+      dst.current_temp = old->current_temp;
     }
   }
   for (auto &dst : hub.stage_entries) {
@@ -830,12 +780,7 @@ bool parse_proto_home_hub_catalog_payload(std::string_view payload,
     }
   }
   for (auto &dst : hub.stage_vacuums) {
-    for (const auto &old : hub.vacuums) {
-      if (old.entity_id == dst.entity_id) {
-        dst.state = old.state;
-        break;
-      }
-    }
+    if (const auto *old = find_by_entity_id_(hub.vacuums, dst.entity_id)) dst.state = old->state;
   }
 
   const std::string prev_alarm_ent =
@@ -930,10 +875,7 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
   hub.live_epoch = epoch;
   hub.live_rev = rev;
 
-  const bool hub_edit_guard =
-      !hub.local_edit_entity.empty() && hub.local_edit_ms != 0U && now_ms != 0U &&
-      static_cast<int32_t>(now_ms - hub.local_edit_ms) >= 0 &&
-      static_cast<uint32_t>(now_ms - hub.local_edit_ms) < 1500U;
+  const bool hub_edit_guard = is_hub_edit_guarded_(hub, now_ms);
   bool saved_alarm_opt = false;
   std::string saved_alarm_ent;
   std::string saved_alarm_state;
@@ -960,35 +902,26 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
         saved_therm_mode = th->mode;
         saved_therm_target = th->target_temp;
       }
-      for (const auto &entry : hub.entries) {
-        if (entry.entity_id == hub.local_edit_entity) {
-          saved_entry_opt = true;
-          saved_lock_state = entry.lock_state;
-          saved_garage_state = entry.garage_state;
-          break;
-        }
+      if (const auto *entry = find_by_entity_id_(hub.entries, hub.local_edit_entity)) {
+        saved_entry_opt = true;
+        saved_lock_state = entry->lock_state;
+        saved_garage_state = entry->garage_state;
       }
-      for (const auto &vac : hub.vacuums) {
-        if (vac.entity_id == hub.local_edit_entity) {
-          saved_vac_opt = true;
-          saved_vac_state = vac.state;
-          break;
-        }
+      if (const auto *vac = find_by_entity_id_(hub.vacuums, hub.local_edit_entity)) {
+        saved_vac_opt = true;
+        saved_vac_state = vac->state;
       }
     }
   }
 
   // Apply alarms_state (JSON string array aligned with hub.alarms)
-  if (!alarms_raw.empty() && !hub.alarms.empty()) {
-    JsonCursor acur(alarms_raw);
-    JsonArrayIter aarr{};
-    if (acur.enter_array(aarr)) {
-      size_t idx = 0U;
-      while (acur.next_elem(aarr) && idx < hub.alarms.size()) {
-        if (!acur.read_string_or_null(hub.alarms[idx].state)) break;
-        ++idx;
-      }
-    }
+  {
+    size_t idx = 0U;
+    for_each_json_string_elem_(alarms_raw, [&](std::string_view sv) {
+      if (idx >= hub.alarms.size()) return false;
+      hub.alarms[idx++].state.assign(sv);
+      return true;
+    });
   }
 
   // Apply thermostats_state (JSON array of {s,t,c} aligned with hub.thermostats)
@@ -1037,120 +970,68 @@ bool parse_proto_home_hub_live_payload(std::string_view payload,
     }
   }
 
-  // Apply locks_state & garages_state (aligned with lock items then garage items in hub.entries)
-  if (!locks_raw.empty()) {
-    JsonCursor lcur(locks_raw);
-    JsonArrayIter larr{};
-    if (lcur.enter_array(larr)) {
-      size_t eidx = 0U;
-      std::string_view sv;
-      std::string scratch;
-      while (lcur.next_elem(larr)) {
-        while (eidx < hub.entries.size() && !hub.entries[eidx].is_lock) ++eidx;
-        if (eidx >= hub.entries.size()) break;
-        if (!lcur.read_string_view_or_null(sv, scratch)) break;
-        hub.entries[eidx].lock_state = parse_lock_state_str(sv);
-        ++eidx;
-      }
-    }
+  // Apply locks_state, garages_state & vacuums_state
+  {
+    size_t eidx = 0U;
+    for_each_json_string_elem_(locks_raw, [&](std::string_view sv) {
+      while (eidx < hub.entries.size() && !hub.entries[eidx].is_lock) ++eidx;
+      if (eidx >= hub.entries.size()) return false;
+      hub.entries[eidx++].lock_state = parse_lock_state_str(sv);
+      return true;
+    });
   }
-  if (!garages_raw.empty()) {
-    JsonCursor gcur(garages_raw);
-    JsonArrayIter garr{};
-    if (gcur.enter_array(garr)) {
-      size_t eidx = 0U;
-      std::string_view sv;
-      std::string scratch;
-      while (gcur.next_elem(garr)) {
-        while (eidx < hub.entries.size() && hub.entries[eidx].is_lock) ++eidx;
-        if (eidx >= hub.entries.size()) break;
-        if (!gcur.read_string_view_or_null(sv, scratch)) break;
-        hub.entries[eidx].garage_state = parse_garage_state_str(sv);
-        ++eidx;
-      }
-    }
+  {
+    size_t eidx = 0U;
+    for_each_json_string_elem_(garages_raw, [&](std::string_view sv) {
+      while (eidx < hub.entries.size() && hub.entries[eidx].is_lock) ++eidx;
+      if (eidx >= hub.entries.size()) return false;
+      hub.entries[eidx++].garage_state = parse_garage_state_str(sv);
+      return true;
+    });
   }
-
-  // Apply vacuums_state (JSON string array aligned with hub.vacuums)
-  if (!vacs_raw.empty() && !hub.vacuums.empty()) {
-    JsonCursor vcur(vacs_raw);
-    JsonArrayIter varr{};
-    if (vcur.enter_array(varr)) {
-      size_t idx = 0U;
-      std::string_view sv;
-      std::string scratch;
-      while (vcur.next_elem(varr) && idx < hub.vacuums.size()) {
-        if (!vcur.read_string_view_or_null(sv, scratch)) break;
-        hub.vacuums[idx].state = normalize_vacuum_state_str(sv);
-        ++idx;
-      }
-    }
+  {
+    size_t idx = 0U;
+    for_each_json_string_elem_(vacs_raw, [&](std::string_view sv) {
+      if (idx >= hub.vacuums.size()) return false;
+      hub.vacuums[idx++].state = normalize_vacuum_state_str(sv);
+      return true;
+    });
   }
 
   if (hub_edit_guard) {
+    auto finish_or_hold = [&](auto &cur_val, const auto &saved_val) {
+      if (cur_val == saved_val) {
+        hub.local_edit_entity.clear();
+        hub.local_edit_ms = 0U;
+      } else {
+        cur_val = saved_val;
+      }
+    };
     if (saved_alarm_opt) {
       if (auto *ap = hub.find_alarm_by_id_mut(saved_alarm_ent)) {
-        if (ap->state == saved_alarm_state) {
-          hub.local_edit_entity.clear();
-          hub.local_edit_ms = 0U;
-        } else {
-          ap->state = saved_alarm_state;
-        }
+        finish_or_hold(ap->state, saved_alarm_state);
       }
     } else if (saved_therm_opt) {
-      bool matched_all = true;
-      for (auto &th : hub.thermostats) {
-        if (th.entity_id == hub.local_edit_entity) {
-          if (th.mode != saved_therm_mode || th.target_temp != saved_therm_target) {
-            matched_all = false;
-            th.mode = saved_therm_mode;
-            th.target_temp = saved_therm_target;
-          }
-        }
-      }
-      for (auto &ac_item : hub.area_climates) {
-        if (ac_item.entity_id == hub.local_edit_entity) {
-          if (ac_item.mode != saved_therm_mode || ac_item.target_temp != saved_therm_target) {
-            matched_all = false;
-            ac_item.mode = saved_therm_mode;
-            ac_item.target_temp = saved_therm_target;
-          }
-        }
-      }
-      if (matched_all) {
+      const bool m1 = reconcile_climate_edit_holdoff_(
+          hub.thermostats, hub.local_edit_entity, saved_therm_mode, saved_therm_target);
+      const bool m2 = reconcile_climate_edit_holdoff_(
+          hub.area_climates, hub.local_edit_entity, saved_therm_mode, saved_therm_target);
+      if (m1 && m2) {
         hub.local_edit_entity.clear();
         hub.local_edit_ms = 0U;
       }
     } else if (saved_entry_opt) {
       for (auto &entry : hub.entries) {
         if (entry.entity_id == hub.local_edit_entity) {
-          if (entry.is_lock) {
-            if (entry.lock_state == saved_lock_state) {
-              hub.local_edit_entity.clear();
-              hub.local_edit_ms = 0U;
-            } else {
-              entry.lock_state = saved_lock_state;
-            }
-          } else {
-            if (entry.garage_state == saved_garage_state) {
-              hub.local_edit_entity.clear();
-              hub.local_edit_ms = 0U;
-            } else {
-              entry.garage_state = saved_garage_state;
-            }
-          }
+          if (entry.is_lock) finish_or_hold(entry.lock_state, saved_lock_state);
+          else finish_or_hold(entry.garage_state, saved_garage_state);
           break;
         }
       }
     } else if (saved_vac_opt) {
       for (auto &vac : hub.vacuums) {
         if (vac.entity_id == hub.local_edit_entity) {
-          if (vac.state == saved_vac_state) {
-            hub.local_edit_entity.clear();
-            hub.local_edit_ms = 0U;
-          } else {
-            vac.state = saved_vac_state;
-          }
+          finish_or_hold(vac.state, saved_vac_state);
           break;
         }
       }
@@ -1169,7 +1050,8 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   if (epoch == st.catalog_epoch && rev <= st.catalog_rev) return false;
 
   int raw_cidx = -1, raw_ccnt = 0;
-  std::string snap_url, stream_url, grid_url, ss_cams;
+  PsramString snap_url, stream_url, grid_url;
+  ScreensaverCameraTargets ss_cams{};
   std::string_view cams_raw, replies_raw;
   JsonCursor cur(data_obj);
   JsonObjectIter obj{};
@@ -1195,8 +1077,7 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
     } else if (key == "screensaver_cameras") {
       if (cur.peek_type() == JsonType::Object) {
         std::string_view ss_cams_raw;
-        ok = cur.read_raw_value(ss_cams_raw);
-        if (ok) ss_cams.assign(ss_cams_raw.data(), ss_cams_raw.size());
+        ok = cur.read_raw_value(ss_cams_raw) && parse_screensaver_camera_targets(ss_cams_raw, ss_cams);
       } else if (cur.peek_type() == JsonType::Null) {
         ok = cur.read_null();
         ss_cams.clear();
@@ -1210,33 +1091,19 @@ bool parse_proto_cameras_catalog_payload(std::string_view payload, CamerasState 
   }
   if (!cur.ok()) return false;
 
-  if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitCamerasMaxChunks) {
+  uint16_t chunk_idx = 0U, chunk_cnt = 0U;
+  if (!advance_chunk_staging_(raw_cidx, raw_ccnt, kLimitCamerasMaxChunks, epoch, rev,
+                              st.stage_epoch, st.stage_rev, st.stage_next_chunk,
+                              st.stage_chunk_count, chunk_idx, chunk_cnt,
+                              [&]() { st.clear_catalog_staging(); })) {
     return false;
   }
-  const uint16_t chunk_idx = static_cast<uint16_t>(raw_cidx);
-  const uint16_t chunk_cnt = static_cast<uint16_t>(raw_ccnt);
-
   if (chunk_idx == 0U) {
-    if (st.stage_chunk_count > 0U && st.stage_epoch == epoch && rev < st.stage_rev) {
-      return false;
-    }
-    st.clear_catalog_staging();
-    st.stage_epoch = epoch;
-    st.stage_rev = rev;
-    st.stage_chunk_count = chunk_cnt;
-    st.stage_next_chunk = 1U;
     st.stage_snapshot_url = std::move(snap_url);
     st.stage_stream_url = std::move(stream_url);
     st.stage_grid_url = std::move(grid_url);
     st.stage_screensaver_cameras = std::move(ss_cams);
     (void)parse_doorbell_reply_phrases(replies_raw, st.stage_reply_phrases, /*include_defaults=*/false);
-  } else {
-    if (st.stage_epoch != epoch || st.stage_rev != rev) return false;
-    if (st.stage_chunk_count != chunk_cnt || chunk_idx != st.stage_next_chunk) {
-      st.clear_catalog_staging();
-      return false;
-    }
-    st.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
   (void)append_cameras_records(cams_raw, st.stage_records, MAX_CAMERA_SLOTS);
@@ -1427,7 +1294,8 @@ bool parse_proto_media_payload(std::string_view payload,
   const std::string prev_title = st.title;
   const std::string prev_artist = st.artist;
 
-  std::string state_s, title, artist, album, media_type, art_url, active_spk, spk_name, last_spk, local_spk, repeat_s;
+  std::string state_s, title, artist, album, media_type, active_spk, spk_name, last_spk, local_spk, repeat_s;
+  PsramString art_url;
   float duration = 0.0f, in_pos = 0.0f, raw_vol = NAN;
   bool is_local = false, in_shuffle = false, in_muted = false, in_favorite = false, is_def_spk = false;
   int queue_count = 0;
@@ -1504,11 +1372,26 @@ bool parse_proto_media_payload(std::string_view payload,
   }
   st.media_type = std::move(media_type);
   st.art_url = std::move(art_url);
-  st.active_speaker = std::move(active_spk);
-  st.speaker_name = std::move(spk_name);
-  st.last_speaker = std::move(last_spk);
+  if (!active_spk.empty()) {
+    if (last_spk.empty() && !prev_spk.empty() && prev_spk != active_spk && st.last_speaker.empty()) {
+      st.last_speaker = prev_spk;
+    }
+    st.active_speaker = std::move(active_spk);
+  }
+  if (!last_spk.empty()) {
+    st.last_speaker = std::move(last_spk);
+  } else if (active_spk.empty() && st.last_speaker.empty()) {
+    // preserve existing st.last_speaker when omitted
+  }
   st.local_speaker = std::move(local_spk);
   st.is_local = is_local;
+  if (!spk_name.empty()) {
+    st.speaker_name = std::move(spk_name);
+  } else if (!st.is_local && !st.active_speaker.empty()) {
+    st.speaker_name = format_remote_entity_fallback(st.active_speaker);
+  } else {
+    st.speaker_name.clear();
+  }
   const uint8_t in_repeat = parse_music_repeat_mode(repeat_s);
 
   if (&st == &media_state()) {
@@ -1539,34 +1422,19 @@ bool parse_proto_media_payload(std::string_view payload,
       if (now_ms != 0U) st.position_updated_ms = now_ms;
       m.opt_pos_ms = 0U;
     }
-    if (holdoff_active(m.opt_shuffle_ms)) {
-      m.opt_shuffle_canonical = in_shuffle;
-      if (in_shuffle == st.shuffle) m.opt_shuffle_ms = 0U;
-    } else {
-      st.shuffle = in_shuffle;
-      m.opt_shuffle_ms = 0U;
-    }
-    if (holdoff_active(m.opt_repeat_ms)) {
-      m.opt_repeat_canonical = in_repeat;
-      if (in_repeat == st.repeat_mode) m.opt_repeat_ms = 0U;
-    } else {
-      st.repeat_mode = in_repeat;
-      m.opt_repeat_ms = 0U;
-    }
-    if (holdoff_active(m.opt_muted_ms)) {
-      m.opt_muted_canonical = in_muted;
-      if (in_muted == st.muted) m.opt_muted_ms = 0U;
-    } else {
-      st.muted = in_muted;
-      m.opt_muted_ms = 0U;
-    }
-    if (holdoff_active(m.opt_favorite_ms)) {
-      m.opt_favorite_canonical = in_favorite;
-      if (in_favorite == st.favorite) m.opt_favorite_ms = 0U;
-    } else {
-      st.favorite = in_favorite;
-      m.opt_favorite_ms = 0U;
-    }
+    auto apply_opt = [&](uint32_t &ts, auto &canon, auto &dst, auto in_val) {
+      if (holdoff_active(ts)) {
+        canon = in_val;
+        if (in_val == dst) ts = 0U;
+      } else {
+        dst = in_val;
+        ts = 0U;
+      }
+    };
+    apply_opt(m.opt_shuffle_ms, m.opt_shuffle_canonical, st.shuffle, in_shuffle);
+    apply_opt(m.opt_repeat_ms, m.opt_repeat_canonical, st.repeat_mode, in_repeat);
+    apply_opt(m.opt_muted_ms, m.opt_muted_canonical, st.muted, in_muted);
+    apply_opt(m.opt_favorite_ms, m.opt_favorite_canonical, st.favorite, in_favorite);
   } else {
     st.position = in_pos;
     if (now_ms != 0U) st.position_updated_ms = now_ms;
@@ -1618,30 +1486,16 @@ bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &s
   }
   if (!cur.ok()) return false;
 
-  if (raw_cidx < 0 || raw_ccnt <= 0 || raw_cidx >= raw_ccnt || raw_ccnt > kLimitRemoteMaxChunks) {
+  const int total_count = std::clamp(raw_total, 0, MAX_REMOTE_SLOTS);
+  uint16_t chunk_idx = 0U, chunk_cnt = 0U;
+  if (!advance_chunk_staging_(raw_cidx, raw_ccnt, kLimitRemoteMaxChunks, epoch, rev,
+                              st.stage_epoch, st.stage_rev, st.stage_next_chunk,
+                              st.stage_chunk_count, chunk_idx, chunk_cnt,
+                              [&]() { st.clear_catalog_staging(); })) {
     return false;
   }
-  const uint16_t chunk_idx = static_cast<uint16_t>(raw_cidx);
-  const uint16_t chunk_cnt = static_cast<uint16_t>(raw_ccnt);
-  const int total_count = std::clamp(raw_total, 0, MAX_REMOTE_SLOTS);
-
   if (chunk_idx == 0U) {
-    if (st.stage_chunk_count > 0U && st.stage_epoch == epoch && rev < st.stage_rev) {
-      return false;
-    }
-    st.clear_catalog_staging();
-    st.stage_epoch = epoch;
-    st.stage_rev = rev;
-    st.stage_chunk_count = chunk_cnt;
-    st.stage_next_chunk = 1U;
     st.stage_total_count = total_count;
-  } else {
-    if (st.stage_epoch != epoch || st.stage_rev != rev) return false;
-    if (st.stage_chunk_count != chunk_cnt || chunk_idx != st.stage_next_chunk) {
-      st.clear_catalog_staging();
-      return false;
-    }
-    st.stage_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
   }
 
   append_remote_meta_records(slots_raw, st.stage_slots);
@@ -1651,11 +1505,8 @@ bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &s
 
   for (auto &dst : st.stage_slots) {
     if (dst.entity_id.empty()) continue;
-    for (const auto &old : st.catalog_slots) {
-      if (old.entity_id == dst.entity_id) {
-        dst.is_on = old.is_on;
-        break;
-      }
+    if (const auto *old = find_by_entity_id_(st.catalog_slots, dst.entity_id)) {
+      dst.is_on = old->is_on;
     }
   }
 
@@ -1663,7 +1514,16 @@ bool parse_proto_remote_catalog_payload(std::string_view payload, RemoteState &s
   st.catalog_rev = rev;
   st.cold_has_remote = false;
   st.configured_count = st.stage_total_count;
-  st.catalog_slots = std::move(st.stage_slots);
+  const auto &rs = runtime_state();
+  const bool hold_active_slots =
+      (&st == &remote_state()) && (rs.nav.gui_page == PageId::REMOTE) &&
+      !rs.nav.is_hibernating && st.stage_slots.empty() && !st.catalog_slots.empty();
+  if (hold_active_slots) {
+    st.deferred_empty_catalog = true;
+  } else {
+    st.deferred_empty_catalog = false;
+    st.catalog_slots = std::move(st.stage_slots);
+  }
   st.clear_catalog_staging();
   st.catalog_hash = hash_remote_catalog(st);
   return true;
@@ -1724,14 +1584,23 @@ bool parse_proto_remote_live_payload(std::string_view payload, RemoteState &st) 
   st.live_epoch = epoch;
   st.live_rev = rev;
   st.cold_has_remote = false;
+  st.session_active = sess_active;
+  if (st.deferred_empty_catalog) {
+    if (!sess_active) {
+      return true;
+    }
+    st.deferred_empty_catalog = false;
+    st.catalog_slots.clear();
+  }
 
-  st.active_slot = (slot_1based > 0) ? (slot_1based - 1) : 0;
+  const int raw_slot = (slot_1based > 0) ? (slot_1based - 1) : 0;
   st.configured_count = configured_cnt;
   for (size_t i = 0U; i < st.catalog_slots.size(); ++i) {
     if (i < bits.size()) {
       st.catalog_slots[i].is_on = (bits[i] == '1');
     }
   }
+  st.active_slot = raw_slot;
   st.vol_target_name = std::move(vol_target);
   if (!std::isnan(raw_vol) && raw_vol >= 0.0f) {
     const float clamped_vol = std::clamp(raw_vol, 0.0f, 100.0f);
@@ -1744,7 +1613,6 @@ bool parse_proto_remote_live_payload(std::string_view payload, RemoteState &st) 
   st.vol_muted = vol_muted;
   st.vol_caps = static_cast<uint16_t>(raw_vcaps & 0xFFFFU);
   st.remote_caps = static_cast<uint16_t>(raw_rcaps & 0xFFFFU);
-  st.session_active = sess_active;
   return true;
 }
 
@@ -1813,7 +1681,7 @@ bool parse_proto_weather_payload(std::string_view payload, WeatherState &st) {
   st.wind_bearing = wind_b;
   st.high = hi;
   st.low = lo;
-  st.forecast_5d.assign(fc5_raw);
+  st.set_forecast_5d_json(fc5_raw);
   st.sun_state = std::move(sun_state);
   st.sun_elevation = sun_el;
   st.sun_azimuth = sun_az;
@@ -1858,10 +1726,10 @@ bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st) {
   if (!cur.ok()) return false;
   commit_epoch_rev(st.epoch, st.rev, epoch, rev);
 
-  st.summary.assign(sum_raw);
+  st.set_summary_json(sum_raw);
   st.count = cnt;
   st.calendars_meta.assign(meta_raw);
-  st.locations_catalog.assign(locs_raw);
+  st.set_locations_json(locs_raw);
   return true;
 }
 
@@ -1975,6 +1843,20 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     }
   }
 
+  out_item.icon = std::move(icon_s);
+  out_item.confirm = false;
+  out_item.state = -1;
+  out_item.badge_style = parsed_badge;
+  out_item.accent = parsed_accent;
+  out_item.custom_accent_rgb = parsed_custom_rgb;
+  out_item.page = parsed_page;
+  out_item.col = parsed_col;
+  out_item.row = parsed_row;
+  out_item.col_span = parsed_col_span;
+  out_item.row_span = parsed_row_span;
+  out_item.page_target = -1;
+  out_item.value_text = std::move(parsed_value_text);
+
   if (kind_s == "route") {
     out_item.kind = ShortcutKind::ROUTE;
     if (target_s == "app:settings") {
@@ -1988,19 +1870,6 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
       out_item.target = spec->token;
       out_item.label = label_s.empty() ? PsramString(spec->label) : std::move(label_s);
     }
-    out_item.icon = std::move(icon_s);
-    out_item.confirm = false;
-    out_item.state = -1;
-    out_item.badge_style = parsed_badge;
-    out_item.accent = parsed_accent;
-    out_item.custom_accent_rgb = parsed_custom_rgb;
-    out_item.page = parsed_page;
-    out_item.col = parsed_col;
-    out_item.row = parsed_row;
-    out_item.col_span = parsed_col_span;
-    out_item.row_span = parsed_row_span;
-    out_item.page_target = -1;
-    out_item.value_text = std::move(parsed_value_text);
     return true;
   }
 
@@ -2013,19 +1882,8 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     out_item.target = std::move(target_s);
     out_item.action = std::move(action_s);
     out_item.label = label_s.empty() ? out_item.target : std::move(label_s);
-    out_item.icon = std::move(icon_s);
     out_item.confirm = confirm;
     out_item.state = static_cast<int8_t>(std::clamp(state_i, -1, 2));
-    out_item.badge_style = parsed_badge;
-    out_item.accent = parsed_accent;
-    out_item.custom_accent_rgb = parsed_custom_rgb;
-    out_item.page = parsed_page;
-    out_item.col = parsed_col;
-    out_item.row = parsed_row;
-    out_item.col_span = parsed_col_span;
-    out_item.row_span = parsed_row_span;
-    out_item.page_target = -1;
-    out_item.value_text = std::move(parsed_value_text);
     return true;
   }
 
@@ -2049,18 +1907,6 @@ bool parse_shortcut_record(std::string_view rec, ShortcutItem &out_item) {
     } else {
       out_item.label = std::move(label_s);
     }
-    out_item.icon = std::move(icon_s);
-    out_item.confirm = false;
-    out_item.state = -1;
-    out_item.badge_style = parsed_badge;
-    out_item.accent = parsed_accent;
-    out_item.custom_accent_rgb = parsed_custom_rgb;
-    out_item.page = parsed_page;
-    out_item.col = parsed_col;
-    out_item.row = parsed_row;
-    out_item.col_span = parsed_col_span;
-    out_item.row_span = parsed_row_span;
-    out_item.value_text = std::move(parsed_value_text);
     return true;
   }
 
@@ -2137,49 +1983,23 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
   }
   if (!cur.ok()) return false;
 
-  if (raw_chunk_idx < 0 || raw_chunk_cnt <= 0 || raw_chunk_idx >= raw_chunk_cnt ||
-      raw_chunk_cnt > kLimitShortcutsMaxChunks) {
+  uint16_t chunk_idx = 0U, chunk_cnt = 0U;
+  if (!advance_chunk_staging_(raw_chunk_idx, raw_chunk_cnt, kLimitShortcutsMaxChunks, epoch, rev,
+                              st.staging_epoch, st.staging_rev, st.staging_next_chunk,
+                              st.staging_chunk_count, chunk_idx, chunk_cnt,
+                              [&]() { st.clear_staging(); })) {
     return false;
   }
-  const uint16_t chunk_idx = static_cast<uint16_t>(raw_chunk_idx);
-  const uint16_t chunk_cnt = static_cast<uint16_t>(raw_chunk_cnt);
   const uint16_t pinned_total = static_cast<uint16_t>(
       std::min<size_t>(static_cast<size_t>(std::max(0, raw_pinned_total)), ShortcutsState::kMaxPinnedItems));
 
   if (chunk_idx == 0U) {
-    if (st.staging_chunk_count > 0U && st.staging_epoch == epoch && rev < st.staging_rev) {
-      return false;
-    }
-    st.staging_epoch = epoch;
-    st.staging_rev = rev;
-    st.staging_chunk_count = chunk_cnt;
-    st.staging_next_chunk = 1U;
     st.staging_pinned_total = pinned_total;
-    st.staging_dock_items.clear();
-    st.staging_pinned_items.clear();
-    st.staged_pinned_page_titles.clear();
-    if (pinned_total > 0U) {
-      st.staging_pinned_items.reserve(pinned_total);
-    }
+    if (pinned_total > 0U) st.staging_pinned_items.reserve(pinned_total);
     append_shortcut_records_blob(dock_raw, st.staging_dock_items, ShortcutsState::kMaxDockItems, false);
     append_shortcut_records_blob(pinned_raw, st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
     parse_pinned_page_titles_json(titles_raw, st.staged_pinned_page_titles);
   } else {
-    if (st.staging_epoch != epoch || st.staging_rev != rev) {
-      return false;
-    }
-    if (st.staging_chunk_count != chunk_cnt || chunk_idx != st.staging_next_chunk) {
-      st.staging_epoch = 0;
-      st.staging_rev = 0;
-      st.staging_chunk_count = 0;
-      st.staging_next_chunk = 0;
-      st.staging_pinned_total = 0;
-      st.staging_dock_items.clear();
-      st.staging_pinned_items.clear();
-      st.staged_pinned_page_titles.clear();
-      return false;
-    }
-    st.staging_next_chunk = static_cast<uint16_t>(chunk_idx + 1U);
     append_shortcut_records_blob(pinned_raw, st.staging_pinned_items, ShortcutsState::kMaxPinnedItems, true);
   }
 
@@ -2195,14 +2015,7 @@ bool parse_proto_shortcuts_payload(std::string_view payload, ShortcutsState &st)
   st.dock_items = std::move(st.staging_dock_items);
   st.pinned_items = std::move(st.staging_pinned_items);
   st.pinned_page_titles = std::move(st.staged_pinned_page_titles);
-  st.staging_epoch = 0;
-  st.staging_rev = 0;
-  st.staging_chunk_count = 0;
-  st.staging_next_chunk = 0;
-  st.staging_pinned_total = 0;
-  st.staging_dock_items.clear();
-  st.staging_pinned_items.clear();
-  st.staged_pinned_page_titles.clear();
+  st.clear_staging();
   return true;
 }
 
@@ -2412,81 +2225,11 @@ void build_shortcut_confirm_copy(const ShortcutItem &item,
   out_line2 = out_verb_btn + " now?";
 }
 
-int collect_effective_dock_items(ShortcutItem *out_items,
-                                 int max_items,
-                                 const ShortcutsState &st) {
-  if (out_items == nullptr || max_items <= 0) return 0;
-  const bool has_pinned = !st.pinned_items.empty() || (!st.live_received && st.cold_pinned_total > 0U);
-  const bool has_remote = has_effective_remote_available();
-  const bool has_cameras = has_effective_cameras_available();
-  int count = 0;
+namespace {
 
-  auto push_item = [&](const ShortcutItem &src) {
-    if (count >= max_items - 1) return;  // Reserve final slot for Settings
-    if (src.kind == ShortcutKind::PAGE) return;
-    if (src.kind == ShortcutKind::ROUTE) {
-      if (src.route_id == RouteId::SETTINGS_ROOT) return;
-      if (!is_route_supported_on_board(src.route_id)) return;
-      if (src.route_id == RouteId::APP_PINNED && !has_pinned) return;
-      if ((src.route_id == RouteId::APP_REMOTE || src.route_id == RouteId::REMOTE_DEVICES) && !has_remote) {
-        return;
-      }
-      if ((src.route_id == RouteId::APP_CAMERAS || src.route_id == RouteId::CAMERAS_GRID ||
-           src.route_id == RouteId::CAMERAS_SINGLE || src.route_id == RouteId::CAMERAS_CAROUSEL ||
-           src.route_id == RouteId::CAMERAS_PINNED) &&
-          !has_cameras) {
-        return;
-      }
-      for (int i = 0; i < count; ++i) {
-        if (out_items[i].kind == ShortcutKind::ROUTE && out_items[i].route_id == src.route_id) {
-          return;
-        }
-      }
-    } else {
-      if (src.target.empty() || src.action.empty()) return;
-    }
-    out_items[count++] = src;
-  };
-
-  if (st.dock_configured) {
-    for (const auto &it : st.dock_items) {
-      push_item(it);
-    }
-  } else {
-    std::string_view csv(kDefaultDockRoutes);
-    size_t start = 0;
-    while (start <= csv.size()) {
-      size_t pos = csv.find(',', start);
-      std::string_view tok =
-          (pos == std::string_view::npos) ? csv.substr(start) : csv.substr(start, pos - start);
-      tok = trim_ascii_ws(tok);
-      if (const auto *spec = find_shortcut_route(tok)) {
-        ShortcutItem item{};
-        item.kind = ShortcutKind::ROUTE;
-        item.route_id = spec->id;
-        item.target = spec->token;
-        item.label = spec->label;
-        push_item(item);
-      }
-      if (pos == std::string_view::npos) break;
-      start = pos + 1;
-    }
-  }
-
-  if (count < max_items) {
-    ShortcutItem settings_item{};
-    settings_item.kind = ShortcutKind::ROUTE;
-    settings_item.route_id = RouteId::SETTINGS_ROOT;
-    settings_item.target = "app:settings";
-    settings_item.label = "Settings";
-    out_items[count++] = std::move(settings_item);
-  }
-  return count;
-}
-
-int count_effective_dock_items(int max_items, const ShortcutsState &st) noexcept {
+int resolve_effective_dock_items_(ShortcutItem *out_items, int max_items,
+                                  const ShortcutsState &st) {
   if (max_items <= 0) return 0;
-  const int lim = std::min(max_items, kMaxEffectiveDockItems);
   const bool has_pinned = !st.pinned_items.empty() || (!st.live_received && st.cold_pinned_total > 0U);
   const bool has_remote = has_effective_remote_available();
   const bool has_cameras = has_effective_cameras_available();
@@ -2495,9 +2238,9 @@ int count_effective_dock_items(int max_items, const ShortcutsState &st) noexcept
   int count = 0;
 
   auto accept_route = [&](RouteId rid) noexcept -> bool {
-    if (count >= lim - 1) return false;
-    if (rid == RouteId::SETTINGS_ROOT) return false;
-    if (!is_route_supported_on_board(rid)) return false;
+    if (count >= max_items - 1 || rid == RouteId::SETTINGS_ROOT || !is_route_supported_on_board(rid)) {
+      return false;
+    }
     if (rid == RouteId::APP_PINNED && !has_pinned) return false;
     if ((rid == RouteId::APP_REMOTE || rid == RouteId::REMOTE_DEVICES) && !has_remote) return false;
     if ((rid == RouteId::APP_CAMERAS || rid == RouteId::CAMERAS_GRID ||
@@ -2510,38 +2253,69 @@ int count_effective_dock_items(int max_items, const ShortcutsState &st) noexcept
       if (seen_routes[i] == rid) return false;
     }
     if (seen_n < kMaxEffectiveDockItems) seen_routes[seen_n++] = rid;
-    ++count;
     return true;
   };
 
   if (st.dock_configured) {
     for (const auto &src : st.dock_items) {
-      if (count >= lim - 1) break;
+      if (count >= max_items - 1) break;
       if (src.kind == ShortcutKind::PAGE) continue;
       if (src.kind == ShortcutKind::ROUTE) {
-        (void)accept_route(src.route_id);
-      } else if (!src.target.empty() && !src.action.empty()) {
-        ++count;
+        if (!accept_route(src.route_id)) continue;
+      } else if (src.target.empty() || src.action.empty()) {
+        continue;
       }
+      if (out_items != nullptr) out_items[count] = src;
+      ++count;
     }
   } else {
     std::string_view csv(kDefaultDockRoutes);
     size_t start = 0;
     while (start <= csv.size()) {
-      size_t pos = csv.find(',', start);
-      std::string_view tok =
-          (pos == std::string_view::npos) ? csv.substr(start) : csv.substr(start, pos - start);
-      tok = trim_ascii_ws(tok);
-      if (const auto *spec = find_shortcut_route(tok)) {
-        (void)accept_route(spec->id);
+      const size_t pos = csv.find(',', start);
+      const std::string_view tok = trim_ascii_ws(
+          (pos == std::string_view::npos) ? csv.substr(start) : csv.substr(start, pos - start));
+      if (const auto *spec = find_shortcut_route(tok); spec != nullptr && accept_route(spec->id)) {
+        if (out_items != nullptr) {
+          ShortcutItem item{};
+          item.kind = ShortcutKind::ROUTE;
+          item.route_id = spec->id;
+          item.target = spec->token;
+          item.label = spec->label;
+          out_items[count] = std::move(item);
+        }
+        ++count;
       }
       if (pos == std::string_view::npos) break;
       start = pos + 1;
     }
   }
 
-  if (count < lim) ++count;  // Reserved final slot for Settings
+  if (count < max_items) {
+    if (out_items != nullptr) {
+      ShortcutItem settings_item{};
+      settings_item.kind = ShortcutKind::ROUTE;
+      settings_item.route_id = RouteId::SETTINGS_ROOT;
+      settings_item.target = "app:settings";
+      settings_item.label = "Settings";
+      out_items[count] = std::move(settings_item);
+    }
+    ++count;
+  }
   return count;
+}
+
+}  // namespace
+
+int collect_effective_dock_items(ShortcutItem *out_items, int max_items,
+                                 const ShortcutsState &st) {
+  if (out_items == nullptr || max_items <= 0) return 0;
+  return resolve_effective_dock_items_(out_items, max_items, st);
+}
+
+int count_effective_dock_items(int max_items, const ShortcutsState &st) noexcept {
+  if (max_items <= 0) return 0;
+  return resolve_effective_dock_items_(nullptr, std::min(max_items, kMaxEffectiveDockItems), st);
 }
 
 }  // namespace latter_core

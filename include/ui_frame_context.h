@@ -36,6 +36,12 @@ struct UiStrView {
         len_(s != nullptr ? n : 0U) {}
   UiStrView(const std::string &s) noexcept : ptr_(s.c_str()), len_(s.size()) {}
   UiStrView(std::string &&) = delete;
+  template <typename StrT>
+    requires(!std::is_same_v<std::remove_cvref_t<StrT>, std::string> &&
+             !std::is_same_v<std::remove_cvref_t<StrT>, UiStrView> &&
+             std::is_lvalue_reference_v<StrT &&> &&
+             requires(const StrT &s) { s.c_str(); s.size(); })
+  constexpr UiStrView(StrT &&s) noexcept : ptr_(s.c_str()), len_(s.size()) {}
 
   constexpr const char *c_str() const noexcept { return ptr_; }
   constexpr const char *data() const noexcept { return ptr_; }
@@ -138,23 +144,8 @@ inline BackdropMode resolve_backdrop_mode(int gui_page, int home_subpage,
 
 inline constexpr uint32_t kPhotoFrameLoadGraceMs = 2500U;
 
-inline bool can_reuse_wallpaper_for_photo_frame(
-    std::string_view screensaver_photo_url,
-    std::string_view loaded_wallpaper_url,
-    bool has_wallpaper_art) noexcept {
-  return has_wallpaper_art && !screensaver_photo_url.empty() &&
-         screensaver_photo_url == loaded_wallpaper_url;
-}
-
-inline bool has_screensaver_photo_frame_art(
-    bool photo_art_loaded,
-    bool wallpaper_loaded,
-    const latter_core::DeviceRuntimeState &rs = latter_core::runtime_state(),
-    const latter_core::AreaContextState &ac = latter_core::area_ctx_state()) noexcept {
-  return (photo_art_loaded && !ac.screensaver_photo_url.empty()) ||
-         can_reuse_wallpaper_for_photo_frame(
-             ac.screensaver_photo_url, rs.music.loaded_wallpaper_url, wallpaper_loaded);
-}
+using ::latter_core::can_reuse_wallpaper_for_photo_frame;
+using ::latter_core::has_screensaver_photo_frame_art;
 
 inline bool is_photo_frame_initial_load_pending(
     uint32_t takeover_sig, std::string_view screensaver_style_opt,

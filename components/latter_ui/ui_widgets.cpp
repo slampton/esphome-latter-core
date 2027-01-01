@@ -220,6 +220,34 @@ float color_wheel_scale(const ColorWheelGeom &geom) noexcept {
   return std::max(0.45f, std::min(dp_f(1.0f), fit_s));
 }
 
+void draw_slider_thumb_disc(Rgb565Surface &it, int track_x0, int track_w, int cy,
+                            int bar_h, float cl_f, UiColor dot_col, int thumb_r_override = 0) {
+  const int thumb_r = (thumb_r_override > 0)
+                          ? thumb_r_override
+                          : std::clamp(bar_h / 2 + dp_px(4), 9, 18);
+  const int thumb_min_x = track_x0 + thumb_r;
+  const int thumb_max_x = std::max(thumb_min_x, track_x0 + track_w - thumb_r);
+  const int thumb_x =
+      thumb_min_x + static_cast<int>(std::lround(cl_f * static_cast<float>(thumb_max_x - thumb_min_x)));
+  fast_filled_circle_aa(it, thumb_x + 1, cy + 1, thumb_r + 1, kChromeShadow);
+  fast_filled_circle_aa(it, thumb_x, cy, thumb_r + 1, kChromeSliderThumbRing);
+  fast_filled_circle_aa(it, thumb_x, cy, thumb_r - 1, kChromeSliderThumb);
+  fast_filled_circle_aa(it, thumb_x, cy, std::max(3, thumb_r - 4), dot_col);
+}
+
+void print_wrapped_up_to_2_lines(Rgb565Surface &it, int x, int cy, int max_w,
+                                 const char *text, UiFontView font, UiColor col,
+                                 UiTextAlign align, int half_step, bool allow_wrap = true) {
+  std::string lines[2];
+  const int n = allow_wrap ? wrap_text_lines(std::string(text), max_w, font, lines, 2) : 1;
+  if (n <= 1) {
+    shadow_print_fit(it, x, cy, font, col, align, text, max_w);
+  } else {
+    shadow_print(it, x, cy - half_step, font, col, align, lines[0].c_str());
+    shadow_print(it, x, cy + half_step, font, col, align, lines[1].c_str());
+  }
+}
+
 }  // namespace
 
 // ==============================================================================
@@ -277,11 +305,110 @@ void toggle_switch(Rgb565Surface &it, int cx_sw, int cy_sw, bool is_on, UiColor 
   fast_filled_circle_aa(it, thumb_cx, cy_sw, thumb_r, is_on ? kChromeGlassSheen : kChromeHomePill);
 }
 
+void mini_transport(Rgb565Surface &it, int cx, int cy, int dx,
+                    int play_r, int side_r,
+                    bool is_playing, bool is_speech_skip,
+                    UiColor theme_primary, UiColor col_white,
+                    bool register_hits) {
+  const UiColor play_bg = mix_color_q8(kChromeGlassTint, theme_primary, 70);
+  render_glass_circle(it, cx, cy, play_r, play_bg, theme_primary);
+  render_glass_circle(it, cx - dx, cy, side_r, chrome_card_bg_off(), chrome_card_brd_on());
+  render_glass_circle(it, cx + dx, cy, side_r, chrome_card_bg_off(), chrome_card_brd_on());
+
+  const int play_px = std::max(24, (play_r * 105) / 100);
+  const int side_px = std::max(18, side_r);
+  const char *prev_mdi = is_speech_skip ? "mdi:rewind-10" : "mdi:skip-previous";
+  const char *next_mdi = is_speech_skip ? "mdi:fast-forward-30" : "mdi:skip-next";
+  render_mdi_icon(it, is_playing ? "mdi:pause" : "mdi:play",
+                  cx + (is_playing ? 0 : dp_px(2)), cy, play_px, col_white, true);
+  render_mdi_icon(it, prev_mdi, cx - dx, cy, side_px, col_white, true, "mdi:skip-previous");
+  render_mdi_icon(it, next_mdi, cx + dx, cy, side_px, col_white, true, "mdi:skip-next");
+
+  if (register_hits) {
+    const int min_r = (layout().min_hit_px() + 1) / 2;
+    const int side_pad = std::max(0, min_r - side_r);
+    const int play_pad = std::max(0, min_r - play_r);
+    frame_hits().add_circle(cx - dx, cy, side_r, WidgetId::MUSIC_PREV_BTN,
+                            kHitTap | kHitCircle | kHitRapid, -1, side_pad, -1, WidgetPart::Decrement);
+    frame_hits().add_circle(cx, cy, play_r, WidgetId::MUSIC_PLAY_PAUSE,
+                            kHitTap | kHitCircle, 0, play_pad, -1, WidgetPart::Primary);
+    frame_hits().add_circle(cx + dx, cy, side_r, WidgetId::MUSIC_NEXT_BTN,
+                            kHitTap | kHitCircle | kHitRapid, 1, side_pad, -1, WidgetPart::Increment);
+  }
+}
+
+void inline_slider(Rgb565Surface &it, int track_x0, int track_w, int cy,
+                   int bar_h, int hit_y0, int hit_h,
+                   float frac, UiColor fill_col,
+                   uint16_t widget_id, int16_t param, int hit_pad,
+                   int thumb_r_override) {
+  const int eff_w = std::max(32, track_w);
+  const int eff_bh = std::max(6, bar_h);
+  const int bar_y0 = cy - eff_bh / 2;
+  const float bar_r = 0.5f * static_cast<float>(eff_bh);
+  const float cl_f = std::clamp(frac, 0.0f, 1.0f);
+
+  if (clip_intersects_y(hit_y0, hit_y0 + hit_h)) {
+    fill_round_rect_aa(it, track_x0, bar_y0, eff_w, eff_bh, bar_r, kChromeLightRailTrack);
+    stroke_round_rect_aa(it, track_x0, bar_y0, eff_w, eff_bh, bar_r,
+                         chrome_card_brd_off(), kChromeLightRailTrack, 1);
+    const int fill_w = static_cast<int>(std::lround(cl_f * static_cast<float>(eff_w)));
+    if (fill_w >= eff_bh) {
+      fill_round_rect_aa(it, track_x0, bar_y0, fill_w, eff_bh, bar_r, fill_col);
+    } else if (fill_w > 2) {
+      fill_round_rect_aa(it, track_x0, bar_y0, std::min(eff_w, eff_bh), eff_bh, bar_r, fill_col);
+    }
+    draw_slider_thumb_disc(it, track_x0, eff_w, cy, eff_bh, cl_f, fill_col, thumb_r_override);
+  }
+
+  if (widget_id != WidgetId::NONE) {
+    frame_hits().add_rect(track_x0, hit_y0, eff_w, hit_h, widget_id,
+                          kHitTap | kHitHorizSlider | kHitRapid,
+                          param, hit_pad, -1, WidgetPart::Slider);
+  }
+}
+
+void stepper_pair(Rgb565Surface &it, int left_cx, int right_cx, int cy, int r,
+                  UiColor bg_c, UiColor brd_c,
+                  UiColor left_icon_c, UiColor right_icon_c,
+                  const char *left_mdi, const char *right_mdi,
+                  uint16_t widget_id, bool left_enabled, bool right_enabled,
+                  int hit_pad) {
+  const int eff_r = std::max(10, r);
+  const int ic_px = std::max(12, 2 * dock_icon_r(eff_r));
+  const int min_r = (layout().min_hit_px() + 1) / 2;
+  const int req_pad = std::max(0, min_r - eff_r);
+  const int pad = (hit_pad >= 0) ? std::max(hit_pad, req_pad) : std::max(dp_px(6), req_pad);
+
+  render_glass_circle(it, left_cx, cy, eff_r, bg_c, left_enabled ? brd_c : chrome_card_brd_off());
+  if (left_mdi != nullptr && left_mdi[0] != '\0') {
+    render_mdi_icon(it, left_mdi, left_cx, cy, ic_px,
+                    left_enabled ? left_icon_c : kChromePipInactive, left_enabled, "mdi:chevron-right");
+  }
+  if (left_enabled && widget_id != WidgetId::NONE) {
+    frame_hits().add_circle(left_cx, cy, eff_r, widget_id,
+                            kHitTap | kHitCircle | kHitRapid,
+                            -1, pad, -1, WidgetPart::Decrement);
+  }
+
+  render_glass_circle(it, right_cx, cy, eff_r, bg_c, right_enabled ? brd_c : chrome_card_brd_off());
+  if (right_mdi != nullptr && right_mdi[0] != '\0') {
+    render_mdi_icon(it, right_mdi, right_cx, cy, ic_px,
+                    right_enabled ? right_icon_c : kChromePipInactive, right_enabled, "mdi:chevron-right");
+  }
+  if (right_enabled && widget_id != WidgetId::NONE) {
+    frame_hits().add_circle(right_cx, cy, eff_r, widget_id,
+                            kHitTap | kHitCircle | kHitRapid,
+                            1, pad, -1, WidgetPart::Increment);
+  }
+}
+
 void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
                  UiColor border_c, UiColor bg_c,
                  const char *label, UiColor text_c, UiFontView font,
                  uint16_t widget_id, uint8_t flags, int16_t param,
-                 int hit_h_min, const char *leading_mdi) {
+                 int hit_h_min, const char *leading_mdi,
+                 int8_t slot_idx, WidgetPart part) {
   const int eff_w = std::max(24, w);
   const int eff_h = std::max(24, h);
   const int r = std::min(eff_h / 2, eff_w / 2);
@@ -317,8 +444,7 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
       render_mdi_icon(it, leading_mdi, cx, y_mid, icon_px, text_c, true);
     } else if (has_lbl) {
       const int max_txt_w = std::max(24, eff_w - dp_px(14));
-      const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
-      shadow_print(it, cx, y_mid, font, text_c, UiTextAlign::CENTER, fit.c_str());
+      shadow_print_fit(it, cx, y_mid, font, text_c, UiTextAlign::CENTER, label, max_txt_w);
     }
   }
 
@@ -326,7 +452,7 @@ void action_pill(Rgb565Surface &it, int x0, int w, int y_mid, int h,
     const int min_h = (hit_h_min >= 0) ? hit_h_min : layout().min_hit_px();
     const int hit_h = std::max(eff_h, min_h);
     const int hit_w = std::max(eff_w, std::min(min_h, eff_w + dp_px(12)));
-    frame_hits().add_centered_rect(cx, y_mid, hit_w, hit_h, widget_id, flags, param);
+    frame_hits().add_centered_rect(cx, y_mid, hit_w, hit_h, widget_id, flags, param, 0, slot_idx, part);
   }
 }
 
@@ -334,9 +460,10 @@ void action_pill_centered(Rgb565Surface &it, int cx, int w, int y_mid, int h,
                           UiColor border_c, UiColor bg_c,
                           const char *label, UiColor text_c, UiFontView font,
                           uint16_t widget_id, uint8_t flags, int16_t param,
-                          int hit_h_min, const char *leading_mdi) {
+                          int hit_h_min, const char *leading_mdi,
+                          int8_t slot_idx, WidgetPart part) {
   action_pill(it, cx - w / 2, w, y_mid, h, border_c, bg_c, label, text_c, font,
-              widget_id, flags, param, hit_h_min, leading_mdi);
+              widget_id, flags, param, hit_h_min, leading_mdi, slot_idx, part);
 }
 
 int action_pill_fit_w(const char *label, UiFontView font, int max_w, bool has_leading_mdi) {
@@ -393,18 +520,117 @@ void action_pill_row(Rgb565Surface &it, int cy, int h,
                      const ActionPillSpec *items, int count,
                      UiFontView font, int inset) {
   if (items == nullptr || count <= 0) return;
+  const auto ly = layout();
   const int n = std::min(count, 6);
-  HomeHubPillGeom geoms[6]{};
-  const int gn = compute_action_pill_row(
-      n, cy, h, max_row_w, max_btn_w, gap,
-      SCREEN_W, SCREEN_H, LATTER_ROUND_DISPLAY != 0, LATTER_IS_WEARABLE != 0,
-      LATTER_PANEL_PPI, geoms, inset, LATTER_CORNER_R, LATTER_VIEW_SCALE_PCT,
-      LATTER_IS_STATIONARY != 0);
-  for (int i = 0; i < gn; ++i) {
-    action_pill(it, geoms[i].cx - geoms[i].w / 2, geoms[i].w, geoms[i].cy, geoms[i].h,
+  const int eff_h = std::max(24, h);
+  const int hit_h = std::max(eff_h, ly.min_hit_px());
+  const int safe_w = ly.band_safe_span(cy, eff_h, inset);
+  const int col_cap = dp_px(460);
+  const int desk_cap = (max_row_w > col_cap && SCREEN_W > col_cap) ? col_cap : max_row_w;
+  const int avail_w = std::min(desk_cap, safe_w);
+  int eff_gap = (gap > 2) ? gap : 4;
+  int bw = (avail_w - (n - 1) * eff_gap) / n;
+  if (bw < 48 && n > 1) {
+    eff_gap = 4;
+    bw = (avail_w - (n - 1) * eff_gap) / n;
+  }
+  bw = std::max(40, bw);
+  if (max_btn_w > 0 && bw > max_btn_w) bw = max_btn_w;
+  const int x0 = ly.cx - (n * bw + (n - 1) * eff_gap) / 2;
+  for (int i = 0; i < n; ++i) {
+    action_pill(it, x0 + i * (bw + eff_gap), bw, cy, eff_h,
                 items[i].border_c, items[i].bg_c, items[i].label, items[i].text_c, font,
                 items[i].widget_id, kHitTap, items[i].param,
-                geoms[i].hit_h, items[i].leading_mdi);
+                hit_h, items[i].leading_mdi, static_cast<int8_t>(i));
+  }
+}
+
+void pill_deck(Rgb565Surface &it, int content_top, int deck_top, int content_bot,
+               const PillDeckItem *items, int count,
+               UiFontView font_pref, UiFontView font_fallback,
+               UiColor theme_primary, UiColor col_white, UiColor col_red,
+               uint16_t widget_id, bool register_hits) {
+  if (items == nullptr || count <= 0) return;
+  const auto &ly = layout();
+  const int n = std::min(count, 6);
+  const int cx = ly.cx;
+  const int min_hit = ly.min_hit_px();
+  const int gap = std::max(6, dp_px(8));
+  const int col_cap = dp_px(460);
+  const int avail_h = std::max(140, content_bot - content_top);
+  const int est_safe = ly.band_safe_span(content_bot - avail_h / 4, std::max(38, dp_px(46)), 14);
+  const bool two_rows = (n > 4) || (n == 4 && ((est_safe - 3 * gap) / 4) < std::min(min_hit, 72));
+  const int deck_h = std::max(40, content_bot - deck_top);
+
+  struct PillSlot {
+    int cx;
+    int cy;
+    int w;
+    int h;
+    int hit_w;
+    int hit_h;
+  };
+  PillSlot geoms[6]{};
+  int gn = 0;
+  if (two_rows && n >= 4) {
+    const int row_stride = deck_h / 2;
+    const int pill_h = std::clamp(row_stride - 5, 30, dp_px(46));
+    const int hit_h = std::max(pill_h, std::min(min_hit, row_stride));
+    const int top_cnt = (n + 1) / 2;
+    const int row_cnts[2] = {top_cnt, n - top_cnt};
+    for (int r = 0; r < 2; ++r) {
+      const int rc = row_cnts[r];
+      if (rc <= 0) continue;
+      const int row_cy = deck_top + r * row_stride + row_stride / 2;
+      const int safe_w = ly.band_safe_span(row_cy, pill_h, 14);
+      const int row_w = std::min({col_cap, dp_px(340), safe_w});
+      const int pill_w = std::max(44, (row_w - (rc - 1) * gap) / rc);
+      const int total_w = rc * pill_w + (rc - 1) * gap;
+      const int x_left = cx - total_w / 2;
+      const int hit_w = (rc == 1 && pill_w < min_hit) ? min_hit : pill_w;
+      for (int c = 0; c < rc; ++c) {
+        geoms[gn++] = PillSlot{x_left + c * (pill_w + gap) + pill_w / 2,
+                               row_cy, pill_w, pill_h, hit_w, hit_h};
+      }
+    }
+  } else {
+    const int row_cy = deck_top + deck_h / 2;
+    const int pill_h = std::clamp(deck_h - 8, 36, action_pill_std_h(kUiScaleMilli));
+    const int hit_h = std::max(pill_h, std::min(min_hit, deck_h));
+    const int safe_w = ly.band_safe_span(row_cy, pill_h, 12);
+    if (n == 1) {
+      const int pill_w = std::max(64, std::min(action_pill_std_w(kUiScaleMilli), safe_w));
+      const int hit_w = std::max(pill_w, std::min(min_hit, safe_w));
+      geoms[gn++] = PillSlot{cx, row_cy, pill_w, pill_h, hit_w, hit_h};
+    } else {
+      const int row_w = std::min({col_cap, dp_px(344), safe_w});
+      const int pill_w = std::max(44, (row_w - (n - 1) * gap) / n);
+      const int total_w = n * pill_w + (n - 1) * gap;
+      const int x_left = cx - total_w / 2;
+      for (int i = 0; i < n; ++i) {
+        geoms[gn++] = PillSlot{x_left + i * (pill_w + gap) + pill_w / 2,
+                               row_cy, pill_w, pill_h, pill_w, hit_h};
+      }
+    }
+  }
+
+  for (int i = 0; i < gn; ++i) {
+    const auto &it_spec = items[i];
+    const auto &gm = geoms[i];
+    const UiColor brd = it_spec.danger ? col_red
+                                       : (it_spec.active ? theme_primary : chrome_card_brd_on());
+    const UiColor bg = it_spec.danger ? chrome_danger_bg()
+                                      : (it_spec.active ? chrome_card_bg_on() : chrome_card_bg_off());
+    const UiFontView f = pick_fitting_font(
+        it_spec.label, std::max(24, gm.w - dp_px(14)), font_pref, font_fallback);
+    action_pill_centered(it, gm.cx, gm.w, gm.cy, gm.h, brd, bg,
+                         it_spec.label, col_white, f, WidgetId::NONE,
+                         kHitTap, 0, -1, it_spec.leading_mdi);
+    if (register_hits && widget_id != WidgetId::NONE) {
+      frame_hits().add_centered_rect(gm.cx, gm.cy, std::max(gm.hit_w, gm.w), std::max(gm.hit_h, gm.h),
+                                     widget_id, kHitTap, it_spec.code, 0,
+                                     static_cast<int8_t>(i), WidgetPart::Primary);
+    }
   }
 }
 
@@ -438,12 +664,12 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
                     right_active ? theme_primary : chrome_card_brd_off(),
                     pill_r, GlassVariant::Clear, col_white);
     if (left_label != nullptr && left_label[0] != '\0' && font != nullptr) {
-      const std::string fl = fit_text_to_width_font(std::string(left_label), max_txt_w, font);
-      shadow_print(it, left_cx, cy, font, !right_active ? col_white : col_slate, UiTextAlign::CENTER, fl.c_str());
+      shadow_print_fit(it, left_cx, cy, font, !right_active ? col_white : col_slate, UiTextAlign::CENTER,
+                       left_label, max_txt_w);
     }
     if (right_label != nullptr && right_label[0] != '\0' && font != nullptr) {
-      const std::string fr = fit_text_to_width_font(std::string(right_label), max_txt_w, font);
-      shadow_print(it, right_cx, cy, font, right_active ? col_white : col_slate, UiTextAlign::CENTER, fr.c_str());
+      shadow_print_fit(it, right_cx, cy, font, right_active ? col_white : col_slate, UiTextAlign::CENTER,
+                       right_label, max_txt_w);
     }
   }
 
@@ -463,7 +689,7 @@ void segmented_toggle(Rgb565Surface &it, int cx, int cy, int total_w, int h,
 void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                        const char *label, bool enabled, UiFontView font,
                        UiColor col_white, UiColor col_slate, UiColor chevron_col,
-                       uint16_t widget_id, uint8_t flags, int16_t param) {
+                       uint16_t widget_id, uint8_t flags, int16_t param, int8_t slot_idx) {
   const int eff_w = std::max(80, w);
   const int eff_h = std::max(28, h);
   const int x0 = cx - eff_w / 2;
@@ -477,8 +703,7 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   const int chv_inset = dp_px(16);
   const int max_txt_w = std::max(40, eff_w - (enabled ? (2 * chv_inset + dp_px(24)) : dp_px(20)));
   if (label != nullptr && label[0] != '\0' && font != nullptr) {
-    const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
-    shadow_print(it, cx, cy, font, txt_c, UiTextAlign::CENTER, fit.c_str());
+    shadow_print_fit(it, cx, cy, font, txt_c, UiTextAlign::CENTER, label, max_txt_w);
   }
 
   if (enabled) {
@@ -488,7 +713,7 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     render_mdi_icon(it, "mdi:chevron-right", x0 + eff_w - chv_inset, cy, chv_px, chevron_col, true, "mdi:chevron-right");
     if (widget_id != WidgetId::NONE) {
       const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
-      frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad);
+      frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad, slot_idx);
     }
   }
 }
@@ -496,7 +721,7 @@ void setting_cycle_row(Rgb565Surface &it, int cx, int cy, int w, int h,
 void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
                      const char *label, int pct, int min_pct, int max_pct, bool enabled,
                      UiColor fill_c, UiColor brd_c, UiFontView font, UiColor text_c,
-                     uint16_t widget_id, int16_t param) {
+                     uint16_t widget_id, int16_t param, int8_t slot_idx) {
   const int eff_w = std::max(80, w);
   const int eff_h = std::max(28, h);
   const int x0 = cx - eff_w / 2;
@@ -532,13 +757,13 @@ void slider_card_row(Rgb565Surface &it, int cx, int cy, int w, int h,
     if (widget_id != WidgetId::NONE) {
       const int sl_pad = std::clamp(dp_px(6), 4, 8);
       frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id,
-                                     kHitTap | kHitHorizSlider, param, sl_pad);
+                                     kHitTap | kHitHorizSlider | kHitRapid, param, sl_pad,
+                                     slot_idx, WidgetPart::Slider);
     }
   }
 
   if (label != nullptr && label[0] != '\0' && font != nullptr) {
-    const std::string fit = fit_text_to_width_font(std::string(label), std::max(40, eff_w - dp_px(20)), font);
-    shadow_print(it, cx, cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
+    shadow_print_fit(it, cx, cy, font, text_c, UiTextAlign::CENTER, label, std::max(40, eff_w - dp_px(20)));
   }
 }
 
@@ -565,66 +790,57 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
   const float bar_r = 0.5f * static_cast<float>(bar_h);
   const float cl_f = std::clamp(frac, 0.0f, 1.0f);
 
+  if (!is_kelvin) {
+    if (clip_intersects_y(cy - eff_hit_h / 2, cy + eff_hit_h / 2)) {
+      if (left_ic_w > 0) {
+        render_mdi_icon(it, left_mdi, x0 + left_ic_w / 2, cy, ic_px, text_col, true);
+      }
+      if (right_txt_w > 0) {
+        shadow_print(it, x0 + eff_w, cy, font, text_col, UiTextAlign::CENTER_RIGHT, right_text);
+      }
+    }
+    inline_slider(it, track_x0, track_w, cy, bar_h, cy - eff_hit_h / 2, eff_hit_h,
+                  cl_f, fill_col, widget_id, param);
+    return;
+  }
+
   if (clip_intersects_y(cy - eff_hit_h / 2, cy + eff_hit_h / 2)) {
     if (left_ic_w > 0) {
       render_mdi_icon(it, left_mdi, x0 + left_ic_w / 2, cy, ic_px, text_col, true);
     }
 
-    if (is_kelvin) {
-      // Smooth per-column 3-stop Planckian gradient clipped to rounded capsule.
-      const int lo_k = std::clamp(min_kelvin > 0 ? min_kelvin : kLightKelvinMin, 1500, 9000);
-      const int hi_k = std::max(lo_k + 200, std::clamp(max_kelvin > 0 ? max_kelvin : kLightKelvinMax, 1800, 10000));
-      const int cap_r = bar_h / 2;
-      const float r_f = static_cast<float>(cap_r);
-      const float r2 = r_f * r_f;
-      for (int dx = 0; dx < track_w; ++dx) {
-        const float t = (track_w > 1) ? (static_cast<float>(dx) / static_cast<float>(track_w - 1)) : 0.5f;
-        const int cur_k = lo_k + static_cast<int>(std::lround(t * static_cast<float>(hi_k - lo_k)));
-        const UiColor col = kelvin_to_planckian_color(cur_k);
-        int col_y0 = bar_y0;
-        int col_h = bar_h;
-        if (dx < cap_r) {
-          const float cdx = r_f - (static_cast<float>(dx) + 0.5f);
-          const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
-          const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
-          col_y0 = cy - half_h;
-          col_h = 2 * half_h + 1;
-        } else if (dx >= track_w - cap_r) {
-          const float cdx = (static_cast<float>(dx) + 0.5f) - static_cast<float>(track_w - cap_r);
-          const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
-          const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
-          col_y0 = cy - half_h;
-          col_h = 2 * half_h + 1;
-        }
-        fast_vline(it, track_x0 + dx, col_y0, col_h, col);
+    // Smooth per-column 3-stop Planckian gradient clipped to rounded capsule.
+    const int lo_k = std::clamp(min_kelvin > 0 ? min_kelvin : kLightKelvinMin, 1500, 9000);
+    const int hi_k = std::max(lo_k + 200, std::clamp(max_kelvin > 0 ? max_kelvin : kLightKelvinMax, 1800, 10000));
+    const int cap_r = bar_h / 2;
+    const float r_f = static_cast<float>(cap_r);
+    const float r2 = r_f * r_f;
+    for (int dx = 0; dx < track_w; ++dx) {
+      const float t = (track_w > 1) ? (static_cast<float>(dx) / static_cast<float>(track_w - 1)) : 0.5f;
+      const int cur_k = lo_k + static_cast<int>(std::lround(t * static_cast<float>(hi_k - lo_k)));
+      const UiColor col = kelvin_to_planckian_color(cur_k);
+      int col_y0 = bar_y0;
+      int col_h = bar_h;
+      if (dx < cap_r) {
+        const float cdx = r_f - (static_cast<float>(dx) + 0.5f);
+        const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
+        const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
+        col_y0 = cy - half_h;
+        col_h = 2 * half_h + 1;
+      } else if (dx >= track_w - cap_r) {
+        const float cdx = (static_cast<float>(dx) + 0.5f) - static_cast<float>(track_w - cap_r);
+        const float dy = std::sqrt(std::max(0.0f, r2 - cdx * cdx));
+        const int half_h = std::max(1, static_cast<int>(std::lround(dy)));
+        col_y0 = cy - half_h;
+        col_h = 2 * half_h + 1;
       }
-      stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, chrome_card_brd_on(), kChromeGlassTint, 1);
-    } else {
-      fill_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, kChromeLightRailTrack);
-      stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, chrome_card_brd_off(), kChromeLightRailTrack, 1);
-      const int fill_w = static_cast<int>(std::lround(cl_f * static_cast<float>(track_w)));
-      if (fill_w >= bar_h) {
-        fill_round_rect_aa(it, track_x0, bar_y0, fill_w, bar_h, bar_r, fill_col);
-      } else if (fill_w > 2) {
-        fill_round_rect_aa(it, track_x0, bar_y0, std::min(track_w, bar_h), bar_h, bar_r, fill_col);
-      }
+      fast_vline(it, track_x0 + dx, col_y0, col_h, col);
     }
+    stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, chrome_card_brd_on(), kChromeGlassTint, 1);
 
-    const int thumb_r = std::clamp(bar_h / 2 + dp_px(4), 9, 18);
-    const int thumb_min_x = track_x0 + thumb_r;
-    const int thumb_max_x = std::max(thumb_min_x, track_x0 + track_w - thumb_r);
-    const int thumb_x = thumb_min_x + static_cast<int>(std::lround(cl_f * static_cast<float>(thumb_max_x - thumb_min_x)));
-    fast_filled_circle_aa(it, thumb_x + 1, cy + 1, thumb_r + 1, kChromeShadow);
-    fast_filled_circle_aa(it, thumb_x, cy, thumb_r + 1, kChromeSliderThumbRing);
-    fast_filled_circle_aa(it, thumb_x, cy, thumb_r - 1, kChromeSliderThumb);
-    const UiColor inner_dot = is_kelvin
-                                  ? kelvin_to_planckian_color(
-                                        (min_kelvin > 0 ? min_kelvin : kLightKelvinMin) +
-                                        static_cast<int>(std::lround(cl_f * static_cast<float>(
-                                            std::max(200, (max_kelvin > 0 ? max_kelvin : kLightKelvinMax) -
-                                                              (min_kelvin > 0 ? min_kelvin : kLightKelvinMin))))))
-                                  : fill_col;
-    fast_filled_circle_aa(it, thumb_x, cy, std::max(3, thumb_r - 4), inner_dot);
+    const UiColor inner_dot = kelvin_to_planckian_color(
+        lo_k + static_cast<int>(std::lround(cl_f * static_cast<float>(std::max(200, hi_k - lo_k)))));
+    draw_slider_thumb_disc(it, track_x0, track_w, cy, bar_h, cl_f, inner_dot);
 
     if (right_txt_w > 0) {
       shadow_print(it, x0 + eff_w, cy, font, text_col, UiTextAlign::CENTER_RIGHT, right_text);
@@ -632,15 +848,15 @@ void light_slider_bar(Rgb565Surface &it, int cx, int cy, int w, int hit_h,
   }
 
   if (widget_id != WidgetId::NONE) {
-    // Pixel-exact horizontal track bounds so norm_x(touch.x) aligns 1:1 with the rendered slider track.
     frame_hits().add_rect(track_x0, cy - eff_hit_h / 2, track_w, eff_hit_h,
-                          widget_id, kHitTap | kHitHorizSlider, param);
+                          widget_id, kHitTap | kHitHorizSlider | kHitRapid,
+                          param, 0, -1, WidgetPart::Slider);
   }
 }
 
 void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
                         const UiColor *colors, int count, int active_idx,
-                        uint16_t base_widget_id) {
+                        uint16_t widget_id) {
   if (colors == nullptr || count <= 0) return;
   const auto ly = layout();
   const int n = std::min(count, 4);
@@ -667,9 +883,10 @@ void color_swatch_strip(Rgb565Surface &it, int cx, int cy, int max_w,
         fast_circle_aa(it, sx, cy, static_cast<float>(r + 3), kChromeSliderThumbRing, 1.5f);
       }
     }
-    if (base_widget_id != WidgetId::NONE) {
-      frame_hits().add_circle(sx, cy, r, static_cast<uint16_t>(base_widget_id + i),
-                              kHitTap | kHitCircle, static_cast<int16_t>(i), eff_pad);
+    if (widget_id != WidgetId::NONE) {
+      frame_hits().add_circle(sx, cy, r, widget_id,
+                              kHitTap | kHitCircle, static_cast<int16_t>(i), eff_pad,
+                              static_cast<int8_t>(i), WidgetPart::Primary);
     }
   }
 }
@@ -680,7 +897,8 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
               UiColor text_c, UiColor sub_c, UiFontView font,
               uint16_t widget_id, uint8_t flags, int16_t param,
               const char *leading_mdi, const char *right_badge,
-              UiColor right_badge_c) {
+              UiColor right_badge_c, int8_t slot_idx,
+              const ListRowSplitSpec *split) {
   const int eff_w = std::max(80, w);
   const int eff_h = std::max(28, h);
   const int x0 = cx - eff_w / 2;
@@ -688,13 +906,20 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
 
   if (widget_id == WidgetId::NONE) {
     if (label != nullptr && label[0] != '\0' && font != nullptr) {
-      const std::string fit = fit_text_to_width_font(std::string(label), std::max(40, eff_w - dp_px(16)), font);
-      shadow_print(it, cx, cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
+      shadow_print_fit(it, cx, cy, font, text_c, UiTextAlign::CENTER, label, std::max(40, eff_w - dp_px(16)));
     }
     return;
   }
 
   render_card_box(it, x0, y0, eff_w, eff_h, bg_c, brd_c, kRadiusCardPx(), GlassVariant::Clear, text_c);
+
+  const bool has_split_act =
+      (split != nullptr && split->action_mdi != nullptr && split->action_mdi[0] != '\0');
+  const int split_vis_w = has_split_act ? std::clamp(dp_px(44), 34, eff_w / 3) : 0;
+  const int split_hit_w = has_split_act
+                              ? std::clamp(std::max(split_vis_w, layout().min_hit_px()), split_vis_w, eff_w / 2)
+                              : 0;
+  const bool split_active_ok = (split_hit_w > 0 && eff_w > split_hit_w + 24);
 
   const bool has_mdi = (leading_mdi != nullptr && leading_mdi[0] != '\0');
   const bool has_sub = (sub_label != nullptr && sub_label[0] != '\0');
@@ -702,12 +927,35 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
   int pad_l = dp_px(14);
   int pad_r = dp_px(14);
 
+  if (split_active_ok) {
+    const int div_h = std::max(14, eff_h - dp_px(16));
+    const int act_ic = std::clamp(dp_px(20), 15, 28);
+    const char *fb = (split->action_fallback != nullptr && split->action_fallback[0] != '\0')
+                         ? split->action_fallback
+                         : "mdi:play";
+    if (split->leading) {
+      fast_vline(it, x0 + split_vis_w, cy - div_h / 2, div_h, chrome_card_brd_off());
+      render_mdi_icon(it, split->action_mdi, x0 + split_vis_w / 2, cy, act_ic, split->action_c, true, fb);
+      pad_l = split_vis_w + dp_px(12);
+    } else {
+      fast_vline(it, x0 + eff_w - split_vis_w, cy - div_h / 2, div_h, chrome_card_brd_off());
+      render_mdi_icon(it, split->action_mdi, x0 + eff_w - split_vis_w / 2, cy, act_ic, split->action_c, true, fb);
+      pad_r = split_vis_w + dp_px(12);
+    }
+  }
+
   if (has_mdi) {
     const int icon_px = std::min(inline_icon_px(kAutoFonts.small), std::max(16, eff_h - dp_px(12)));
     render_mdi_icon(it, leading_mdi, x0 + pad_l + icon_px / 2, cy, icon_px, text_c, true);
     pad_l += icon_px + dp_px(10);
   }
-  if (has_badge && font != nullptr) {
+  if (split != nullptr && split->active_dot && (!split_active_ok || split->leading)) {
+    const int dot_r = std::clamp(dp_px(4), 3, 5);
+    const int dot_cx = x0 + eff_w - pad_r - dot_r;
+    fast_filled_circle_aa(it, dot_cx + 1, cy + 1, dot_r, kChromeShadow);
+    fast_filled_circle_aa(it, dot_cx, cy, dot_r, split->active_dot_c);
+    pad_r += 2 * dot_r + dp_px(8);
+  } else if (has_badge && font != nullptr) {
     int bw = 0, bx_off = 0, bbase = 0, bh = 0;
     font->measure(right_badge, &bw, &bx_off, &bbase, &bh);
     shadow_print(it, x0 + eff_w - pad_r, cy, font, right_badge_c, UiTextAlign::CENTER_RIGHT, right_badge);
@@ -716,25 +964,43 @@ void list_row(Rgb565Surface &it, int cx, int cy, int w, int h,
 
   if (label != nullptr && label[0] != '\0' && font != nullptr) {
     const int max_txt_w = std::max(36, eff_w - pad_l - pad_r);
+    int tw = 0, x_off = 0, base = 0, th = 0;
+    font->measure("Ag", &tw, &x_off, &base, &th);
+    const int line_h = std::max(12, th);
     if (has_sub) {
-      int tw = 0, x_off = 0, base = 0, th = 0;
-      font->measure("Ag", &tw, &x_off, &base, &th);
-      const int half_step = std::min(eff_h / 4, std::max(dp_px(10), (th + 2) / 2));
+      const int half_step = std::min(eff_h / 4, std::max(dp_px(10), (line_h + 2) / 2));
       const std::string fit1 = fit_text_to_width_font(std::string(label), max_txt_w, font);
       const std::string fit2 = fit_text_to_width_font(std::string(sub_label), max_txt_w, font);
       shadow_print(it, x0 + pad_l, cy - half_step, font, text_c, UiTextAlign::CENTER_LEFT, fit1.c_str());
       shadow_print(it, x0 + pad_l, cy + half_step, font, sub_c, UiTextAlign::CENTER_LEFT, fit2.c_str());
-    } else if (has_mdi || has_badge) {
-      const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
-      shadow_print(it, x0 + pad_l, cy, font, text_c, UiTextAlign::CENTER_LEFT, fit.c_str());
+    } else if (has_mdi || has_badge || split != nullptr) {
+      print_wrapped_up_to_2_lines(
+          it, x0 + pad_l, cy, max_txt_w, label, font, text_c,
+          UiTextAlign::CENTER_LEFT, (line_h + 2) / 2,
+          split != nullptr && eff_h >= 2 * line_h + 10);
     } else {
-      const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
-      shadow_print(it, cx, cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
+      shadow_print_fit(it, cx, cy, font, text_c, UiTextAlign::CENTER, label, max_txt_w);
     }
   }
 
-  const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
-  frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param, row_pad);
+  const int default_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
+  const int row_pad = (split != nullptr && split->row_hit_pad >= 0) ? split->row_hit_pad : default_pad;
+  if (split_active_ok) {
+    if (split->leading) {
+      frame_hits().add_rect(x0, y0, split_hit_w, eff_h, widget_id, flags, param,
+                            row_pad, slot_idx, WidgetPart::Medallion);
+      frame_hits().add_rect(x0 + split_hit_w, y0, eff_w - split_hit_w, eff_h, widget_id, flags, param,
+                            row_pad, slot_idx, WidgetPart::Primary);
+    } else {
+      frame_hits().add_rect(x0, y0, eff_w - split_hit_w, eff_h, widget_id, flags, param,
+                            row_pad, slot_idx, WidgetPart::Primary);
+      frame_hits().add_rect(x0 + eff_w - split_hit_w, y0, split_hit_w, eff_h, widget_id, flags, param,
+                            row_pad, slot_idx, WidgetPart::Action0);
+    }
+  } else {
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, flags, param,
+                                   row_pad, slot_idx, WidgetPart::Primary);
+  }
 }
 
 void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
@@ -745,7 +1011,8 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
                bool inverted_badge, bool has_accent,
                uint8_t col_span, uint8_t row_span,
                int8_t entity_state, UiFontView hero_font,
-               const char *subtitle, bool enable_long_press) {
+               const char *subtitle, bool enable_long_press,
+               int8_t slot_idx) {
   const int eff_w = std::max(48, w);
   const int eff_h = std::max(48, h);
   const int x0 = cx - eff_w / 2;
@@ -811,25 +1078,15 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
         use_hero_font = (tw <= lbl_max_w);
       }
       if (use_hero_font && hero_font != nullptr) {
-        const std::string fit = fit_text_to_width_font(std::string(label), lbl_max_w, hero_font);
-        shadow_print(it, cx, lbl_cy, hero_font, text_c, UiTextAlign::CENTER, fit.c_str());
+        shadow_print_fit(it, cx, lbl_cy, hero_font, text_c, UiTextAlign::CENTER, label, lbl_max_w);
       } else {
-        std::string lines[2];
-        const int n = wrap_text_lines(std::string(label), lbl_max_w, font, lines, 2);
-        if (n <= 1) {
-          const std::string fit = fit_text_to_width_font(std::string(label), lbl_max_w, font);
-          shadow_print(it, cx, lbl_cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
-        } else {
-          const int half_step = (measure_line_h(font) + 4) / 2;
-          shadow_print(it, cx, lbl_cy - half_step, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
-          shadow_print(it, cx, lbl_cy + half_step, font, text_c, UiTextAlign::CENTER, lines[1].c_str());
-        }
+        print_wrapped_up_to_2_lines(it, cx, lbl_cy, lbl_max_w, label, font, text_c,
+                                    UiTextAlign::CENTER, (measure_line_h(font) + 4) / 2);
       }
     }
     if (state_caption != nullptr && font != nullptr) {
       const int sub_y = y0 + (eff_h * 84) / 100;
-      const std::string fit_sub = fit_text_to_width_font(std::string(state_caption), lbl_max_w, font);
-      shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_sub.c_str());
+      shadow_print_fit(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, state_caption, lbl_max_w);
     }
   } else if (is_wide) {
     // Wide (2x1+): left-anchored icon + left-aligned label (+ live subtitle when present) + right-edge state dot
@@ -857,11 +1114,10 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       if (eff_h >= 2 * line_h + 12) {
         const int half_step = std::min(eff_h / 4, (line_h + 4) / 2);
         if (has_label) {
-          const std::string fit_l = fit_text_to_width_font(std::string(label), max_txt_w, font);
-          shadow_print(it, txt_x0, cy - half_step, font, text_c, UiTextAlign::CENTER_LEFT, fit_l.c_str());
+          shadow_print_fit(it, txt_x0, cy - half_step, font, text_c, UiTextAlign::CENTER_LEFT, label, max_txt_w);
         }
-        const std::string fit_s = fit_text_to_width_font(std::string(subtitle), max_txt_w, font);
-        shadow_print(it, txt_x0, cy + half_step, font, state_caption_c, UiTextAlign::CENTER_LEFT, fit_s.c_str());
+        shadow_print_fit(it, txt_x0, cy + half_step, font, state_caption_c, UiTextAlign::CENTER_LEFT,
+                         subtitle, max_txt_w);
       } else {
         const int sub_max_w = std::max(24, max_txt_w / 2);
         const std::string fit_s = fit_text_to_width_font(std::string(subtitle), sub_max_w, font);
@@ -870,23 +1126,13 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
         shadow_print(it, right_limit, cy, font, state_caption_c, UiTextAlign::CENTER_RIGHT, fit_s.c_str());
         if (has_label) {
           const int lbl_w = std::max(24, max_txt_w - sw - dp_px(8));
-          const std::string fit_l = fit_text_to_width_font(std::string(label), lbl_w, font);
-          shadow_print(it, txt_x0, cy, font, text_c, UiTextAlign::CENTER_LEFT, fit_l.c_str());
+          shadow_print_fit(it, txt_x0, cy, font, text_c, UiTextAlign::CENTER_LEFT, label, lbl_w);
         }
       }
     } else if (has_label) {
-      std::string lines[2];
-      const int n = (eff_h >= 2 * line_h + 22)
-                        ? wrap_text_lines(std::string(label), max_txt_w, font, lines, 2)
-                        : 1;
-      if (n <= 1) {
-        const std::string fit = fit_text_to_width_font(std::string(label), max_txt_w, font);
-        shadow_print(it, txt_x0, cy, font, text_c, UiTextAlign::CENTER_LEFT, fit.c_str());
-      } else {
-        const int half_step = (line_h + 4) / 2;
-        shadow_print(it, txt_x0, cy - half_step, font, text_c, UiTextAlign::CENTER_LEFT, lines[0].c_str());
-        shadow_print(it, txt_x0, cy + half_step, font, text_c, UiTextAlign::CENTER_LEFT, lines[1].c_str());
-      }
+      print_wrapped_up_to_2_lines(it, txt_x0, cy, max_txt_w, label, font, text_c,
+                                  UiTextAlign::CENTER_LEFT, (line_h + 4) / 2,
+                                  eff_h >= 2 * line_h + 22);
     }
   } else if (is_tall) {
     // Tall (1x2+): larger upper icon + wrapped 2-line label + optional live subtitle or On/Off/Unavailable caption
@@ -898,21 +1144,12 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
     const int lbl_max_w = std::max(36, eff_w - dp_px(16));
     const int lbl_cy = (state_caption != nullptr) ? (y0 + (eff_h * 64) / 100) : (y0 + (eff_h * 70) / 100);
     if (has_label) {
-      std::string lines[2];
-      const int n = wrap_text_lines(std::string(label), lbl_max_w, font, lines, 2);
-      if (n <= 1) {
-        const std::string fit = fit_text_to_width_font(std::string(label), lbl_max_w, font);
-        shadow_print(it, cx, lbl_cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
-      } else {
-        const int half_step = (measure_line_h(font) + 4) / 2;
-        shadow_print(it, cx, lbl_cy - half_step, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
-        shadow_print(it, cx, lbl_cy + half_step, font, text_c, UiTextAlign::CENTER, lines[1].c_str());
-      }
+      print_wrapped_up_to_2_lines(it, cx, lbl_cy, lbl_max_w, label, font, text_c,
+                                  UiTextAlign::CENTER, (measure_line_h(font) + 4) / 2);
     }
     if (state_caption != nullptr && font != nullptr) {
       const int sub_y = y0 + (eff_h * 84) / 100;
-      const std::string fit_sub = fit_text_to_width_font(std::string(state_caption), lbl_max_w, font);
-      shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_sub.c_str());
+      shadow_print_fit(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, state_caption, lbl_max_w);
     }
   } else {
     // 1x1 standard tile: centered icon above centered 1-2 line font_small label (or label + optional subtitle)
@@ -930,11 +1167,9 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
       const int max_disc_r = std::min({max_top, max_bot, eff_w / 2 - dp_px(6)});
       draw_glyph_badge(cx, icon_cy, icon_r, max_disc_r);
       if (has_label) {
-        const std::string fit_l = fit_text_to_width_font(std::string(label), lbl_max_w, font);
-        shadow_print(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, fit_l.c_str());
+        shadow_print_fit(it, cx, lbl_y, font, text_c, UiTextAlign::CENTER, label, lbl_max_w);
       }
-      const std::string fit_s = fit_text_to_width_font(std::string(subtitle), lbl_max_w, font);
-      shadow_print(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, fit_s.c_str());
+      shadow_print_fit(it, cx, sub_y, font, state_caption_c, UiTextAlign::CENTER, subtitle, lbl_max_w);
     } else {
       const int icon_r = std::min(card_icon_r(eff_h), std::max(10, eff_h / 4));
       std::string lines[2];
@@ -967,14 +1202,16 @@ void grid_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (widget_id != WidgetId::NONE && !disabled) {
     const uint8_t hit_flags =
         enable_long_press ? static_cast<uint8_t>(kHitTap | kHitLongPress) : kHitTap;
-    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, hit_flags, param);
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, hit_flags, param,
+                                   0, slot_idx, WidgetPart::Primary);
   }
 }
 
 void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
                         UiColor bg_c, UiColor brd_c, UiColor icon_c,
                         TileDrawIconFn draw_icon_fn, void *user_ctx,
-                        uint16_t widget_id, uint8_t flags, int16_t param, int hit_pad) {
+                        uint16_t widget_id, uint8_t flags, int16_t param, int hit_pad,
+                        int8_t slot_idx, WidgetPart part) {
   const int eff_r = std::max(10, r);
   render_glass_circle(it, cx, cy, eff_r, bg_c, brd_c);
   if (draw_icon_fn != nullptr) {
@@ -984,14 +1221,15 @@ void icon_circle_button(Rgb565Surface &it, int cx, int cy, int r,
     const int min_r = (layout().min_hit_px() + 1) / 2;
     const int req_pad = std::max(0, min_r - eff_r);
     const int pad = (hit_pad >= 0) ? std::max(hit_pad, req_pad) : std::max(dp_px(6), req_pad);
-    frame_hits().add_circle(cx, cy, eff_r, widget_id, flags, param, pad);
+    frame_hits().add_circle(cx, cy, eff_r, widget_id, flags, param, pad, slot_idx, part);
   }
 }
 
 void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,
                    const char *label, UiColor bg_c, UiColor brd_c,
                    UiColor text_c, UiFontView font,
-                   uint16_t widget_id, int16_t param) {
+                   uint16_t widget_id, int16_t param,
+                   int8_t slot_idx, uint8_t extra_flags) {
   const int eff_w = std::max(24, w);
   const int eff_h = std::max(24, h);
   render_card_box(it, cx - eff_w / 2, cy - eff_h / 2, eff_w, eff_h,
@@ -1002,7 +1240,9 @@ void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (widget_id != WidgetId::NONE) {
     const int min_px = layout().min_hit_px();
     const int req_pad = std::max(0, (std::max(min_px - eff_w, min_px - eff_h) + 1) / 2);
-    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id, kHitTap, param, req_pad);
+    frame_hits().add_centered_rect(cx, cy, eff_w, eff_h, widget_id,
+                                   static_cast<uint8_t>(kHitTap | extra_flags),
+                                   param, req_pad, slot_idx, WidgetPart::Primary);
   }
 }
 
@@ -1012,7 +1252,7 @@ void keypad_button(Rgb565Surface &it, int cx, int cy, int w, int h,
 void toggle_card_row(Rgb565Surface &it, int cx, int y_mid, int w, int h,
                      const char *label, bool is_on, UiFontView font,
                      UiColor active_col, UiColor text_on, UiColor text_off,
-                     uint16_t widget_id, int16_t param) {
+                     uint16_t widget_id, int16_t param, int8_t slot_idx) {
   const int eff_w = std::min(SCREEN_W - 16, std::max(80, w));
   const int eff_h = std::max(28, h);
   const UiColor bg_c = is_on ? chrome_card_bg_on() : chrome_card_bg_off();
@@ -1033,13 +1273,13 @@ void toggle_card_row(Rgb565Surface &it, int cx, int y_mid, int w, int h,
 
   if (widget_id != WidgetId::NONE) {
     const int row_pad = std::clamp((layout().min_row_hit_px() - eff_h + 1) / 2, 0, std::max(0, dp_px(6)));
-    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap, param, row_pad);
+    frame_hits().add_centered_rect(cx, y_mid, eff_w, eff_h, widget_id, kHitTap, param, row_pad, slot_idx);
   }
 }
 
 void stepper_row(Rgb565Surface &it, int cx, int y_top, int h,
                  const char *const labels[4], UiFontView font,
-                 UiColor col_text, uint16_t base_widget_id) {
+                 UiColor col_text, uint16_t widget_id) {
   const auto ly = layout();
   const int eff_h = std::max(28, h);
   const int y_mid = y_top + eff_h / 2;
@@ -1057,11 +1297,11 @@ void stepper_row(Rgb565Surface &it, int cx, int y_top, int h,
     if (labels[i] != nullptr && labels[i][0] != '\0' && font != nullptr) {
       shadow_print(it, bx, y_mid, font, col_text, UiTextAlign::CENTER, labels[i]);
     }
-    if (base_widget_id != WidgetId::NONE) {
+    if (widget_id != WidgetId::NONE) {
       frame_hits().add_centered_rect(
-          bx, y_mid, btn_w, eff_h,
-          static_cast<uint16_t>(base_widget_id + i),
-          kHitTap, static_cast<int16_t>(i));
+          bx, y_mid, btn_w, eff_h, widget_id,
+          kHitTap | kHitRapid, static_cast<int16_t>(i), 0,
+          static_cast<int8_t>(i), WidgetPart::Primary);
     }
   }
 }
@@ -1357,13 +1597,11 @@ void confirm_modal(Rgb565Surface &it, int cx, const char *title,
 
   if (l1_idx >= 0) {
     const int w1 = std::min(ly.max_content_w(), ly.safe_span(vs.cy[l1_idx], dp_px(18)));
-    const std::string f1 = fit_text_to_width_font(std::string(line1), w1, font_body);
-    shadow_print(it, cx, vs.cy[l1_idx], font_body, col_white, UiTextAlign::CENTER, f1.c_str());
+    shadow_print_fit(it, cx, vs.cy[l1_idx], font_body, col_white, UiTextAlign::CENTER, line1, w1);
   }
   if (l2_idx >= 0) {
     const int w2 = std::min(ly.max_content_w(), ly.safe_span(vs.cy[l2_idx], dp_px(18)));
-    const std::string f2 = fit_text_to_width_font(std::string(line2), w2, font_body);
-    shadow_print(it, cx, vs.cy[l2_idx], font_body, col_slate, UiTextAlign::CENTER, f2.c_str());
+    shadow_print_fit(it, cx, vs.cy[l2_idx], font_body, col_slate, UiTextAlign::CENTER, line2, w2);
   }
   const ActionPillSpec specs[2] = {
       {cancel_lbl, cancel_wid, chrome_card_brd_on(), chrome_card_bg_off(), col_white, 0, nullptr},
@@ -1554,11 +1792,11 @@ void pin_pad_modal(Rgb565Surface &it, int cx, uint32_t now_ms,
       "7", "8", "9",
       "DEL", "0", "OK",
   };
-  static constexpr uint16_t kWids[12] = {
-      WidgetId::PIN_PAD_KEY_BASE + 1, WidgetId::PIN_PAD_KEY_BASE + 2, WidgetId::PIN_PAD_KEY_BASE + 3,
-      WidgetId::PIN_PAD_KEY_BASE + 4, WidgetId::PIN_PAD_KEY_BASE + 5, WidgetId::PIN_PAD_KEY_BASE + 6,
-      WidgetId::PIN_PAD_KEY_BASE + 7, WidgetId::PIN_PAD_KEY_BASE + 8, WidgetId::PIN_PAD_KEY_BASE + 9,
-      WidgetId::PIN_PAD_BACKSPACE,    WidgetId::PIN_PAD_KEY_BASE + 0, WidgetId::PIN_PAD_SUBMIT,
+  static constexpr int8_t kDigits[12] = {
+      1, 2, 3,
+      4, 5, 6,
+      7, 8, 9,
+      -1, 0, -1,
   };
 
   for (int idx = 0; idx < 12; idx++) {
@@ -1572,8 +1810,13 @@ void pin_pad_modal(Rgb565Surface &it, int cx, uint32_t now_ms,
     const UiColor brd = is_ok ? (ok_ready ? theme_primary : chrome_key_brd()) : chrome_key_brd();
     const UiColor bg = is_ok && ok_ready ? chrome_card_bg_on() : chrome_key_bg();
     const UiColor fg = (is_ok && !ok_ready) ? col_slate : col_white;
+    const uint16_t wid = is_del ? WidgetId::PIN_PAD_BACKSPACE
+                                : (is_ok ? WidgetId::PIN_PAD_SUBMIT : WidgetId::PIN_PAD_KEY);
+    const int8_t dig = kDigits[idx];
     keypad_button(it, kx, ky, key_w, key_h, kLabels[idx], bg, brd, fg,
-                  (is_ok || is_del) ? font_small : font_key, kWids[idx], static_cast<int16_t>(idx));
+                  (is_ok || is_del) ? font_small : font_key,
+                  wid, (dig >= 0) ? static_cast<int16_t>(dig) : static_cast<int16_t>(idx),
+                  dig, is_ok ? uint8_t{0U} : kHitRapid);
   }
 
   const int cancel_y = ly.back_y;
@@ -1631,18 +1874,10 @@ void render_empty_state(Rgb565Surface &it, int cx, int cy, const char *text,
   if (text == nullptr || text[0] == '\0' || font == nullptr) return;
   const auto ly = layout();
   const int max_w = std::min(ly.max_content_w(), std::max(80, ly.band_safe_span(cy, dp_px(48), dp_px(18))));
-  std::string lines[2];
-  const int n = ui::wrap_text_lines(std::string(text), max_w, font, lines, 2);
-  if (n <= 1) {
-    const std::string fit = fit_text_to_width_font(std::string(text), max_w, font);
-    ui::shadow_print(it, cx, cy, font, text_c, UiTextAlign::CENTER, fit.c_str());
-  } else {
-    int tw = 0, x_off = 0, base = 0, th = 0;
-    font->measure("Ag", &tw, &x_off, &base, &th);
-    const int half_step = std::max(dp_px(13), (th + 6) / 2);
-    ui::shadow_print(it, cx, cy - half_step, font, text_c, UiTextAlign::CENTER, lines[0].c_str());
-    ui::shadow_print(it, cx, cy + half_step, font, text_c, UiTextAlign::CENTER, lines[1].c_str());
-  }
+  int tw = 0, x_off = 0, base = 0, th = 0;
+  font->measure("Ag", &tw, &x_off, &base, &th);
+  ui::print_wrapped_up_to_2_lines(it, cx, cy, max_w, text, font, text_c,
+                                  UiTextAlign::CENTER, std::max(dp_px(13), (th + 6) / 2));
 }
 
 void render_time_readout(Rgb565Surface &it, int cx, const char *text,
@@ -1664,6 +1899,13 @@ void shadow_print(Rgb565Surface &it, int x, int y,
                   UiTextAlign align, const char *text,
                   bool double_shadow) {
   shadow_print_impl(it, x, y, font, col, align, text, double_shadow);
+}
+
+void shadow_print_fit(Rgb565Surface &it, int x, int y,
+                      UiFontView font, UiColor col, UiTextAlign align,
+                      const std::string &text, int max_w) {
+  const std::string fit = fit_text_to_width_font(text, max_w, font);
+  shadow_print_impl(it, x, y, font, col, align, fit.c_str(), false);
 }
 
 void glow_print(Rgb565Surface &it, int x, int y,

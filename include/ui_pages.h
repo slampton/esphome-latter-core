@@ -56,6 +56,9 @@ bool screensaver_clock_needs_anim_tick(const latter_core::PersistedDevicePrefs &
 void release_screensaver_heavy_buffers() noexcept;
 void render_home_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_music_page(Rgb565Surface &it, const UiFrameContext &ctx);
+void step_music_lyrics_auto_scroll(
+    latter_core::MusicLyricsState &lyr, uint32_t pos_ms, uint32_t now_ms,
+    int anchor_y_in_viewport, const int *line_doc_cys, int line_count, int max_scroll_px) noexcept;
 void render_weather_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_area_control_page(Rgb565Surface &it, const UiFrameContext &ctx);
 void render_home_hub_page(Rgb565Surface &it, const UiFrameContext &ctx);
@@ -139,7 +142,8 @@ int collect_home_activities(
     uint32_t alarm_snooze_until,
     HomeActivityItem out_items[kMaxHomeActivity],
     int cur_hour = -1, int cur_min = -1,
-    const std::string &calendar_agenda_raw = "",
+    const latter_core::CalendarRecord *cal_recs = nullptr,
+    size_t n_cal = 0U,
     int cur_day_of_week = -1,
     int snoozed_slot = -1);
 

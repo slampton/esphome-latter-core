@@ -23,6 +23,33 @@ using namespace touch_detail;
 
 namespace {
 
+inline uint32_t non_zero_ms(uint32_t now_ms) noexcept {
+  return (now_ms == 0U) ? 1U : now_ms;
+}
+
+inline void sync_camera_if_active(const DeviceRuntimeState &rs) {
+  if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
+    latter_runtime().sync_camera_stream();
+  }
+}
+
+inline void note_pinned_feedback(DeviceRuntimeState &rs, const UiTouchRuntime &rt,
+                                 std::string msg, uint32_t now_ms) {
+  rs.nav.pinned_feedback = std::move(msg);
+  rs.nav.pinned_feedback_ms = non_zero_ms(now_ms);
+  rt.schedule_disp();
+}
+
+inline void open_pin_modal(ui::PinPadTargetKind kind, const char *title,
+                           const UiTouchRuntime &rt, uint32_t now_ms,
+                           const DeviceRuntimeState *sync_cam_rs = nullptr) {
+  ui::pin_pad_open(kind, title);
+  ui::pin_pad_state().last_activity_ms = non_zero_ms(now_ms);
+  if (sync_cam_rs != nullptr) sync_camera_if_active(*sync_cam_rs);
+  mark_dirty_full();
+  rt.schedule_disp();
+}
+
 void do_execute_alarm_action() {
   auto &ar = runtime_state().area;
   const std::string_view ent = home_hub_state().primary_alarm_entity();
@@ -73,7 +100,8 @@ void apply_optimistic_area_entity_dispatch(
 void TouchGestureEngine::do_execute_area_action_() {
   auto &ar = runtime_state().area;
   latter_core::emit_area_action(
-      ar.target_entity_id, ar.target_action, ar.target_level, ar.active_area_id, ar.target_code);
+      ar.target_entity_id, ar.target_action, ar.target_level,
+      latter_core::area_ctx_state().area_id, ar.target_code);
   latter_rpc::secure_zero_string(ar.target_code);
   ar.target_code.clear();
 }
@@ -84,7 +112,7 @@ void TouchGestureEngine::apply_optimistic_shortcut_feedback_(const std::string &
                                         DeviceRuntimeState &rs,
                                         uint32_t now_ms) {
   rs.nav.pinned_feedback = label.empty() ? entity_id : label;
-  rs.nav.pinned_feedback_ms = (now_ms == 0U) ? 1U : now_ms;
+  rs.nav.pinned_feedback_ms = non_zero_ms(now_ms);
   auto flip_list = [&](auto &vec) {
     for (auto &it : vec) {
       if (it.kind != ShortcutKind::ENTITY || it.target != entity_id) continue;
@@ -191,12 +219,9 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
     return;
   }
 
-  if (item.target.empty() || item.action.empty()) return;
-  if (item.action == "none") return;
+  if (item.target.empty() || item.action.empty() || item.action == "none") return;
   if (item.state == 2) {
-    rs.nav.pinned_feedback = "Unavailable: " + item.label;
-    rs.nav.pinned_feedback_ms = (now_ms == 0U) ? 1U : now_ms;
-    rt.schedule_disp();
+    note_pinned_feedback(rs, rt, "Unavailable: " + item.label, now_ms);
     return;
   }
   if (item.action == "inspect") {
@@ -206,9 +231,7 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
 
   const std::string &pol = area_ctx_state().security_pin_policy;
   if (ui::is_perimeter_action_blocked(pol, item.target, item.action, 100)) {
-    rs.nav.pinned_feedback = "Blocked by Security Policy";
-    rs.nav.pinned_feedback_ms = (now_ms == 0U) ? 1U : now_ms;
-    rt.schedule_disp();
+    note_pinned_feedback(rs, rt, "Blocked by Security Policy", now_ms);
     return;
   }
   if (ui::requires_perimeter_pin_prompt(pol, item.target, item.action, 100,
@@ -216,17 +239,14 @@ void TouchGestureEngine::activate_shortcut_item_(const ShortcutItem &item, Short
     rs.nav.pending_shortcut_entity_id = item.target;
     rs.nav.pending_shortcut_action = item.action;
     rs.nav.pending_shortcut_label = item.label;
-    ui::pin_pad_open(ui::PinPadTargetKind::SHORTCUT_ACTION, "SECURITY PIN");
-    ui::pin_pad_state().last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
-    mark_dirty_full();
-    rt.schedule_disp();
+    open_pin_modal(ui::PinPadTargetKind::SHORTCUT_ACTION, "SECURITY PIN", rt, now_ms);
     return;
   }
 
   if (item.confirm) {
     auto &sc = shortcut_confirm_state();
     sc.open = true;
-    sc.opened_ms = (now_ms == 0U) ? 1U : now_ms;
+    sc.opened_ms = non_zero_ms(now_ms);
     sc.entity_id = item.target;
     sc.action = item.action;
     build_shortcut_confirm_copy(item, sc.title, sc.line1, sc.line2, sc.verb_btn, sc.is_danger);
@@ -281,14 +301,16 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
   auto &rs = runtime_state();
   const HitRegion *hit = frame_hits().hit_test(tx, ty, kHitTap);
   const uint16_t wid = (hit != nullptr) ? hit->widget_id : WidgetId::NONE;
-  const uint32_t tkey = make_tap_target_key(rs.nav.gui_page, wid, (hit != nullptr) ? hit->param : 0);
+  const uint32_t tkey = make_tap_target_key(
+      rs.nav.gui_page, wid,
+      (hit != nullptr) ? hit->param : int16_t{0},
+      (hit != nullptr) ? hit->slot_idx : int8_t{-1},
+      (hit != nullptr) ? hit->part : WidgetPart::Primary);
   if (hit != nullptr && (wid == WidgetId::PIN_PAD_CANCEL ||
                          wid == WidgetId::BACK_BUTTON)) {
     if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_BUTTON, tkey)) {
       TouchGestureEngine::scrub_pin_and_pending_(*this, rs, true);
-      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-        latter_runtime().sync_camera_stream();
-      }
+      sync_camera_if_active(rs);
       mark_dirty_full();
       rt_.schedule_disp();
     }
@@ -297,18 +319,13 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
   if (hit == nullptr) {
     return true;
   }
-  if (wid >= WidgetId::PIN_PAD_KEY_BASE &&
-      wid <= WidgetId::PIN_PAD_KEY_BASE + 9) {
+  if (wid == WidgetId::PIN_PAD_KEY || wid == WidgetId::PIN_PAD_BACKSPACE) {
     if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      ui::pin_pad_press_digit(static_cast<uint8_t>(wid - WidgetId::PIN_PAD_KEY_BASE));
-      st.last_activity_ms = now_ms;
-      rt_.schedule_disp();
-    }
-    return true;
-  }
-  if (wid == WidgetId::PIN_PAD_BACKSPACE) {
-    if (touch_router().allow_tap(now_ms, TOUCH_DEBOUNCE_RAPID, tkey)) {
-      ui::pin_pad_backspace();
+      if (wid == WidgetId::PIN_PAD_KEY) {
+        ui::pin_pad_press_digit(static_cast<uint8_t>(std::clamp<int>(hit->param, 0, 9)));
+      } else {
+        ui::pin_pad_backspace();
+      }
       st.last_activity_ms = now_ms;
       rt_.schedule_disp();
     }
@@ -335,23 +352,17 @@ bool TouchGestureEngine::handle_pin_pad_tap(int tx, int ty, uint32_t now_ms) {
         pin_str.clear();
         std::memset(st.digits, 0, sizeof(st.digits));
         st.len = 0;
-        st.last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
-        if (!sent) {
-          const char *err = link_state().ha_connected ? "PIN unavailable" : "HA offline";
-          std::snprintf(st.error_msg, sizeof(st.error_msg), "%s", err);
-          st.error_ms = (now_ms == 0U) ? 1U : now_ms;
-        } else {
-          std::snprintf(st.error_msg, sizeof(st.error_msg), "Verifying...");
-          st.error_ms = (now_ms == 0U) ? 1U : now_ms;
-        }
+        const uint32_t ts = non_zero_ms(now_ms);
+        st.last_activity_ms = ts;
+        st.error_ms = ts;
+        const char *err = !sent ? (link_state().ha_connected ? "PIN unavailable" : "HA offline") : "Verifying...";
+        std::snprintf(st.error_msg, sizeof(st.error_msg), "%s", err);
         mark_dirty_full();
         rt_.schedule_disp();
         return true;
       }
       ui::pin_pad_scrub();
-      if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-        latter_runtime().sync_camera_stream();
-      }
+      sync_camera_if_active(rs);
       if (target == ui::PinPadTargetKind::AREA_ACTION) {
         rs.area.target_code = pin_str;
         if (!ok_fb.empty()) rs.area.action_feedback = ok_fb;
@@ -415,19 +426,11 @@ bool TouchGestureEngine::gate_or_dispatch_area_action(const std::string &domain_
   if (ui::requires_perimeter_pin_prompt(pol, domain_or_entity, action, level)) {
     pending_pin_feedback_ = std::string(success_feedback);
     rs.area.action_feedback.clear();
-    ui::pin_pad_open(ui::PinPadTargetKind::AREA_ACTION, pin_prompt);
-    ui::pin_pad_state().last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
-    if (is_camera_view_active(rs) || (rs.alert.active && rs.cameras.doorbell_live_popup_active)) {
-      latter_runtime().sync_camera_stream();
-    }
-    mark_dirty_full();
-    rt_.schedule_disp();
+    open_pin_modal(ui::PinPadTargetKind::AREA_ACTION, pin_prompt, rt_, now_ms, &rs);
     return false;
   }
   pending_pin_feedback_.clear();
-  if (!success_feedback.empty()) {
-    rs.area.action_feedback = std::string(success_feedback);
-  }
+  if (!success_feedback.empty()) rs.area.action_feedback = std::string(success_feedback);
   if (pending_doorbell_unlock_) {
     cam_intercom_status() = (action == "open_cover") ? "OPENING GARAGE..." : "UNLOCKING...";
     rs.intercom.cam_status_ms = now_ms;
@@ -445,9 +448,7 @@ bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action
   auto &rs = runtime_state();
   const auto &hub = home_hub_state();
   const std::string_view primary_ent = hub.primary_alarm_entity();
-  if (primary_ent.empty()) {
-    return false;
-  }
+  if (primary_ent.empty()) return false;
   const std::string target_ent(primary_ent);
   const std::string &pol = area_ctx_state().security_pin_policy;
   if (ui::is_perimeter_action_blocked(pol, target_ent, action, 100)) {
@@ -462,17 +463,13 @@ bool TouchGestureEngine::gate_or_dispatch_alarm_action(const std::string &action
                                         effective_alarm_caps(hub, target_ent))) {
     pending_pin_feedback_ = std::string(success_feedback);
     rs.area.action_feedback.clear();
-    ui::pin_pad_open(ui::PinPadTargetKind::ALARM_ACTION,
-                     (action == "disarm") ? "PIN TO DISARM" : "PIN TO ARM");
-    ui::pin_pad_state().last_activity_ms = (now_ms == 0U) ? 1U : now_ms;
-    mark_dirty_full();
-    rt_.schedule_disp();
+    open_pin_modal(ui::PinPadTargetKind::ALARM_ACTION,
+                   (action == "disarm") ? "PIN TO DISARM" : "PIN TO ARM",
+                   rt_, now_ms);
     return false;
   }
   pending_pin_feedback_.clear();
-  if (!success_feedback.empty()) {
-    rs.area.action_feedback = std::string(success_feedback);
-  }
+  if (!success_feedback.empty()) rs.area.action_feedback = std::string(success_feedback);
   rs.area.feedback_timer = now_ms;
   mark_dirty_full();
   do_execute_alarm_action();

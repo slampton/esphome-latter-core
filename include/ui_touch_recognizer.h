@@ -7,6 +7,7 @@
 // ==============================================================================
 
 #include "ui_panel_metrics.h"
+#include "ui_widget_ids.h"
 
 #include <algorithm>
 #include <cmath>
@@ -145,12 +146,17 @@ inline int step_pager_index(int cur_page, int min_page, int max_page, int step_d
   return next;
 }
 
-// Encodes (page_id, widget_id, slot_param) into a nonzero 32-bit key for target-scoped debouncing.
-inline constexpr uint32_t make_tap_target_key(int page_id, uint16_t widget_id, int16_t param = 0) noexcept {
-  const uint32_t p = static_cast<uint32_t>(page_id & 0x3F);
-  const uint32_t w = static_cast<uint32_t>(widget_id);
-  const uint32_t s = static_cast<uint32_t>(static_cast<uint16_t>(param) & 0x00FFU);
-  return (1U << 31U) | (p << 24U) | (w << 8U) | s;
+// Encodes (page_id, widget_id, param, slot_idx, part) into a nonzero 32-bit FNV-1a key for target-scoped debouncing.
+inline constexpr uint32_t make_tap_target_key(
+    int page_id, uint16_t widget_id, int16_t param = 0,
+    int8_t slot_idx = -1, WidgetPart part = WidgetPart::Primary) noexcept {
+  uint32_t h = 2166136261U;
+  h = (h ^ static_cast<uint32_t>(page_id & 0xFF)) * 16777619U;
+  h = (h ^ static_cast<uint32_t>(widget_id)) * 16777619U;
+  h = (h ^ static_cast<uint32_t>(static_cast<uint16_t>(param))) * 16777619U;
+  h = (h ^ static_cast<uint32_t>(static_cast<uint8_t>(slot_idx))) * 16777619U;
+  h = (h ^ static_cast<uint32_t>(part)) * 16777619U;
+  return h | 1U;
 }
 
 }  // namespace latter_ui

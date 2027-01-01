@@ -49,11 +49,9 @@ void emit_set_device_prefs_raw(uint32_t base_seq, std::string_view changes, uint
 void emit_save_custom_color_rgb_raw(uint32_t rgb24, uint32_t client_seq) {
   char buf[12];
   std::snprintf(buf, sizeof(buf), "#%06lX", static_cast<unsigned long>(rgb24 & 0xFFFFFFUL));
-  const std::string boot_str = std::to_string(device_boot_id());
-  const std::string cseq_str = std::to_string(client_seq);
   latter_rpc::emit("save_custom_color", {
-    {"boot_id", boot_str},
-    {"client_seq", cseq_str},
+    {"boot_id", static_cast<int64_t>(device_boot_id())},
+    {"client_seq", static_cast<int64_t>(client_seq)},
     {"hex_color", buf},
   });
 }
@@ -65,17 +63,53 @@ void emit_timer_alarm_state_raw(bool timer_running,
                                 bool stopwatch_running,
                                 bool stopwatch_paused,
                                 int stopwatch_elapsed_sec) {
-  const std::string rem_str = std::to_string(std::max(0, remaining_sec));
-  const std::string sw_el_str = std::to_string(std::max(0, stopwatch_elapsed_sec));
   latter_rpc::emit("timer_alarm_state", {
-    {"timer_running", timer_running ? "1" : "0"},
-    {"timer_paused", timer_paused ? "1" : "0"},
-    {"remaining_sec", rem_str},
-    {"ringing", ringing ? "1" : "0"},
-    {"stopwatch_running", stopwatch_running ? "1" : "0"},
-    {"stopwatch_paused", stopwatch_paused ? "1" : "0"},
-    {"stopwatch_elapsed_sec", sw_el_str},
+    {"timer_running", timer_running},
+    {"timer_paused", timer_paused},
+    {"remaining_sec", std::max(0, remaining_sec)},
+    {"ringing", ringing},
+    {"stopwatch_running", stopwatch_running},
+    {"stopwatch_paused", stopwatch_paused},
+    {"stopwatch_elapsed_sec", std::max(0, stopwatch_elapsed_sec)},
   });
+}
+
+inline std::string_view eff_media_spk_(std::string_view entity_id) noexcept {
+  return !entity_id.empty() ? entity_id : std::string_view(media_state().active_speaker);
+}
+
+void emit_speaker_media_cmd_(std::string_view command, std::string_view entity_id) {
+  latter_rpc::emit("media_command", {
+    {"command", command},
+    {"entity_id", eff_media_spk_(entity_id)},
+  });
+}
+
+void persist_and_emit_local_prefs_(PrefMask changed_mask, uint32_t now_ms) {
+  auto &p = persisted_prefs();
+  const uint32_t seq = stamp_local_pref_dirty(changed_mask, p, device_prefs_state());
+  schedule_persisted_prefs_save(now_ms);
+  if (link_state().ha_rpc_ready()) {
+    emit_set_device_prefs_raw(p.prefs_seq, encode_prefs_mask(p.dirty_mask, p), seq);
+  }
+}
+
+bool resolve_pin_code_for_rpc_(const char *rpc_name,
+                               std::string_view entity_id,
+                               std::string_view action,
+                               std::string_view raw_code,
+                               std::string &out_wrapped) {
+  out_wrapped.clear();
+  if (raw_code.empty()) return true;
+  out_wrapped = latter_rpc::wrap_pin_code(entity_id, action, raw_code);
+  if (out_wrapped.empty()) {
+#ifdef ESP_LOGW
+    ESP_LOGW("latter_rpc", "Blocked %s PIN dispatch: session key unavailable or invalid PIN",
+             rpc_name);
+#endif
+    return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -163,11 +197,8 @@ int emit_music_browse(std::string_view mode,
   auto &rt = runtime_state();
   if (now_ms != 0) rt.last_music_page_req_ms = now_ms;
   const int req_id = latter_rpc::issue_req_id(latter_rpc::classify_browse_mode(mode));
-  const std::string req_str = std::to_string(req_id);
-  const std::string page_str = std::to_string(std::max(1, page));
-  const std::string size_str = std::to_string(std::max(1, page_size));
   const std::string_view eff_spk =
-      !speaker.empty() ? speaker : std::string_view(rt.music.active_speaker_entity);
+      !speaker.empty() ? speaker : std::string_view(media_state().active_speaker);
   const std::string_view eff_last_spk =
       !last_speaker.empty() ? last_speaker : std::string_view(media_state().last_speaker);
 
@@ -177,10 +208,10 @@ int emit_music_browse(std::string_view mode,
   const bool send_pod_sort = (mode == "podcast_episodes") && !podcast_sort.empty() && (podcast_sort != "newest");
 
   latter_rpc::emit("music_browse", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"mode", mode},
-    {"page", page_str},
-    {"page_size", size_str},
+    {"page", std::max(1, page)},
+    {"page_size", std::max(1, page_size)},
     {"search", search, !search.empty()},
     {"speaker", eff_spk, !eff_spk.empty()},
     {"last_speaker", eff_last_spk, send_last_spk},
@@ -201,17 +232,16 @@ int emit_music_lyrics_fetch(std::string_view track_key,
   lyr.latest_req_id = (lyr.latest_req_id >= 1000000) ? 1 : (lyr.latest_req_id + 1);
   lyr.loading = true;
   const int req_id = lyr.latest_req_id;
-  const std::string req_str = std::to_string(req_id);
   const std::string fallback_key = build_music_track_key(ms.title, ms.artist);
   const std::string_view eff_key = !track_key.empty() ? track_key : std::string_view(fallback_key);
   const std::string_view eff_spk =
-      !speaker.empty() ? speaker : std::string_view(rt.music.active_speaker_entity);
+      !speaker.empty() ? speaker : std::string_view(media_state().active_speaker);
 
   latter_rpc::emit("music_browse", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"mode", "lyrics_fetch"},
-    {"page", "1"},
-    {"page_size", "128"},
+    {"page", 1},
+    {"page_size", 128},
     {"search", eff_key, !eff_key.empty()},
     {"speaker", eff_spk, !eff_spk.empty()},
   });
@@ -222,7 +252,7 @@ int emit_music_lyrics_fetch(std::string_view track_key,
 void emit_set_active_speaker(std::string_view entity_id, bool transfer_queue) {
   latter_rpc::emit("set_active_speaker", {
     {"entity_id", entity_id},
-    {"transfer_queue", transfer_queue ? "true" : "false"},
+    {"transfer_queue", transfer_queue},
   });
 }
 
@@ -234,10 +264,9 @@ void emit_media_command(std::string_view command) {
 }
 
 void emit_media_seek(int seek_seconds) {
-  const std::string seek_str = std::to_string(std::max(0, seek_seconds));
   latter_rpc::emit("media_command", {
     {"command", "seek"},
-    {"seek_position", seek_str},
+    {"seek_position", std::max(0, seek_seconds)},
   });
 }
 
@@ -246,27 +275,20 @@ void emit_media_play_item(std::string_view entity_id,
                                std::string_view media_type,
                                std::string_view enqueue,
                                bool radio_mode) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
-  const std::string_view eff_enq = enqueue.empty() ? std::string_view("play") : enqueue;
   latter_rpc::emit("media_command", {
     {"command", "play_media"},
-    {"entity_id", eff_spk},
+    {"entity_id", eff_media_spk_(entity_id)},
     {"media_id", media_id},
     {"media_type", media_type},
-    {"enqueue", eff_enq},
-    {"radio_mode", radio_mode ? "true" : "false"},
+    {"enqueue", enqueue.empty() ? std::string_view("play") : enqueue},
+    {"radio_mode", radio_mode},
   });
 }
 
 void emit_media_queue_play(std::string_view queue_item_id, std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
   latter_rpc::emit("media_command", {
     {"command", "queue_play"},
-    {"entity_id", eff_spk},
+    {"entity_id", eff_media_spk_(entity_id)},
     {"queue_item_id", queue_item_id},
   });
 }
@@ -274,12 +296,9 @@ void emit_media_queue_play(std::string_view queue_item_id, std::string_view enti
 void emit_media_queue_move(std::string_view queue_item_id,
                            std::string_view pos_shift,
                            std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
   latter_rpc::emit("media_command", {
     {"command", "queue_move"},
-    {"entity_id", eff_spk},
+    {"entity_id", eff_media_spk_(entity_id)},
     {"queue_item_id", queue_item_id},
     {"pos_shift", pos_shift},
   });
@@ -288,58 +307,38 @@ void emit_media_queue_move(std::string_view queue_item_id,
 void emit_media_queue_move(std::string_view queue_item_id,
                            int pos_shift,
                            std::string_view entity_id) {
-  const std::string shift_str = std::to_string(pos_shift);
-  emit_media_queue_move(queue_item_id, shift_str, entity_id);
+  latter_rpc::emit("media_command", {
+    {"command", "queue_move"},
+    {"entity_id", eff_media_spk_(entity_id)},
+    {"queue_item_id", queue_item_id},
+    {"pos_shift", pos_shift},
+  });
 }
 
 void emit_media_queue_delete(std::string_view queue_item_id, std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
   latter_rpc::emit("media_command", {
     {"command", "queue_delete"},
-    {"entity_id", eff_spk},
+    {"entity_id", eff_media_spk_(entity_id)},
     {"queue_item_id", queue_item_id},
   });
 }
 
 void emit_media_mute_toggle(std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
-  latter_rpc::emit("media_command", {
-    {"command", "mute_toggle"},
-    {"entity_id", eff_spk},
-  });
+  emit_speaker_media_cmd_("mute_toggle", entity_id);
 }
 
 void emit_media_shuffle_toggle(std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
-  latter_rpc::emit("media_command", {
-    {"command", "shuffle_toggle"},
-    {"entity_id", eff_spk},
-  });
+  emit_speaker_media_cmd_("shuffle_toggle", entity_id);
 }
 
 void emit_media_repeat_cycle(std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
-  latter_rpc::emit("media_command", {
-    {"command", "repeat_cycle"},
-    {"entity_id", eff_spk},
-  });
+  emit_speaker_media_cmd_("repeat_cycle", entity_id);
 }
 
 void emit_media_favorite_toggle(std::string_view media_id, std::string_view entity_id) {
-  const std::string_view eff_spk =
-      !entity_id.empty() ? entity_id
-                         : std::string_view(runtime_state().music.active_speaker_entity);
   latter_rpc::emit("media_command", {
     {"command", "favorite_toggle"},
-    {"entity_id", eff_spk},
+    {"entity_id", eff_media_spk_(entity_id)},
     {"media_id", media_id},
   });
 }
@@ -364,11 +363,10 @@ void emit_speaker_unjoin(std::string_view target_speaker_entity) {
 void emit_media_volume(std::string_view entity_id,
                             std::string_view action,
                             int volume_pct) {
-  const std::string vol_str = (volume_pct >= 0) ? std::to_string(volume_pct) : std::string{};
   latter_rpc::emit("media_volume", {
     {"entity_id", entity_id},
     {"action", action},
-    {"volume_level", vol_str},
+    {"volume_level", volume_pct, volume_pct >= 0},
   });
 }
 
@@ -378,45 +376,38 @@ int emit_area_browse_entities(std::string_view area_id,
                                    int page,
                                    int page_size) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_ENTITIES);
-  const std::string req_str = std::to_string(req_id);
-  const std::string page_str = std::to_string(std::max(1, page));
-  const std::string size_str = std::to_string(std::max(1, page_size));
   latter_rpc::emit("area_browse", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"mode", "entities"},
     {"area_id", area_id},
     {"domain_filter", domain_filter},
-    {"page", page_str},
-    {"page_size", size_str},
+    {"page", std::max(1, page)},
+    {"page_size", std::max(1, page_size)},
   });
   return req_id;
 }
 
 int emit_area_browse_list(std::string_view area_id, int page, int page_size) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_LIST);
-  const std::string req_str = std::to_string(req_id);
-  const std::string page_str = std::to_string(std::max(1, page));
-  const std::string size_str = std::to_string(std::max(1, page_size));
   latter_rpc::emit("area_browse", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"mode", "areas"},
     {"area_id", area_id},
-    {"page", page_str},
-    {"page_size", size_str},
+    {"page", std::max(1, page)},
+    {"page_size", std::max(1, page_size)},
   });
   return req_id;
 }
 
 int emit_area_browse_entity(std::string_view entity_id) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::AREA_ENTITIES);
-  const std::string req_str = std::to_string(req_id);
   latter_rpc::emit("area_browse", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"mode", "entity"},
     {"area_id", ""},
     {"domain_filter", entity_id},
-    {"page", "1"},
-    {"page_size", "1"},
+    {"page", 1},
+    {"page_size", 1},
   });
   return req_id;
 }
@@ -427,20 +418,9 @@ void emit_area_action(std::string_view entity_id,
                            int level,
                            std::string_view area_id,
                            std::string_view code) {
-  const std::string lvl_str = std::to_string(level);
   const std::string_view eff_area =
-      !area_id.empty() ? area_id : std::string_view(runtime_state().area.active_area_id);
-  if (code.empty()) {
-    latter_rpc::emit("area_action", {
-      {"entity_id", entity_id},
-      {"action", action},
-      {"level", lvl_str},
-      {"area_id", eff_area},
-      {"code", ""},
-    });
-    return;
-  }
-  if (action == "set_color") {
+      !area_id.empty() ? area_id : std::string_view(area_ctx_state().area_id);
+  if (!code.empty() && action == "set_color") {
     if (parse_hex_rgb_u24(code, 0xFFFFFFFFU) == 0xFFFFFFFFU) {
 #ifdef ESP_LOGW
       ESP_LOGW("latter_rpc", "Blocked area_action set_color: invalid hex color");
@@ -450,23 +430,18 @@ void emit_area_action(std::string_view entity_id,
     latter_rpc::emit("area_action", {
       {"entity_id", entity_id},
       {"action", action},
-      {"level", lvl_str},
+      {"level", level},
       {"area_id", eff_area},
       {"code", code},
     });
     return;
   }
-  std::string wrapped = latter_rpc::wrap_pin_code(entity_id, action, code);
-  if (wrapped.empty()) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Blocked area_action PIN dispatch: session key unavailable or invalid PIN");
-#endif
-    return;
-  }
+  std::string wrapped;
+  if (!resolve_pin_code_for_rpc_("area_action", entity_id, action, code, wrapped)) return;
   latter_rpc::emit("area_action", {
     {"entity_id", entity_id},
     {"action", action},
-    {"level", lvl_str},
+    {"level", level},
     {"area_id", eff_area},
     {"code", wrapped},
   });
@@ -476,27 +451,13 @@ void emit_area_action(std::string_view entity_id,
 void emit_alarm_action(std::string_view action,
                             std::string_view code,
                             std::string_view entity_id) {
-  if (entity_id.empty()) {
-    return;
-  }
-  if (code.empty()) {
-    latter_rpc::emit("area_action", {
-      {"entity_id", entity_id},
-      {"action", action},
-    });
-    return;
-  }
-  std::string wrapped = latter_rpc::wrap_pin_code(entity_id, action, code);
-  if (wrapped.empty()) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Blocked alarm_action PIN dispatch: session key unavailable or invalid PIN");
-#endif
-    return;
-  }
+  if (entity_id.empty()) return;
+  std::string wrapped;
+  if (!resolve_pin_code_for_rpc_("alarm_action", entity_id, action, code, wrapped)) return;
   latter_rpc::emit("area_action", {
     {"entity_id", entity_id},
     {"action", action},
-    {"code", wrapped},
+    {"code", wrapped, !code.empty()},
   });
   latter_rpc::secure_zero_string(wrapped);
 }
@@ -515,21 +476,18 @@ void emit_remote_action(int slot_1based,
                              float hold_secs,
                              int volume_level,
                              std::string_view text) {
-  const std::string slot_str = std::to_string(std::max(1, slot_1based));
   char hold_buf[16]{};
   const bool has_hold = (hold_secs > 0.0f);
   if (has_hold) {
     std::snprintf(hold_buf, sizeof(hold_buf), "%.2f", static_cast<double>(hold_secs));
   }
   const bool has_vol = (volume_level >= 0);
-  const std::string vol_str =
-      has_vol ? std::to_string(std::clamp(volume_level, 0, 100)) : std::string{};
   latter_rpc::emit("remote_action", {
-    {"slot", slot_str},
+    {"slot", std::max(1, slot_1based)},
     {"action", action},
     {"command", command},
     {"hold_secs", hold_buf, has_hold},
-    {"volume_level", vol_str, has_vol},
+    {"volume_level", std::clamp(volume_level, 0, 100), has_vol},
     {"text", text, !text.empty()},
   });
 }
@@ -539,13 +497,11 @@ int emit_calendar_fetch_window(std::string_view start_date,
                                     std::string_view end_date,
                                     int days) {
   const int req_id = latter_rpc::issue_req_id(latter_rpc::SlotChannel::CALENDAR);
-  const std::string req_str = std::to_string(req_id);
-  const std::string days_str = std::to_string(std::max(1, days));
   latter_rpc::emit("calendar_fetch", {
-    {"req_id", req_str},
+    {"req_id", req_id},
     {"start_date", start_date},
     {"end_date", end_date},
-    {"days", days_str},
+    {"days", std::max(1, days)},
   });
   return req_id;
 }
@@ -558,27 +514,17 @@ void emit_calendar_create_event(std::string_view calendar_entity,
                                      std::string_view end_val,
                                      std::string_view location,
                                      std::string_view rrule) {
-  if (all_day) {
-    latter_rpc::emit("calendar_create_event", {
-      {"calendar_entity", calendar_entity},
-      {"summary", summary},
-      {"all_day", "1"},
-      {"start_date", start_val},
-      {"end_date", end_val},
-      {"location", location},
-      {"rrule", rrule},
-    });
-  } else {
-    latter_rpc::emit("calendar_create_event", {
-      {"calendar_entity", calendar_entity},
-      {"summary", summary},
-      {"all_day", "0"},
-      {"start_date_time", start_val},
-      {"end_date_time", end_val},
-      {"location", location},
-      {"rrule", rrule},
-    });
-  }
+  latter_rpc::emit("calendar_create_event", {
+    {"calendar_entity", calendar_entity},
+    {"summary", summary},
+    {"all_day", all_day},
+    {"start_date", start_val, all_day},
+    {"end_date", end_val, all_day},
+    {"start_date_time", start_val, !all_day},
+    {"end_date_time", end_val, !all_day},
+    {"location", location},
+    {"rrule", rrule},
+  });
 }
 
 // 11b. calendar_delete_event
@@ -608,16 +554,15 @@ void emit_intercom_call(std::string_view action,
                              std::string_view message,
                              std::string_view noise_reduction,
                              bool aec_available) {
-  const std::string idx_str = (camera_index >= 0) ? std::to_string(camera_index) : std::string{};
   latter_rpc::emit("intercom_call", {
     {"action", action},
     {"call_id", call_id, !call_id.empty()},
     {"target_id", target_id, !target_id.empty()},
     {"camera_entity", camera_entity, !camera_entity.empty()},
-    {"camera_index", idx_str, !idx_str.empty()},
+    {"camera_index", camera_index, camera_index >= 0},
     {"message", message, !message.empty()},
     {"noise_reduction", noise_reduction, !noise_reduction.empty()},
-    {"aec_available", aec_available ? "1" : "0"},
+    {"aec_available", aec_available},
   });
 }
 
@@ -651,21 +596,8 @@ bool record_local_custom_color_save(uint32_t rgb24, uint32_t now_ms, uint32_t &o
 void emit_shortcut_action(std::string_view entity_id,
                           std::string_view action,
                           std::string_view code) {
-  if (code.empty()) {
-    latter_rpc::emit("shortcut_action", {
-      {"entity_id", entity_id},
-      {"action", action},
-      {"code", ""},
-    });
-    return;
-  }
-  std::string wrapped = latter_rpc::wrap_pin_code(entity_id, action, code);
-  if (wrapped.empty()) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Blocked shortcut_action PIN dispatch: session key unavailable or invalid PIN");
-#endif
-    return;
-  }
+  std::string wrapped;
+  if (!resolve_pin_code_for_rpc_("shortcut_action", entity_id, action, code, wrapped)) return;
   latter_rpc::emit("shortcut_action", {
     {"entity_id", entity_id},
     {"action", action},
@@ -676,12 +608,9 @@ void emit_shortcut_action(std::string_view entity_id,
 
 // 15b. verify_settings_pin (Settings PIN unlock round-trip)
 bool emit_verify_settings_pin(std::string_view code) {
-  if (!link_state().ha_rpc_ready() || code.empty()) return false;
-  std::string wrapped = latter_rpc::wrap_pin_code("system.settings", "unlock", code);
-  if (wrapped.empty()) {
-#ifdef ESP_LOGW
-    ESP_LOGW("latter_rpc", "Blocked verify_settings_pin dispatch: session key unavailable or invalid PIN");
-#endif
+  std::string wrapped;
+  if (!link_state().ha_rpc_ready() || code.empty() ||
+      !resolve_pin_code_for_rpc_("verify_settings_pin", "system.settings", "unlock", code, wrapped)) {
     return false;
   }
   latter_rpc::emit("verify_settings_pin", {
@@ -702,12 +631,7 @@ bool record_local_pref_edit(PrefKey key,
   if (!set_pref_by_key_str(p, key, val, changed_mask, out_effects)) {
     return false;
   }
-  const uint32_t seq = stamp_local_pref_dirty(changed_mask, p, device_prefs_state());
-  schedule_persisted_prefs_save(now_ms);
-  if (link_state().ha_rpc_ready()) {
-    const std::string changes = encode_prefs_mask(p.dirty_mask, p);
-    emit_set_device_prefs_raw(p.prefs_seq, changes, seq);
-  }
+  persist_and_emit_local_prefs_(changed_mask, now_ms);
   return true;
 }
 
@@ -719,15 +643,12 @@ void emit_timer_action(std::string_view action,
                        int delta_sec,
                        std::string_view name) {
   if (!link_state().ha_rpc_ready() || action.empty()) return;
-  const std::string slot_str = std::to_string(std::clamp(slot, 0, kMaxTimers - 1));
-  const std::string dur_str = std::to_string(std::max(0, duration_sec));
-  const std::string delta_str = std::to_string(delta_sec);
   latter_rpc::emit("timer_action", {
     {"action", action},
-    {"slot", slot_str},
+    {"slot", std::clamp(slot, 0, kMaxTimers - 1)},
     {"timer_id", timer_id},
-    {"duration_sec", dur_str},
-    {"delta_sec", delta_str},
+    {"duration_sec", std::max(0, duration_sec)},
+    {"delta_sec", delta_sec},
     {"name", name},
   });
 }
@@ -834,14 +755,7 @@ bool check_and_emit_timer_alarm_state(uint32_t now_ms, bool force_if_active, boo
 }
 
 void sync_local_pref_key_edit(PrefKey key) {
-  auto &p = persisted_prefs();
-  const PrefMask bit = pref_key_bit(key);
-  const uint32_t seq = stamp_local_pref_dirty(bit, p, device_prefs_state());
-  schedule_persisted_prefs_save(hal_millis_now());
-  if (link_state().ha_rpc_ready()) {
-    const std::string changes = encode_prefs_mask(p.dirty_mask, p);
-    emit_set_device_prefs_raw(p.prefs_seq, changes, seq);
-  }
+  persist_and_emit_local_prefs_(pref_key_bit(key), hal_millis_now());
 }
 
 DeviceCommandEffects handle_device_cmd_dismiss_ringing(uint32_t now_ms) {

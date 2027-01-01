@@ -9,6 +9,90 @@
 
 namespace latter_core {
 
+struct ForecastDayRecord {
+  std::string day;
+  std::string cond;
+  std::string high;
+  std::string low;
+};
+
+inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord *out, size_t max_records) {
+  if (raw.empty() || out == nullptr || max_records == 0U) return 0U;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0U;
+  size_t count = 0U;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && count < max_records) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    ForecastDayRecord rec{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "d") ok = cur.read_scalar_as_string(rec.day);
+      else if (key == "c") ok = cur.read_scalar_as_string(rec.cond);
+      else if (key == "h") ok = cur.read_scalar_as_string(rec.high);
+      else if (key == "l") ok = cur.read_scalar_as_string(rec.low);
+      else ok = cur.skip_value();
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (!rec.day.empty() || !rec.cond.empty()) {
+      out[count++] = std::move(rec);
+    }
+  }
+  return count;
+}
+
+struct CalendarRecord {
+  std::string time;
+  std::string title;
+  std::string location;
+  bool all_day = false;
+};
+
+inline size_t parse_calendar_records(std::string_view summary, CalendarRecord *out, size_t max_records) {
+  if (summary.empty() || out == nullptr || max_records == 0U) return 0U;
+  JsonCursor cur(summary);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0U;
+  size_t count = 0U;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && count < max_records) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    CalendarRecord rec{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "t") {
+        ok = cur.read_string_or_null(rec.time);
+      } else if (key == "ti") {
+        ok = cur.read_string_or_null(rec.title);
+      } else if (key == "l") {
+        ok = cur.read_string_or_null(rec.location);
+      } else if (key == "ad") {
+        ok = cur.read_bool_or(rec.all_day, false);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    out[count++] = std::move(rec);
+  }
+  return count;
+}
+
 struct WeatherState {
   uint32_t epoch = 0;
   uint32_t rev = 0;
@@ -19,7 +103,8 @@ struct WeatherState {
   float wind_bearing = NAN;
   float high = NAN;
   float low = NAN;
-  std::string forecast_5d = "";
+  std::array<ForecastDayRecord, 5> forecast_5d{};
+  uint8_t forecast_5d_count = 0;
   std::string sun_state = "";
   float sun_elevation = NAN;
   float sun_azimuth = NAN;
@@ -27,16 +112,53 @@ struct WeatherState {
   std::string sun_next_setting = "";
   std::string moon_phase = "";
   std::string temp_unit = "F";
+
+  void set_forecast_5d_json(std::string_view raw) {
+    for (auto &d : forecast_5d) d = ForecastDayRecord{};
+    forecast_5d_count = static_cast<uint8_t>(
+        parse_weather_forecast_5d(raw, forecast_5d.data(), forecast_5d.size()));
+  }
 };
 
 // Protocol v1 calendar_agenda state.
 struct CalendarState {
+  static constexpr size_t kMaxSummaryRecords = 8U;
   uint32_t epoch = 0;
   uint32_t rev = 0;
-  std::string summary = "";
+  std::array<CalendarRecord, kMaxSummaryRecords> summary{};
+  uint8_t summary_count = 0;
+  uint64_t summary_hash = 0ULL;
   int count = 0;
   std::string calendars_meta = "";
-  std::string locations_catalog = "";
+  PsramVector<PsramString> locations{};
+
+  void set_summary_json(std::string_view raw) {
+    for (auto &r : summary) r = CalendarRecord{};
+    summary_count = static_cast<uint8_t>(
+        parse_calendar_records(raw, summary.data(), summary.size()));
+    summary_hash = (summary_count > 0U) ? fnv1a_64(raw) : 0ULL;
+  }
+
+  void set_locations_json(std::string_view raw) {
+    locations.clear();
+    if (raw.empty()) return;
+    JsonCursor cur(raw);
+    JsonArrayIter arr{};
+    if (!cur.enter_array(arr)) return;
+    char buf[128]{};
+    while (cur.next_elem(arr) &&
+           locations.size() < static_cast<size_t>(kLimitCalendarLocationsMaxRecords)) {
+      if (cur.peek_type() != JsonType::String) {
+        if (!cur.skip_value()) break;
+        continue;
+      }
+      if (!cur.read_bounded_cstr(buf, sizeof(buf))) break;
+      const std::string_view cleaned = trim_ascii_ws(buf);
+      if (!cleaned.empty()) {
+        locations.emplace_back(cleaned.data(), cleaned.size());
+      }
+    }
+  }
 };
 
 
@@ -120,111 +242,6 @@ inline constexpr const char *normalize_weather_temp_unit(std::string_view sv) no
 
 bool parse_proto_weather_payload(std::string_view payload, WeatherState &st = weather_state());
 bool parse_proto_calendar_payload(std::string_view payload, CalendarState &st = calendar_state());
-
-struct ForecastDayRecord {
-  std::string day;
-  std::string cond;
-  std::string high;
-  std::string low;
-};
-
-template <typename Fn>
-inline size_t for_each_weather_forecast_5d(std::string_view raw, size_t max_records, Fn &&fn) {
-  if (raw.empty() || max_records == 0U) return 0U;
-  JsonCursor cur(raw);
-  JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return 0U;
-  size_t count = 0U;
-  std::string key_scratch;
-  ForecastDayRecord rec{};
-  while (cur.next_elem(arr) && count < max_records) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    rec.day.clear();
-    rec.cond.clear();
-    rec.high.clear();
-    rec.low.clear();
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "d") {
-        ok = cur.read_scalar_as_string(rec.day);
-      } else if (key == "c") {
-        ok = cur.read_scalar_as_string(rec.cond);
-      } else if (key == "h") {
-        ok = cur.read_scalar_as_string(rec.high);
-      } else if (key == "l") {
-        ok = cur.read_scalar_as_string(rec.low);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    if (!rec.day.empty() || !rec.cond.empty()) {
-      fn(rec);
-      ++count;
-    }
-  }
-  return count;
-}
-
-inline size_t parse_weather_forecast_5d(std::string_view raw, ForecastDayRecord *out, size_t max_records) {
-  if (out == nullptr || max_records == 0U) return 0U;
-  size_t count = 0U;
-  for_each_weather_forecast_5d(raw, max_records, [&](ForecastDayRecord &rec) {
-    out[count++] = std::move(rec);
-  });
-  return count;
-}
-
-struct CalendarRecord {
-  std::string time;
-  std::string title;
-  std::string location;
-  bool all_day = false;
-};
-
-inline size_t parse_calendar_records(std::string_view summary, CalendarRecord *out, size_t max_records) {
-  if (summary.empty() || out == nullptr || max_records == 0U) return 0U;
-  JsonCursor cur(summary);
-  JsonArrayIter arr{};
-  if (!cur.enter_array(arr)) return 0U;
-  size_t count = 0U;
-  std::string key_scratch;
-  while (cur.next_elem(arr) && count < max_records) {
-    if (cur.peek_type() != JsonType::Object) {
-      if (!cur.skip_value()) break;
-      continue;
-    }
-    JsonObjectIter obj{};
-    if (!cur.enter_object(obj)) break;
-    CalendarRecord rec{};
-    std::string_view key;
-    bool ok = true;
-    while (cur.next_key(obj, key, key_scratch)) {
-      if (key == "t") {
-        ok = cur.read_string_or_null(rec.time);
-      } else if (key == "ti") {
-        ok = cur.read_string_or_null(rec.title);
-      } else if (key == "l") {
-        ok = cur.read_string_or_null(rec.location);
-      } else if (key == "ad") {
-        ok = cur.read_bool_or(rec.all_day, false);
-      } else {
-        ok = cur.skip_value();
-      }
-      if (!ok) break;
-    }
-    if (!ok || !cur.ok()) break;
-    out[count++] = std::move(rec);
-  }
-  return count;
-}
 
 // ==============================================================================
 // Calendar App: Civil Date Math, PSRAM Window Store, Metadata & STT Dictation
@@ -566,6 +583,12 @@ inline CalendarWindowEvent *calendar_summary_preview_scratch() noexcept {
 }
 
 
+int populate_calendar_summary_preview(
+    const CalendarRecord *recs,
+    size_t rec_count,
+    int32_t today_ymd,
+    CalendarWindowEvent *out_events = calendar_summary_preview_scratch(),
+    int max_out = kMaxCalendarSummaryPreviewEvents) noexcept;
 int populate_calendar_summary_preview(
     std::string_view summary,
     int32_t today_ymd,

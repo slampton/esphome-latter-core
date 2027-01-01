@@ -1,4 +1,4 @@
-"""MDI Core Pack & full binary catalog builder, verifier, and runtime synchronizer."""
+"""MDI Core Pack & full binary catalog builder and verifier."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from .glyph_raster import (
     verify_bytecode_stream,
 )
 from .pack_writer import (
-    CPP_RUNTIME,
     lzss_compress,
     lzss_decompress,
     render_mdi_pack_cpp,
@@ -25,6 +24,7 @@ from .pack_writer import (
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 OUT_CPP = ROOT / "components" / "latter_ui" / "ui_mdi.cpp"
+RUNTIME_INC = ROOT / "components" / "latter_ui" / "ui_mdi_runtime.inc"
 SIBLING_HA_CATALOG = (
     ROOT.parent / "ha-latter" / "custom_components" / "latter" / "data" / "mdi_catalog.bin"
 )
@@ -326,7 +326,6 @@ def _select_core_items(
             for slug in core_slugs
             if (h := fnv1a_32(slug.replace("-", ""))) in by_hash
         ]
-    # Fallback without slug map: resolve CORE_MDI_BASE_SLUGS + `-outline` by hash
     out: list[tuple[str, int, bytes]] = []
     seen: set[int] = set()
     for base in CORE_MDI_BASE_SLUGS:
@@ -456,9 +455,13 @@ def check_committed() -> int:
     if not OUT_CPP.is_file():
         print(f"ERROR: {OUT_CPP} missing", file=sys.stderr)
         return 1
+    if not RUNTIME_INC.is_file():
+        print(f"ERROR: {RUNTIME_INC} missing", file=sys.stderr)
+        return 1
+
     txt = OUT_CPP.read_text(encoding="utf-8")
     try:
-        _ver, expected_sha, icon_count, hashes, ids, lengths, offsets, blob = _extract_cpp_arrays(txt)
+        mdi_ver, expected_sha, icon_count, hashes, ids, lengths, offsets, blob = _extract_cpp_arrays(txt)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -490,9 +493,26 @@ def check_committed() -> int:
             return 1
 
     _decode_all_bytecodes(hashes, ids, lengths, offsets, blob)
-    if CPP_RUNTIME not in txt:
+    max_bucket_uncomp = max(
+        sum(lengths[b : min(icon_count, b + BUCKET_ICONS)])
+        for b in range(0, icon_count, BUCKET_ICONS)
+    )
+    expected_cpp = render_mdi_pack_cpp(
+        mdi_ver=mdi_ver,
+        sha_hex=expected_sha,
+        icon_count=icon_count,
+        bucket_count=len(offsets) - 1,
+        max_bucket_uncomp=max_bucket_uncomp,
+        sorted_hashes=hashes,
+        sorted_ids=ids,
+        byte_lengths=lengths,
+        bucket_offsets=offsets,
+        comp_blob=blob,
+    )
+    if txt != expected_cpp:
         print(
-            "ERROR: CPP_RUNTIME mismatch in ui_mdi.cpp (run --sync-runtime)",
+            "ERROR: ui_mdi.cpp is not byte-identical to render_mdi_pack_cpp() "
+            "(run python tools/gen_mdi_pack.py)",
             file=sys.stderr,
         )
         return 1
@@ -518,6 +538,17 @@ def check_committed() -> int:
                 file=sys.stderr,
             )
             return 1
+        slug_map = _reconstruct_studio_slugs()
+        if slug_map:
+            want_slugs = expand_core_slugs(set(slug_map.values()))
+            want_hashes = sorted(fnv1a_32(s.replace("-", "")) for s in want_slugs)
+            if hashes != want_hashes:
+                print(
+                    "ERROR: ui_mdi.cpp hashes out of sync with CORE_MDI_BASE_SLUGS "
+                    "(run python tools/gen_mdi_pack.py)",
+                    file=sys.stderr,
+                )
+                return 1
         cat_core_hashes = sorted(
             h
             for idx, h in enumerate(cat_hashes)
@@ -526,7 +557,7 @@ def check_committed() -> int:
         if cat_core_hashes != hashes:
             print(
                 "ERROR: ui_mdi.cpp core hashes do not match mdi_catalog.bin core_bitset "
-                "(run python tools/gen_mdi_pack.py --from-catalog)",
+                "(run python tools/gen_mdi_pack.py)",
                 file=sys.stderr,
             )
             return 1
@@ -535,16 +566,3 @@ def check_committed() -> int:
             return 1
         del cat_ids, cat_lengths, cat_offsets, cat_blob
     return 0
-
-
-def sync_runtime() -> None:
-    if not OUT_CPP.is_file():
-        raise RuntimeError(f"{OUT_CPP} missing")
-    txt = OUT_CPP.read_text(encoding="utf-8")
-    marker = "// " + "=" * 78 + "\n// Runtime LZSS Bucket Decoder"
-    idx = txt.find(marker)
-    if idx < 0:
-        raise RuntimeError("Could not locate runtime marker in ui_mdi.cpp")
-    prefix = txt[:idx].rstrip("\n")
-    updated = f"{prefix}\n{CPP_RUNTIME}\n}}  // namespace latter_ui\n"
-    OUT_CPP.write_text(updated, encoding="utf-8", newline="\n")

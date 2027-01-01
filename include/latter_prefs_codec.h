@@ -6,15 +6,411 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
+#include <type_traits>
 
-#include "state/state_prefs.h"
+#include "state/state_common.h"
 
 namespace latter_core {
 
 static constexpr uint32_t kNvsPrefsTlvMagic = 0x4C505456U;  // "LPTV"
 static constexpr uint16_t kNvsPrefsTlvFormatVersion = 2U;
 static constexpr size_t kNvsPrefsMaxBlobBytes = 2048U;
+
+static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 256U,
+              "PrefKey::COUNT must remain < 256 to fit in 256-bit PrefMask.");
+
+struct PrefMask {
+  uint64_t words[4]{0ULL, 0ULL, 0ULL, 0ULL};
+
+  constexpr PrefMask() noexcept = default;
+  constexpr PrefMask(uint64_t w0, uint64_t w1 = 0ULL, uint64_t w2 = 0ULL, uint64_t w3 = 0ULL) noexcept
+      : words{w0, w1, w2, w3} {}
+
+  constexpr bool empty() const noexcept { return (words[0] | words[1] | words[2] | words[3]) == 0ULL; }
+  constexpr bool any() const noexcept { return !empty(); }
+  constexpr void clear() noexcept { words[0] = words[1] = words[2] = words[3] = 0ULL; }
+
+  constexpr PrefMask operator|(const PrefMask &o) const noexcept {
+    return {words[0] | o.words[0], words[1] | o.words[1], words[2] | o.words[2], words[3] | o.words[3]};
+  }
+  constexpr PrefMask operator&(const PrefMask &o) const noexcept {
+    return {words[0] & o.words[0], words[1] & o.words[1], words[2] & o.words[2], words[3] & o.words[3]};
+  }
+  constexpr PrefMask operator~() const noexcept { return {~words[0], ~words[1], ~words[2], ~words[3]}; }
+  constexpr PrefMask &operator|=(const PrefMask &o) noexcept {
+    words[0] |= o.words[0]; words[1] |= o.words[1]; words[2] |= o.words[2]; words[3] |= o.words[3];
+    return *this;
+  }
+  constexpr PrefMask &operator&=(const PrefMask &o) noexcept {
+    words[0] &= o.words[0]; words[1] &= o.words[1]; words[2] &= o.words[2]; words[3] &= o.words[3];
+    return *this;
+  }
+  constexpr bool operator==(const PrefMask &o) const noexcept = default;
+  constexpr bool operator!=(const PrefMask &o) const noexcept = default;
+  constexpr bool operator==(uint64_t v) const noexcept {
+    return words[0] == v && words[1] == 0ULL && words[2] == 0ULL && words[3] == 0ULL;
+  }
+  constexpr bool operator!=(uint64_t v) const noexcept { return !(*this == v); }
+  constexpr PrefMask &operator=(uint64_t v) noexcept {
+    words[0] = v; words[1] = 0ULL; words[2] = 0ULL; words[3] = 0ULL;
+    return *this;
+  }
+  constexpr explicit operator bool() const noexcept { return any(); }
+};
+static_assert(sizeof(PrefMask) == 32U && std::is_trivially_copyable_v<PrefMask>,
+              "PrefMask must remain 256-bit trivially copyable for PersistedDevicePrefs POD.");
+
+inline constexpr PrefMask pref_key_bit(PrefKey k) noexcept {
+  const uint8_t idx = static_cast<uint8_t>(k);
+  PrefMask m{};
+  m.words[idx >> 6U] = 1ULL << (idx & 63U);
+  return m;
+}
+
+static constexpr uint32_t kPrefEffectNone              = 0U;
+static constexpr uint32_t kPrefEffectWakeWordSync      = 1U << 0;
+static constexpr uint32_t kPrefEffectWakeWordSens      = 1U << 1;
+static constexpr uint32_t kPrefEffectBrightness        = 1U << 2;
+static constexpr uint32_t kPrefEffectSleepTimer        = 1U << 3;
+static constexpr uint32_t kPrefEffectScreensaverChange = 1U << 4;
+static constexpr uint32_t kPrefEffectThemePreset       = 1U << 5;
+static constexpr uint32_t kPrefEffectPowerPolicy       = 1U << 6;
+static constexpr uint32_t kPrefEffectRedraw            = 1U << 7;
+static constexpr uint32_t kPrefEffectNavPolicy         = 1U << 8;
+static constexpr uint32_t kPrefEffectBedtime           = 1U << 9;
+static constexpr uint32_t kPrefEffectWeatherSky        = 1U << 10;
+
+enum class MusicAutoOpenMode : uint8_t {
+  NowPlaying = 0,
+  Lyrics = 1,
+  Off = 2,
+};
+
+enum class SettingsAccessPolicy : uint8_t {
+  Open = 0,
+  RequirePin = 1,
+  StudioOnly = 2,
+};
+
+enum class NotifyWakePolicy : uint8_t {
+  Always = 0,
+  WarningAndCritical = 1,
+  CriticalOnly = 2,
+  Never = 3,
+};
+
+enum class WallpaperScrim : uint8_t {
+  Light = 0,
+  Medium = 1,
+  Dark = 2,
+};
+
+enum class CalendarDefaultTab : uint8_t {
+  Overview = 0,
+  Day = 1,
+  Week = 2,
+  Month = 3,
+};
+
+enum class MusicDefaultTab : uint8_t {
+  NowPlaying = 0,
+  Library = 1,
+  Queue = 2,
+};
+
+enum class NavBarOverflowMode : uint8_t {
+  Scrollable = 0,
+  MoreMenu = 1,
+};
+
+struct PersistedAlarmPref {
+  uint8_t hour = 7;
+  uint8_t minute = 0;
+  bool enabled = false;
+  uint8_t recurrence = 1;  // 0 = Daily, 1 = Weekdays, 2 = Weekends, 3 = Once
+};
+
+struct PersistedDevicePrefs {
+  bool defaults_seeded = false;
+  uint32_t prefs_seq = 0;
+  PrefMask dirty_mask{};
+  uint32_t custom_theme_rgb = 0x3898FFU;
+  PersistedAlarmPref alarms[static_cast<uint8_t>(kLimitAlarmsMax)] = {
+      {7, 0, false, 1},
+      {8, 30, false, 2},
+      {8, 0, false, 0},
+      {8, 0, false, 0},
+      {8, 0, false, 0},
+      {8, 0, false, 0},
+  };
+  uint8_t alarm_count = 2U;
+  uint8_t speaker_volume_pct = 60;
+  uint8_t wake_word_mode = kPrefDefaultWakeWordModeIdx;
+  uint8_t tap_to_wake = kPrefDefaultTapToWakeIdx;
+  uint8_t pickup_to_wake = kPrefDefaultPickupToWakeIdx;
+  uint8_t battery_screen_timeout = kPrefDefaultBatteryScreenTimeoutIdx;
+  uint8_t docked_idle_timeout = kPrefDefaultDockedIdleTimeoutIdx;
+  uint8_t battery_hibernate_timeout = kPrefDefaultBatteryHibernateTimeoutIdx;
+  uint8_t screensaver_mode = kPrefDefaultScreensaverModeIdx;
+  uint8_t screensaver_style = kPrefDefaultScreensaverStyleIdx;
+  uint8_t auto_brightness_mode = kPrefDefaultAutoBrightnessModeIdx;
+  uint8_t manual_brightness = static_cast<uint8_t>(kPrefDefaultManualBrightness);
+  uint8_t day_brightness = static_cast<uint8_t>(kPrefDefaultDayBrightness);
+  uint8_t night_brightness = static_cast<uint8_t>(kPrefDefaultNightBrightness);
+  uint8_t day_start_hour = static_cast<uint8_t>(kPrefDefaultDayStartHour);
+  uint8_t night_start_hour = static_cast<uint8_t>(kPrefDefaultNightStartHour);
+  uint8_t accent_color = kPrefDefaultAccentColorIdx;
+  uint8_t va_visual_profile = kPrefDefaultVaVisualProfileIdx;
+  uint8_t start_screen = kPrefDefaultStartScreenIdx;
+  uint8_t clock_face = kPrefDefaultClockFaceIdx;
+  uint8_t time_format = kPrefDefaultTimeFormatIdx;
+  bool weather_background = kPrefDefaultWeatherBackground;
+  bool home_sun = kPrefDefaultHomeSun;
+  bool home_moon = kPrefDefaultHomeMoon;
+  bool wake_greeting = kPrefDefaultWakeGreeting;
+  uint8_t album_art_style = kPrefDefaultAlbumArtStyleIdx;
+  uint8_t music_overlay_style = kPrefDefaultMusicOverlayStyleIdx;
+  uint8_t album_sort_order = kPrefDefaultAlbumSortOrderIdx;
+  uint8_t artist_album_sort_order = kPrefDefaultArtistAlbumSortOrderIdx;
+  uint8_t podcast_sort_order = kPrefDefaultPodcastSortOrderIdx;
+  uint8_t ww_sens_okay_nabu = kPrefDefaultWwSensOkayNabuIdx;
+  uint8_t ww_sens_hey_jarvis = kPrefDefaultWwSensHeyJarvisIdx;
+  uint8_t ww_sens_hey_mycroft = kPrefDefaultWwSensHeyMycroftIdx;
+  bool wake_screen_on_assist = kPrefDefaultWakeScreenOnAssist;
+  uint8_t alert_volume = static_cast<uint8_t>(kPrefDefaultAlertVolume);
+  uint8_t volume_step_size = static_cast<uint8_t>(kPrefDefaultVolumeStepSize);
+  bool game_sound_effects = kPrefDefaultGameSoundEffects;
+  bool ble_beacon_enabled = false;
+  uint8_t ble_beacon_mode = kPrefDefaultBleBeaconModeIdx;
+  bool home_screen_enabled = kPrefDefaultHomeScreenEnabled;
+  uint8_t return_to_home_timeout = kPrefDefaultReturnToHomeTimeoutIdx;
+  uint8_t home_clock_tap_action = kPrefDefaultHomeClockTapActionIdx;
+  bool show_utc_clock = kPrefDefaultShowUtcClock;
+  uint8_t home_date_tap_action = kPrefDefaultHomeDateTapActionIdx;
+  uint8_t calendar_lookahead_days = kPrefDefaultCalendarLookaheadDaysIdx;
+  uint8_t calendar_week_start = kPrefDefaultCalendarWeekStartIdx;
+  bool bedtime_active = kPrefDefaultBedtimeActive;
+  uint8_t bedtime_display = kPrefDefaultBedtimeDisplayIdx;
+  bool bedtime_schedule = kPrefDefaultBedtimeSchedule;
+  uint8_t bedtime_start_hour = static_cast<uint8_t>(kPrefDefaultBedtimeStartHour);
+  uint8_t bedtime_end_hour = static_cast<uint8_t>(kPrefDefaultBedtimeEndHour);
+  uint8_t bedtime_brightness = static_cast<uint8_t>(kPrefDefaultBedtimeBrightness);
+  uint8_t camera_default_view = kPrefDefaultCameraDefaultViewIdx;
+  uint8_t camera_carousel_interval = kPrefDefaultCameraCarouselIntervalIdx;
+  uint8_t camera_framing = kPrefDefaultCameraFramingIdx;
+  uint8_t camera_stream_mode = kPrefDefaultCameraStreamModeIdx;
+  uint8_t camera_doorbell_popup = kPrefDefaultCameraDoorbellPopupIdx;
+  bool screensaver_photo_clock = kPrefDefaultScreensaverPhotoClock;
+  bool weather_app_background = kPrefDefaultWeatherAppBackground;
+  bool do_not_disturb = kPrefDefaultDoNotDisturb;
+  uint8_t music_auto_open = kPrefDefaultMusicAutoOpenIdx;
+  uint8_t glass_style = kPrefDefaultGlassStyleIdx;
+  bool home_show_date = kPrefDefaultHomeShowDate;
+  bool home_show_time = kPrefDefaultHomeShowTime;
+  bool home_show_weather = kPrefDefaultHomeShowWeather;
+  uint8_t home_weather_tap_action = kPrefDefaultHomeWeatherTapActionIdx;
+  bool home_show_battery = kPrefDefaultHomeShowBattery;
+  uint8_t settings_access_policy = kPrefDefaultSettingsAccessPolicyIdx;
+  bool bedtime_mute_wake_word = kPrefDefaultBedtimeMuteWakeWord;
+  uint8_t notify_wake_policy = kPrefDefaultNotifyWakePolicyIdx;
+  bool dnd_allow_critical = kPrefDefaultDndAllowCritical;
+  uint8_t screensaver_brightness = static_cast<uint8_t>(kPrefDefaultScreensaverBrightness);
+  uint8_t wallpaper_scrim = kPrefDefaultWallpaperScrimIdx;
+  uint8_t calendar_default_tab = kPrefDefaultCalendarDefaultTabIdx;
+  uint8_t music_default_tab = kPrefDefaultMusicDefaultTabIdx;
+  uint8_t camera_hud_timeout = kPrefDefaultCameraHudTimeoutIdx;
+  bool show_clock_seconds = kPrefDefaultShowClockSeconds;
+  uint8_t ww_cutoff_okay_nabu = static_cast<uint8_t>(kPrefDefaultWwCutoffOkayNabu);
+  uint8_t ww_cutoff_hey_jarvis = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyJarvis);
+  uint8_t ww_cutoff_hey_mycroft = static_cast<uint8_t>(kPrefDefaultWwCutoffHeyMycroft);
+  uint8_t screensaver_clock_face = kPrefDefaultScreensaverClockFaceIdx;
+  bool clock_show_weather = kPrefDefaultClockShowWeather;
+  bool clock_show_alarm = kPrefDefaultClockShowAlarm;
+  uint8_t nav_bar_overflow = kPrefDefaultNavBarOverflowIdx;
+  uint8_t screensaver_camera_layout = kPrefDefaultScreensaverCameraLayoutIdx;
+  bool screensaver_camera_clock = kPrefDefaultScreensaverCameraClock;
+  char local_clock_label[static_cast<size_t>(kLimitClockLabelMaxBytes) + 1U]{};
+  char world_clocks_spec[kLimitWorldClocksSpecBufBytes]{};
+  char tools_items[80]{};
+  char games_items[64]{};
+
+  constexpr MusicAutoOpenMode music_auto_open_enum() const noexcept {
+    return static_cast<MusicAutoOpenMode>((music_auto_open < kPrefOptsMusicAutoOpen.size()) ? music_auto_open : kPrefDefaultMusicAutoOpenIdx);
+  }
+  constexpr SettingsAccessPolicy settings_access_policy_enum() const noexcept {
+    return static_cast<SettingsAccessPolicy>((settings_access_policy < kPrefOptsSettingsAccessPolicy.size()) ? settings_access_policy : kPrefDefaultSettingsAccessPolicyIdx);
+  }
+  constexpr NotifyWakePolicy notify_wake_policy_enum() const noexcept {
+    return static_cast<NotifyWakePolicy>((notify_wake_policy < kPrefOptsNotifyWakePolicy.size()) ? notify_wake_policy : kPrefDefaultNotifyWakePolicyIdx);
+  }
+  constexpr WallpaperScrim wallpaper_scrim_enum() const noexcept {
+    return static_cast<WallpaperScrim>((wallpaper_scrim < kPrefOptsWallpaperScrim.size()) ? wallpaper_scrim : kPrefDefaultWallpaperScrimIdx);
+  }
+  constexpr CalendarDefaultTab calendar_default_tab_enum() const noexcept {
+    return static_cast<CalendarDefaultTab>((calendar_default_tab < kPrefOptsCalendarDefaultTab.size()) ? calendar_default_tab : kPrefDefaultCalendarDefaultTabIdx);
+  }
+  constexpr MusicDefaultTab music_default_tab_enum() const noexcept {
+    return static_cast<MusicDefaultTab>((music_default_tab < kPrefOptsMusicDefaultTab.size()) ? music_default_tab : kPrefDefaultMusicDefaultTabIdx);
+  }
+  constexpr NavBarOverflowMode nav_bar_overflow_enum() const noexcept {
+    return static_cast<NavBarOverflowMode>((nav_bar_overflow < kPrefOptsNavBarOverflow.size()) ? nav_bar_overflow : kPrefDefaultNavBarOverflowIdx);
+  }
+  constexpr ScreensaverCameraLayout screensaver_camera_layout_enum() const noexcept {
+    return static_cast<ScreensaverCameraLayout>((screensaver_camera_layout < kPrefOptsScreensaverCameraLayout.size()) ? screensaver_camera_layout : kPrefDefaultScreensaverCameraLayoutIdx);
+  }
+  constexpr GlassStyle glass_style_enum() const noexcept {
+    return static_cast<GlassStyle>((glass_style < kPrefOptsGlassStyle.size()) ? glass_style : kPrefDefaultGlassStyleIdx);
+  }
+  constexpr WakeWordMode wake_word_mode_enum() const noexcept {
+    return static_cast<WakeWordMode>((wake_word_mode < kPrefOptsWakeWordMode.size()) ? wake_word_mode : kPrefDefaultWakeWordModeIdx);
+  }
+  constexpr ScreensaverStyle screensaver_style_enum() const noexcept {
+    return static_cast<ScreensaverStyle>((screensaver_style < kPrefOptsScreensaverStyle.size()) ? screensaver_style : kPrefDefaultScreensaverStyleIdx);
+  }
+  constexpr AutoBrightnessMode auto_brightness_enum() const noexcept {
+    return static_cast<AutoBrightnessMode>((auto_brightness_mode < kPrefOptsAutoBrightnessMode.size()) ? auto_brightness_mode : kPrefDefaultAutoBrightnessModeIdx);
+  }
+  constexpr VaVisualStyle va_style() const noexcept {
+    return static_cast<VaVisualStyle>((va_visual_profile < kPrefOptsVaVisualProfile.size()) ? va_visual_profile : kPrefDefaultVaVisualProfileIdx);
+  }
+  constexpr uint32_t camera_hud_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[4] = {3000U, 6000U, 10000U, 0U};
+    return kMs[(camera_hud_timeout < kPrefOptsCameraHudTimeout.size()) ? camera_hud_timeout : kPrefDefaultCameraHudTimeoutIdx];
+  }
+  constexpr uint32_t battery_screen_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[6] = {10000U, 15000U, 30000U, 60000U, 120000U, 0U};
+    return kMs[(battery_screen_timeout < kPrefOptsBatteryScreenTimeout.size()) ? battery_screen_timeout : kPrefDefaultBatteryScreenTimeoutIdx];
+  }
+  constexpr uint32_t docked_idle_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[7] = {10000U, 15000U, 30000U, 60000U, 120000U, 300000U, 0U};
+    return kMs[(docked_idle_timeout < kPrefOptsDockedIdleTimeout.size()) ? docked_idle_timeout : kPrefDefaultDockedIdleTimeoutIdx];
+  }
+  constexpr uint32_t battery_hibernate_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[5] = {300000U, 600000U, 900000U, 1800000U, 0U};
+    return kMs[(battery_hibernate_timeout < kPrefOptsBatteryHibernateTimeout.size()) ? battery_hibernate_timeout : kPrefDefaultBatteryHibernateTimeoutIdx];
+  }
+  constexpr uint32_t return_to_home_ms() const noexcept {
+    constexpr uint32_t kMs[7] = {15000U, 30000U, 60000U, 120000U, 300000U, 600000U, 0U};
+    return kMs[(return_to_home_timeout < kPrefOptsReturnToHomeTimeout.size()) ? return_to_home_timeout : kPrefDefaultReturnToHomeTimeoutIdx];
+  }
+  constexpr uint32_t camera_carousel_interval_ms() const noexcept {
+    constexpr uint32_t kMs[4] = {10000U, 15000U, 30000U, 60000U};
+    return kMs[(camera_carousel_interval < kPrefOptsCameraCarouselInterval.size()) ? camera_carousel_interval : kPrefDefaultCameraCarouselIntervalIdx];
+  }
+  constexpr uint8_t manual_brightness_pct() const noexcept {
+    return (manual_brightness >= static_cast<uint8_t>(kPrefMinManualBrightness) && manual_brightness <= static_cast<uint8_t>(kPrefMaxManualBrightness))
+               ? manual_brightness
+               : static_cast<uint8_t>(kPrefDefaultManualBrightness);
+  }
+  constexpr uint8_t day_brightness_pct() const noexcept {
+    return (day_brightness >= static_cast<uint8_t>(kPrefMinDayBrightness) && day_brightness <= static_cast<uint8_t>(kPrefMaxDayBrightness))
+               ? day_brightness
+               : static_cast<uint8_t>(kPrefDefaultDayBrightness);
+  }
+  constexpr uint8_t night_brightness_pct() const noexcept {
+    return (night_brightness >= static_cast<uint8_t>(kPrefMinNightBrightness) && night_brightness <= static_cast<uint8_t>(kPrefMaxNightBrightness))
+               ? night_brightness
+               : static_cast<uint8_t>(kPrefDefaultNightBrightness);
+  }
+  constexpr uint8_t bedtime_brightness_pct() const noexcept {
+    return (bedtime_brightness >= static_cast<uint8_t>(kPrefMinBedtimeBrightness) && bedtime_brightness <= static_cast<uint8_t>(kPrefMaxBedtimeBrightness))
+               ? bedtime_brightness
+               : static_cast<uint8_t>(kPrefDefaultBedtimeBrightness);
+  }
+  constexpr uint8_t screensaver_brightness_pct() const noexcept {
+    return (screensaver_brightness == 0U) ? 0U : ((screensaver_brightness <= 100U) ? screensaver_brightness : 100U);
+  }
+  constexpr bool is_24h() const noexcept { return time_format == 1U; }
+  constexpr uint8_t calendar_lookahead_days_val() const noexcept {
+    constexpr uint8_t kDays[4] = {7U, 14U, 30U, 60U};
+    return kDays[(calendar_lookahead_days < kPrefOptsCalendarLookaheadDays.size())
+                     ? calendar_lookahead_days
+                     : kPrefDefaultCalendarLookaheadDaysIdx];
+  }
+};
+
+struct DevicePrefsState {
+  uint32_t epoch = 0;
+  uint32_t rev = 0;
+  uint32_t last_effects = 0;
+  uint8_t weather_sim_condition = kPrefDefaultWeatherSimConditionIdx;
+  bool loaded = false;
+  bool nvs_save_pending = false;
+  uint32_t nvs_dirty_since_ms = 0;
+  uint32_t local_edit_seq = 0;
+  std::array<uint32_t, static_cast<size_t>(PrefKey::COUNT)> key_edit_seq{};
+};
+
+extern constinit DevicePrefsState g_device_prefs_state;
+extern constinit PersistedDevicePrefs g_persisted_prefs;
+
+inline DevicePrefsState &device_prefs_state() noexcept { return g_device_prefs_state; }
+inline PersistedDevicePrefs &persisted_prefs() noexcept { return g_persisted_prefs; }
+
+inline constexpr uint8_t kStartScreenTimeAppIdx =
+    static_cast<uint8_t>(find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "time_app"));
+static_assert(kStartScreenTimeAppIdx == 2U, "Start screen time_app option index mismatch");
+
+template <size_t N>
+inline constexpr const char *pref_opt_cstr(const std::array<std::string_view, N> &opts,
+                                           size_t idx, size_t fallback = 0U) noexcept {
+  const std::string_view sv = pref_option_at_clamped(std::span<const std::string_view>{opts}, idx, fallback);
+  return sv.empty() ? "" : sv.data();
+}
+
+inline const char *pref_wake_word_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWakeWordMode, p.wake_word_mode, kPrefDefaultWakeWordModeIdx); }
+inline const char *pref_tap_to_wake_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsTapToWake, p.tap_to_wake, kPrefDefaultTapToWakeIdx); }
+inline const char *pref_pickup_to_wake_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsPickupToWake, p.pickup_to_wake, kPrefDefaultPickupToWakeIdx); }
+inline const char *pref_battery_screen_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBatteryScreenTimeout, p.battery_screen_timeout, kPrefDefaultBatteryScreenTimeoutIdx); }
+inline const char *pref_docked_idle_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsDockedIdleTimeout, p.docked_idle_timeout, kPrefDefaultDockedIdleTimeoutIdx); }
+inline const char *pref_battery_hibernate_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBatteryHibernateTimeout, p.battery_hibernate_timeout, kPrefDefaultBatteryHibernateTimeoutIdx); }
+inline const char *pref_screensaver_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverMode, p.screensaver_mode, kPrefDefaultScreensaverModeIdx); }
+inline const char *pref_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverStyle, p.screensaver_style, kPrefDefaultScreensaverStyleIdx); }
+inline const char *pref_auto_brightness_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAutoBrightnessMode, p.auto_brightness_mode, kPrefDefaultAutoBrightnessModeIdx); }
+inline const char *pref_accent_color_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAccentColor, p.accent_color, kPrefDefaultAccentColorIdx); }
+inline const char *pref_va_visual_profile_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsVaVisualProfile, p.va_visual_profile, kPrefDefaultVaVisualProfileIdx); }
+inline const char *pref_start_screen_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsStartScreen, p.start_screen, kPrefDefaultStartScreenIdx); }
+inline const char *pref_clock_face_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsClockFace, p.clock_face, kPrefDefaultClockFaceIdx); }
+inline const char *pref_time_format_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsTimeFormat, p.time_format, kPrefDefaultTimeFormatIdx); }
+inline const char *pref_album_art_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAlbumArtStyle, p.album_art_style, kPrefDefaultAlbumArtStyleIdx); }
+inline const char *pref_music_overlay_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicOverlayStyle, p.music_overlay_style, kPrefDefaultMusicOverlayStyleIdx); }
+inline const char *pref_album_sort_order_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAlbumSortOrder, p.album_sort_order, kPrefDefaultAlbumSortOrderIdx); }
+inline const char *pref_artist_album_sort_order_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsArtistAlbumSortOrder, p.artist_album_sort_order, kPrefDefaultArtistAlbumSortOrderIdx); }
+inline const char *pref_podcast_sort_order_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsPodcastSortOrder, p.podcast_sort_order, kPrefDefaultPodcastSortOrderIdx); }
+inline const char *pref_ww_sens_okay_nabu_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWwSensOkayNabu, p.ww_sens_okay_nabu, kPrefDefaultWwSensOkayNabuIdx); }
+inline const char *pref_ww_sens_hey_jarvis_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWwSensHeyJarvis, p.ww_sens_hey_jarvis, kPrefDefaultWwSensHeyJarvisIdx); }
+inline const char *pref_ww_sens_hey_mycroft_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWwSensHeyMycroft, p.ww_sens_hey_mycroft, kPrefDefaultWwSensHeyMycroftIdx); }
+inline const char *pref_ble_beacon_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBleBeaconMode, p.ble_beacon_mode, kPrefDefaultBleBeaconModeIdx); }
+inline const char *pref_return_to_home_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsReturnToHomeTimeout, p.return_to_home_timeout, kPrefDefaultReturnToHomeTimeoutIdx); }
+inline const char *pref_home_clock_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeClockTapAction, p.home_clock_tap_action, kPrefDefaultHomeClockTapActionIdx); }
+inline const char *pref_home_date_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeDateTapAction, p.home_date_tap_action, kPrefDefaultHomeDateTapActionIdx); }
+inline const char *pref_calendar_lookahead_days_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarLookaheadDays, p.calendar_lookahead_days, kPrefDefaultCalendarLookaheadDaysIdx); }
+inline const char *pref_calendar_week_start_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarWeekStart, p.calendar_week_start, kPrefDefaultCalendarWeekStartIdx); }
+inline const char *pref_bedtime_display_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBedtimeDisplay, p.bedtime_display, kPrefDefaultBedtimeDisplayIdx); }
+inline const char *pref_camera_default_view_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraDefaultView, p.camera_default_view, kPrefDefaultCameraDefaultViewIdx); }
+inline const char *pref_camera_carousel_interval_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraCarouselInterval, p.camera_carousel_interval, kPrefDefaultCameraCarouselIntervalIdx); }
+inline const char *pref_camera_framing_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraFraming, p.camera_framing, kPrefDefaultCameraFramingIdx); }
+inline const char *pref_camera_stream_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraStreamMode, p.camera_stream_mode, kPrefDefaultCameraStreamModeIdx); }
+inline const char *pref_camera_doorbell_popup_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraDoorbellPopup, p.camera_doorbell_popup, kPrefDefaultCameraDoorbellPopupIdx); }
+inline const char *pref_music_auto_open_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicAutoOpen, p.music_auto_open, kPrefDefaultMusicAutoOpenIdx); }
+inline const char *pref_glass_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsGlassStyle, p.glass_style, kPrefDefaultGlassStyleIdx); }
+inline const char *pref_home_weather_tap_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsHomeWeatherTapAction, p.home_weather_tap_action, kPrefDefaultHomeWeatherTapActionIdx); }
+inline const char *pref_settings_access_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsSettingsAccessPolicy, p.settings_access_policy, kPrefDefaultSettingsAccessPolicyIdx); }
+inline const char *pref_notify_wake_policy_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNotifyWakePolicy, p.notify_wake_policy, kPrefDefaultNotifyWakePolicyIdx); }
+inline const char *pref_wallpaper_scrim_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsWallpaperScrim, p.wallpaper_scrim, kPrefDefaultWallpaperScrimIdx); }
+inline const char *pref_calendar_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCalendarDefaultTab, p.calendar_default_tab, kPrefDefaultCalendarDefaultTabIdx); }
+inline const char *pref_music_default_tab_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsMusicDefaultTab, p.music_default_tab, kPrefDefaultMusicDefaultTabIdx); }
+inline const char *pref_camera_hud_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsCameraHudTimeout, p.camera_hud_timeout, kPrefDefaultCameraHudTimeoutIdx); }
+inline const char *pref_screensaver_clock_face_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverClockFace, p.screensaver_clock_face, kPrefDefaultScreensaverClockFaceIdx); }
+inline const char *pref_nav_bar_overflow_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsNavBarOverflow, p.nav_bar_overflow, kPrefDefaultNavBarOverflowIdx); }
+inline const char *pref_screensaver_camera_layout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverCameraLayout, p.screensaver_camera_layout, kPrefDefaultScreensaverCameraLayoutIdx); }
+inline const char *pref_ww_sens_cstr(uint8_t idx) { return pref_opt_cstr(kPrefOptsWwSensOkayNabu, idx, kPrefDefaultWwSensOkayNabuIdx); }
+inline const char *pref_weather_sim_cstr(const DevicePrefsState &st = device_prefs_state()) { return pref_opt_cstr(kPrefOptsWeatherSimCondition, st.weather_sim_condition, kPrefDefaultWeatherSimConditionIdx); }
+
+std::string normalize_tools_items_csv(std::string_view sv);
+std::string normalize_games_items_csv(std::string_view sv);
 
 enum class NvsPrefTag : uint16_t {
   NONE = 0U,

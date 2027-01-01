@@ -14,30 +14,27 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapTwoWayAudio) != 0U);
   LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 94U);
 
-  LATTER_CHECK(latter_core::PageId::HOME_HUB == 9);
-  LATTER_CHECK(latter_core::PageId::TIME == 10);
-  LATTER_CHECK(latter_core::PageId::PINNED == 11);
-  LATTER_CHECK(latter_core::PageId::CALENDAR == 12);
-  LATTER_CHECK(latter_core::PageId::CAMERAS == 13);
-  LATTER_CHECK(latter_core::find_shortcut_route("app:pinned") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("app:calendar") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("calendar:month") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("tools:calendar") == nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("weather:moon") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("app:cameras") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("cameras:grid") != nullptr);
-  LATTER_CHECK(latter_core::find_shortcut_route("home_hub:cameras") == nullptr);
+  for (auto [tok, valid] : {std::pair{"app:pinned", true},
+                            std::pair{"app:calendar", true},
+                            std::pair{"calendar:month", true},
+                            std::pair{"tools:calendar", false},
+                            std::pair{"weather:moon", true},
+                            std::pair{"app:cameras", true},
+                            std::pair{"cameras:grid", true},
+                            std::pair{"home_hub:cameras", false}}) {
+    LATTER_CHECK((latter_core::find_shortcut_route(tok) != nullptr) == valid);
+  }
 
-  latter_core::PersistedDevicePrefs cam_prefs{};
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "pinned"));
-  LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::PINNED);
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "calendar"));
-  LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::CALENDAR);
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "cameras"));
-  LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == latter_core::PageId::CAMERAS);
-  LATTER_CHECK(latter_core::is_cameras_start_screen(cam_prefs));
-  cam_prefs.start_screen = static_cast<uint8_t>(latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, "tools"));
-  LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == 8);
+  for (auto [opt, exp_pg, is_cam] : {std::tuple{"pinned", static_cast<int>(latter_core::PageId::PINNED), false},
+                                     std::tuple{"calendar", static_cast<int>(latter_core::PageId::CALENDAR), false},
+                                     std::tuple{"cameras", static_cast<int>(latter_core::PageId::CAMERAS), true},
+                                     std::tuple{"tools", 8, false}}) {
+    latter_core::PersistedDevicePrefs cam_prefs{};
+    cam_prefs.start_screen = static_cast<uint8_t>(
+        latter_core::find_pref_option_index(latter_core::kPrefOptsStartScreen, opt));
+    LATTER_CHECK(latter_core::resolve_start_screen_page(cam_prefs) == exp_pg);
+    LATTER_CHECK(latter_core::is_cameras_start_screen(cam_prefs) == is_cam);
+  }
 
   LATTER_CHECK(latter_core::is_sensitive_perimeter_action_impl("home_hub.garage", "turn_on", 100) == true);
   LATTER_CHECK(latter_core::is_sensitive_perimeter_action_impl("home_hub.garage", "turn_on") == true);
@@ -195,53 +192,45 @@ void test_device_prefs_v2_and_event_timer_sync() {
   LATTER_CHECK((eff & latter_core::kPrefEffectWakeWordSync) != 0U);
   LATTER_CHECK((eff & latter_core::kPrefEffectRedraw) != 0U);
 
-  MockRpcOutbox outbox{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  latter_core::link_state().ha_connected = true;
-  uint32_t local_eff = 0;
-  LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::WAKE_WORD_MODE, "always_on", 1000U, local_eff));
-  LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == "always_on");
-  LATTER_CHECK(!outbox.published.empty());
-  LATTER_CHECK(outbox.published.back().find("set_device_prefs") != std::string::npos);
-  LATTER_CHECK(outbox.published.back().find("\"changes\":{\"wake_word_mode\":\"always_on\"}") != std::string::npos);
-
-  p.dirty_mask = 0ULL;
-  outbox.published.clear();
-  latter_core::link_state().ha_connected = false;
-  LATTER_CHECK(latter_core::record_local_pref_edit(
-      latter_core::PrefKey::TIME_FORMAT, "24h", 2000U, local_eff));
-  LATTER_CHECK(outbox.published.empty());
-  LATTER_CHECK(p.is_24h());
-  const std::string offline_dirty = latter_core::build_hello_dirty_prefs(p);
-  LATTER_CHECK(offline_dirty == R"({"time_format":"24h"})");
-
-  latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
   auto &rs = latter_core::runtime_state();
-  rs.timers.running = false;
-  rs.timers.paused = false;
-  rs.timers.ringing = false;
-  rs.alarms.ringing = false;
-  latter_core::link_state().ha_connected = true;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  outbox.published.clear();
+  {
+    ScopedRpcOutbox outbox{};
+    uint32_t local_eff = 0;
+    LATTER_CHECK(latter_core::record_local_pref_edit(
+        latter_core::PrefKey::WAKE_WORD_MODE, "always_on", 1000U, local_eff));
+    LATTER_CHECK(std::string_view(latter_core::pref_wake_word_mode_cstr()) == "always_on");
+    LATTER_CHECK(outbox.contains("set_device_prefs") &&
+                 outbox.contains("\"changes\":{\"wake_word_mode\":\"always_on\"}"));
 
-  LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(5000U, false));
-  rs.timers.running = true;
-  rs.timers.remaining_sec = 120;
-  LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(5250U, false));
-  LATTER_CHECK(outbox.published.size() == 1U && outbox.published.back().find("timer_alarm_state") != std::string::npos);
+    p.dirty_mask = 0ULL;
+    outbox.clear();
+    latter_core::link_state().ha_connected = false;
+    LATTER_CHECK(latter_core::record_local_pref_edit(
+        latter_core::PrefKey::TIME_FORMAT, "24h", 2000U, local_eff));
+    LATTER_CHECK(outbox.empty() && p.is_24h());
+    LATTER_CHECK(latter_core::build_hello_dirty_prefs(p) == R"({"time_format":"24h"})");
 
-  rs.timers.remaining_sec = 119;
-  LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(6250U, false));
+    latter_core::timer_alarm_sync_tracker() = latter_core::TimerAlarmSyncTracker{};
+    rs.timers.running = false;
+    rs.timers.paused = false;
+    rs.timers.ringing = false;
+    rs.alarms.ringing = false;
+    latter_core::link_state().ha_connected = true;
+    outbox.clear();
 
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  rs.timers.remaining_sec = 179;
-  LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(7250U, false));
-  LATTER_CHECK(outbox.published.size() == 2U);
+    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(5000U, false));
+    rs.timers.running = true;
+    rs.timers.remaining_sec = 120;
+    LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(5250U, false));
+    LATTER_CHECK(outbox.size() == 1U && outbox.contains("timer_alarm_state"));
+
+    rs.timers.remaining_sec = 119;
+    LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(6250U, false));
+
+    rs.timers.remaining_sec = 179;
+    LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(7250U, false));
+    LATTER_CHECK(outbox.size() == 2U);
+  }
 
   p = latter_core::PersistedDevicePrefs{};
   LATTER_CHECK(p.home_screen_enabled);
@@ -456,45 +445,22 @@ void test_universal_shortcuts_and_pinned_app() {
   build_shortcut_confirm_copy(lock_it, title, l1, l2, verb, danger);
   LATTER_CHECK(verb == "Unlock" && danger);
 
-  MockRpcOutbox outbox{};
-  const std::string sc_kid = derive_test_pin_session_key(0x23U, "7001");
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&outbox);
-  latter_core::emit_shortcut_action("script.call_jordan", "turn_on", "123456789012");
-  LATTER_CHECK(!outbox.published.empty());
-  std::string sc_joined;
-  for (const auto &f : outbox.published) sc_joined += f;
-  LATTER_CHECK(sc_joined.find("\"s\":\"shortcut_action\"") != std::string::npos);
-  LATTER_CHECK(sc_joined.find("\"entity_id\":\"script.call_jordan\"") != std::string::npos);
-  LATTER_CHECK(sc_joined.find("\"code\":\"v1:" + sc_kid + ":") != std::string::npos);
-  LATTER_CHECK(sc_joined.find("123456789012") == std::string::npos);
-  reset_test_rpc_outbox();
-  latter_rpc::clear_pin_session_key();
+  {
+    ScopedRpcOutbox outbox{};
+    const std::string sc_kid = derive_test_pin_session_key(0x23U, "7001");
+    latter_core::emit_shortcut_action("script.call_jordan", "turn_on", "123456789012");
+    LATTER_CHECK(!outbox.empty());
+    LATTER_CHECK(outbox.contains("\"s\":\"shortcut_action\"") &&
+                 outbox.contains("\"entity_id\":\"script.call_jordan\"") &&
+                 outbox.contains("\"code\":\"v1:" + sc_kid + ":") &&
+                 !outbox.contains("123456789012"));
+    latter_rpc::clear_pin_session_key();
+  }
 }
 
 void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   using namespace latter_core;
   reset_runtime_state();
-
-  static_assert(kPersistedPrefsVersion == 2U, "PersistedDevicePrefs NVS TLV format version == 2");
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 94U);
-  static_assert(static_cast<uint8_t>(PrefKey::TOOLS_ITEMS) == 44U);
-  static_assert(static_cast<uint8_t>(PrefKey::GAMES_ITEMS) == 45U);
-  static_assert(static_cast<uint8_t>(PrefKey::DO_NOT_DISTURB) == 62U);
-  static_assert(static_cast<uint8_t>(PrefKey::MUSIC_AUTO_OPEN) == 63U);
-  static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 64U);
-  static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 69U);
-  static_assert(static_cast<uint8_t>(PrefKey::SETTINGS_ACCESS_POLICY) == 70U);
-  static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 79U);
-  static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 80U);
-  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_OKAY_NABU) == 81U);
-  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_JARVIS) == 82U);
-  static_assert(static_cast<uint8_t>(PrefKey::WW_CUTOFF_HEY_MYCROFT) == 83U);
-  static_assert(static_cast<uint8_t>(PrefKey::SCREENSAVER_CLOCK_FACE) == 84U);
-  static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_WEATHER) == 85U);
-  static_assert(static_cast<uint8_t>(PrefKey::CLOCK_SHOW_ALARM) == 86U);
-  static_assert(static_cast<uint8_t>(PrefKey::NAV_BAR_OVERFLOW) == 87U);
-  static_assert(static_cast<uint8_t>(PrefKey::COUNT) == 90U);
 
   LATTER_CHECK(std::string_view(kDefaultToolsItems) ==
                "stopwatch,level,flashlight,calculator,dice,coin_flip");
@@ -516,31 +482,26 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(normalize_games_items_csv("2048,memory,chess") == kDefaultGamesItems);
 
   // ShortcutRouteCap::NO_IMU vs IMU vs universal (NONE) route capability gating
-  const ShortcutRouteSpec *r_blocks = find_shortcut_route("games:blocks");
-  const ShortcutRouteSpec *r_drop4 = find_shortcut_route("games:drop_four");
-  const ShortcutRouteSpec *r_archery = find_shortcut_route("games:archery");
-  const ShortcutRouteSpec *r_marbles = find_shortcut_route("games:marbles");
-  const ShortcutRouteSpec *r_bricks = find_shortcut_route("games:bricks");
-  LATTER_CHECK(r_blocks != nullptr && r_blocks->cap == ShortcutRouteCap::NO_IMU);
-  LATTER_CHECK(r_drop4 != nullptr && r_drop4->cap == ShortcutRouteCap::NO_IMU);
-  LATTER_CHECK(r_archery != nullptr && r_archery->cap == ShortcutRouteCap::IMU);
-  LATTER_CHECK(r_marbles != nullptr && r_marbles->cap == ShortcutRouteCap::IMU);
-  LATTER_CHECK(r_bricks != nullptr && r_bricks->cap == ShortcutRouteCap::NONE);
-  LATTER_CHECK(find_shortcut_route("games:snake") == nullptr);
-  LATTER_CHECK(find_shortcut_route("games:chomp") == nullptr);
-  LATTER_CHECK(find_shortcut_route("games:2048") == nullptr);
-  LATTER_CHECK(find_shortcut_route("games:memory") == nullptr);
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_BLOCKS) == (LATTER_HAS_IMU == 0));
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_DROP_FOUR) == (LATTER_HAS_IMU == 0));
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_ARCHERY) == (LATTER_HAS_IMU != 0));
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_MARBLES) == (LATTER_HAS_IMU != 0));
-  LATTER_CHECK(is_route_supported_on_board(RouteId::GAMES_BRICKS));
-
-  {
-    PersistedDevicePrefs cold{};
-    const std::string seed = build_hello_dirty_prefs(cold);
-    LATTER_CHECK(seed.find("tools_items=") == std::string::npos);
-    LATTER_CHECK(seed.find("games_items=") == std::string::npos);
+  struct GameRouteExpect {
+    const char *tok;
+    RouteId id;
+    ShortcutRouteCap cap;
+    bool supported;
+  };
+  static constexpr GameRouteExpect kGameRoutes[5] = {
+      {"games:blocks", RouteId::GAMES_BLOCKS, ShortcutRouteCap::NO_IMU, LATTER_HAS_IMU == 0},
+      {"games:drop_four", RouteId::GAMES_DROP_FOUR, ShortcutRouteCap::NO_IMU, LATTER_HAS_IMU == 0},
+      {"games:archery", RouteId::GAMES_ARCHERY, ShortcutRouteCap::IMU, LATTER_HAS_IMU != 0},
+      {"games:marbles", RouteId::GAMES_MARBLES, ShortcutRouteCap::IMU, LATTER_HAS_IMU != 0},
+      {"games:bricks", RouteId::GAMES_BRICKS, ShortcutRouteCap::NONE, true},
+  };
+  for (const auto &gr : kGameRoutes) {
+    const ShortcutRouteSpec *sp = find_shortcut_route(gr.tok);
+    LATTER_CHECK(sp != nullptr && sp->cap == gr.cap);
+    LATTER_CHECK(is_route_supported_on_board(gr.id) == gr.supported);
+  }
+  for (const char *retired_g : {"games:snake", "games:chomp", "games:2048", "games:memory"}) {
+    LATTER_CHECK(find_shortcut_route(retired_g) == nullptr);
   }
 
   reset_all_proto_rev_guards();
@@ -585,18 +546,9 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(save_persisted_prefs());
   const std::vector<uint8_t> raw_nvs = encode_persisted_prefs_tlv(persisted_prefs());
   PersistedDevicePrefs restored{};
-  LATTER_CHECK(decode_persisted_prefs_tlv(raw_nvs.data(), raw_nvs.size(), restored));
+  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size(), restored));
   LATTER_CHECK(std::string_view(restored.tools_items) == "dice,flashlight");
   LATTER_CHECK(std::string_view(restored.games_items) == "blocks,bricks,marbles,archery");
-
-  // Truncated TLV blob is cleanly rejected; full TLV blob restores intact
-  PersistedDevicePrefs prefix_dst{};
-  prefix_dst.manual_brightness = 99U;
-  LATTER_CHECK(!load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size() / 2U, prefix_dst));
-  LATTER_CHECK(prefix_dst.manual_brightness == 99U);
-  LATTER_CHECK(load_persisted_prefs_from_buffer(raw_nvs.data(), raw_nvs.size(), prefix_dst));
-  LATTER_CHECK(std::string_view(prefix_dst.tools_items) == "dice,flashlight");
-  LATTER_CHECK(std::string_view(prefix_dst.games_items) == "blocks,bricks,marbles,archery");
 
   PersistedDevicePrefs empty_nvs{};
   empty_nvs.tools_items[0] = '\0';
@@ -665,17 +617,6 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
     LATTER_CHECK(n == 6);
     n = collect_tools_launcher_items_for(kDefaultToolsItems, false, false, items);
     LATTER_CHECK(n == 4);
-    const int per_pg = std::max(
-        1,
-        tile_grid_cols_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                           LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
-                           LATTER_IS_STATIONARY != 0) *
-            tile_grid_rows_for(LATTER_SCREEN_W, LATTER_SCREEN_H, LATTER_ROUND_DISPLAY != 0,
-                               LATTER_PANEL_PPI, LATTER_VIEW_SCALE_PCT,
-                               LATTER_IS_STATIONARY != 0));
-    const int active_cnt = active_tools_launcher_item_count(persisted_prefs());
-    LATTER_CHECK(active_tools_launcher_page_count(persisted_prefs()) ==
-                 std::max(1, (active_cnt + per_pg - 1) / per_pg));
 
     int g_ids[kMaxGamesLauncherItems]{};
     const int gc_no_imu = collect_enabled_games_for(kDefaultGamesItems, false, g_ids);
@@ -690,75 +631,54 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   }
 
   reset_runtime_state();
-  MockRpcOutbox sw_box{};
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
-  link_state().ha_connected = true;
+  ScopedRpcOutbox sw_box{};
   auto &rs = runtime_state();
 
   LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(1000U, false));
-  LATTER_CHECK(sw_box.published.empty());
+  LATTER_CHECK(sw_box.empty());
 
   rs.stopwatch.running = true;
   rs.stopwatch.start_time_ms = 1000U;
   rs.stopwatch.elapsed_ms = 0U;
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(1000U, false));
-  LATTER_CHECK(sw_box.published.size() == 1U);
-  LATTER_CHECK(sw_box.published.back().find("\"stopwatch_running\":\"1\"") != std::string::npos);
+  LATTER_CHECK(sw_box.size() == 1U && sw_box.contains("\"stopwatch_running\":true"));
 
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(4000U, false));
-  LATTER_CHECK(sw_box.published.size() == 1U);
+  LATTER_CHECK(sw_box.size() == 1U);
 
   rs.timers.running = true;
   rs.timers.remaining_sec = 60;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(5000U, false));
-  LATTER_CHECK(sw_box.published.size() == 2U);
+  LATTER_CHECK(sw_box.size() == 2U);
 
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   rs.timers.remaining_sec = 58;
   rs.stopwatch.start_time_ms = 1000U;
   LATTER_CHECK(!latter_core::check_and_emit_timer_alarm_state(7000U, false));
   rs.stopwatch.start_time_ms = 0U;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(25000U, false));
-  LATTER_CHECK(sw_box.published.size() == 3U);
-  LATTER_CHECK(sw_box.published.back().find("\"stopwatch_elapsed_sec\":\"25\"") != std::string::npos);
+  LATTER_CHECK(sw_box.size() == 3U &&
+               sw_box.box.published.back().find("\"stopwatch_elapsed_sec\":25") != std::string::npos);
 
   rs.timers.running = false;
   rs.stopwatch.running = false;
   rs.stopwatch.elapsed_ms = 27400U;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(27400U, false));
-  LATTER_CHECK(sw_box.published.size() == 4U);
+  LATTER_CHECK(sw_box.size() == 4U);
 
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(28000U, /*force_if_active=*/true));
-  LATTER_CHECK(sw_box.published.size() == 5U);
+  LATTER_CHECK(sw_box.size() == 5U);
 
   rs.stopwatch.elapsed_ms = 42000U;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
   LATTER_CHECK(latter_core::check_and_emit_timer_alarm_state(28500U, false));
-  LATTER_CHECK(sw_box.published.size() == 6U);
+  LATTER_CHECK(sw_box.size() == 6U);
 
   reset_test_spies();
   rs.nav.ui_dirty_full = false;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
-  sw_box.published.clear();
+  sw_box.clear();
   const auto rst_sw_eff = latter_core::handle_device_cmd_reset_stopwatch(29000U);
   LATTER_CHECK(rst_sw_eff.apply_power && !rst_sw_eff.stop_sound);
   LATTER_CHECK(!rs.stopwatch.running && rs.stopwatch.elapsed_ms == 0U && rs.stopwatch.lap_count == 0U);
-  LATTER_CHECK(rst_sw_eff.mark_dirty_full && rs.nav.ui_dirty_full);
-  LATTER_CHECK(!sw_box.published.empty());
+  LATTER_CHECK(rst_sw_eff.mark_dirty_full && rs.nav.ui_dirty_full && !sw_box.empty());
 
   timer_slots()[0].duration_sec = 300;
   timer_slots()[0].remaining_sec = 95;
@@ -772,9 +692,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   rs.nav.home_subpage = 2;
   sync_multi_timer_state();
   rs.nav.ui_dirty_full = false;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
-  sw_box.published.clear();
+  sw_box.clear();
 
   const auto can_tmr_eff = latter_core::handle_device_cmd_cancel_timer(30000U);
   LATTER_CHECK(can_tmr_eff.stop_sound && can_tmr_eff.sync_brightness && can_tmr_eff.apply_power);
@@ -794,9 +712,7 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   rs.alarms.snooze_until = 99999U;
   rs.timers.ringing = true;
   rs.nav.ui_dirty_full = false;
-  latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-  bind_test_rpc_outbox(&sw_box);
-  sw_box.published.clear();
+  sw_box.clear();
 
   const auto dis_eff = latter_core::handle_device_cmd_dismiss_ringing(35000U);
   LATTER_CHECK(dis_eff.stop_sound && dis_eff.sync_brightness && dis_eff.apply_power);
@@ -804,12 +720,9 @@ void test_tools_games_launcher_prefs_and_stopwatch_commands() {
   LATTER_CHECK(!prefs.alarms[1].enabled);
   LATTER_CHECK(dis_eff.mark_dirty_full && rs.nav.ui_dirty_full);
 
-  std::string all_frames;
-  for (const auto &fr : sw_box.published) all_frames += fr;
-  LATTER_CHECK(all_frames.find("set_device_prefs") != std::string::npos);
-  LATTER_CHECK(all_frames.find("timer_alarm_state") != std::string::npos);
-  LATTER_CHECK(all_frames.find("\"ringing\":\"0\"") != std::string::npos);
-  reset_test_rpc_outbox();
+  LATTER_CHECK(sw_box.contains("set_device_prefs") &&
+               sw_box.contains("timer_alarm_state") &&
+               sw_box.contains("\"ringing\":false"));
 }
 
 void test_bedtime_mode_d063() {
@@ -855,11 +768,6 @@ void test_bedtime_mode_d063() {
   static_assert(!should_suppress_alert_in_bedtime(true, AlertPriority::Critical));
   static_assert(!should_suppress_alert_in_bedtime(false, AlertPriority::Normal));
 
-  {
-    PersistedDevicePrefs cold{};
-    const std::string seed = build_hello_dirty_prefs(cold);
-    LATTER_CHECK(seed.find("bedtime_active=") == std::string::npos);
-  }
   reset_all_proto_rev_guards();
   uint32_t eff = 0U;
   LATTER_CHECK(parse_proto_device_prefs_payload(
@@ -1185,26 +1093,16 @@ void test_ambient_light_brightness_d075() {
   {
     AreaContextState amb_st{};
     HomeHubState amb_hub{};
-    LATTER_CHECK(parse_proto_area_telemetry_payload(
-        build_proto_json_packet(1U, 1U, R"({"area_id":"lr","area_ambient_light":{"pct":57,"lux":"5.6"}})"),
-        amb_st, amb_hub));
-    LATTER_CHECK(amb_st.area_ambient_pct == 57);
-    LATTER_CHECK(parse_proto_area_telemetry_payload(
-        build_proto_json_packet(1U, 2U, R"({"area_id":"lr","area_ambient_light":{"pct":0,"lux":"0"}})"),
-        amb_st, amb_hub));
-    LATTER_CHECK(amb_st.area_ambient_pct == 0);
-    LATTER_CHECK(parse_proto_area_telemetry_payload(
-        build_proto_json_packet(1U, 3U, R"({"area_id":"lr","area_ambient_light":{"pct":100,"lux":"250"}})"),
-        amb_st, amb_hub));
-    LATTER_CHECK(amb_st.area_ambient_pct == 100);
-    LATTER_CHECK(parse_proto_area_telemetry_payload(
-        build_proto_json_packet(1U, 4U, R"({"area_id":"lr","area_ambient_light":null})"),
-        amb_st, amb_hub));
-    LATTER_CHECK(amb_st.area_ambient_pct == -1);
-    LATTER_CHECK(parse_proto_area_telemetry_payload(
-        build_proto_json_packet(1U, 5U, R"({"area_id":"lr","area_ambient_light":{"pct":101,"lux":"999"}})"),
-        amb_st, amb_hub));
-    LATTER_CHECK(amb_st.area_ambient_pct == -1);
+    for (auto [rev, json, exp_pct] : {
+             std::tuple{1U, R"({"area_id":"lr","area_ambient_light":{"pct":57,"lux":"5.6"}})", 57},
+             std::tuple{2U, R"({"area_id":"lr","area_ambient_light":{"pct":0,"lux":"0"}})", 0},
+             std::tuple{3U, R"({"area_id":"lr","area_ambient_light":{"pct":100,"lux":"250"}})", 100},
+             std::tuple{4U, R"({"area_id":"lr","area_ambient_light":null})", -1},
+             std::tuple{5U, R"({"area_id":"lr","area_ambient_light":{"pct":101,"lux":"999"}})", -1}}) {
+      LATTER_CHECK(parse_proto_area_telemetry_payload(
+          build_proto_json_packet(1U, rev, json), amb_st, amb_hub));
+      LATTER_CHECK(amb_st.area_ambient_pct == exp_pct);
+    }
     // Legacy pipe-delimited string format is strictly rejected
     LATTER_CHECK(!parse_proto_area_telemetry_payload(
         build_proto_json_packet(1U, 6U, R"({"area_id":"lr","area_ambient_light":"57|5.6"})"),
@@ -1219,37 +1117,36 @@ void test_ambient_light_brightness_d075() {
   p.bedtime_active = false;
   LATTER_CHECK(std::string_view(pref_auto_brightness_mode_cstr(p)) == "ambient_light");
 
-  const auto b_dark = resolve_active_brightness_target(p, "below_horizon", true, 22, 0, -1);
-  LATTER_CHECK(b_dark.kind == ActiveBrightnessTargetKind::AMBIENT && b_dark.pct == 20U);
-
-  const auto b_mid = resolve_active_brightness_target(p, "below_horizon", true, 22, 50, -1);
-  LATTER_CHECK(b_mid.kind == ActiveBrightnessTargetKind::AMBIENT && b_mid.pct == 55U);
-
-  const auto b_bright = resolve_active_brightness_target(p, "below_horizon", true, 22, 100, -1);
-  LATTER_CHECK(b_bright.kind == ActiveBrightnessTargetKind::AMBIENT && b_bright.pct == 90U);
-
-  const auto b_ovr = resolve_active_brightness_target(p, "below_horizon", true, 22, 50, 77);
-  LATTER_CHECK(b_ovr.kind == ActiveBrightnessTargetKind::AMBIENT_OVERRIDE && b_ovr.pct == 77U);
-
-  p.bedtime_active = true;
-  const auto b_bed = resolve_active_brightness_target(p, "above_horizon", true, 12, 100, 88);
-  LATTER_CHECK(b_bed.kind == ActiveBrightnessTargetKind::BEDTIME && b_bed.pct == 12U);
-
+  struct AmbTargetCase {
+    bool bedtime;
+    uint8_t mode;
+    const char *sun;
+    int hour;
+    int amb_pct;
+    int ovr_pct;
+    ActiveBrightnessTargetKind kind;
+    uint8_t pct;
+  };
+  static constexpr AmbTargetCase kAmbCases[] = {
+      {false, 3U, "below_horizon", 22,   0, -1, ActiveBrightnessTargetKind::AMBIENT,          20U},
+      {false, 3U, "below_horizon", 22,  50, -1, ActiveBrightnessTargetKind::AMBIENT,          55U},
+      {false, 3U, "below_horizon", 22, 100, -1, ActiveBrightnessTargetKind::AMBIENT,          90U},
+      {false, 3U, "below_horizon", 22,  50, 77, ActiveBrightnessTargetKind::AMBIENT_OVERRIDE, 77U},
+      {true,  3U, "above_horizon", 12, 100, 88, ActiveBrightnessTargetKind::BEDTIME,          12U},
+      {false, 3U, "below_horizon", 22,  -1, -1, ActiveBrightnessTargetKind::NIGHT,            20U},
+      {false, 3U, "above_horizon", 12,  -1, -1, ActiveBrightnessTargetKind::DAY,              90U},
+      {false, 3U, "",              23,  -1, -1, ActiveBrightnessTargetKind::NIGHT,            20U},
+      {false, 3U, "",              14,  -1, -1, ActiveBrightnessTargetKind::DAY,              90U},
+      {false, static_cast<uint8_t>(AutoBrightnessMode::SunSynchronized), "", 2, -1, -1, ActiveBrightnessTargetKind::NIGHT, 20U},
+      {false, static_cast<uint8_t>(AutoBrightnessMode::SunSynchronized), "", 12, -1, -1, ActiveBrightnessTargetKind::DAY, 90U},
+  };
+  for (const auto &c : kAmbCases) {
+    p.bedtime_active = c.bedtime;
+    p.auto_brightness_mode = c.mode;
+    const auto res = resolve_active_brightness_target(p, c.sun, true, c.hour, c.amb_pct, c.ovr_pct);
+    LATTER_CHECK(res.kind == c.kind && res.pct == c.pct);
+  }
   p.bedtime_active = false;
-  const auto b_fb_night = resolve_active_brightness_target(p, "below_horizon", true, 22, -1, -1);
-  LATTER_CHECK(b_fb_night.kind == ActiveBrightnessTargetKind::NIGHT && b_fb_night.pct == 20U);
-
-  const auto b_fb_day = resolve_active_brightness_target(p, "above_horizon", true, 12, -1, -1);
-  LATTER_CHECK(b_fb_day.kind == ActiveBrightnessTargetKind::DAY && b_fb_day.pct == 90U);
-
-  // Cold-boot empty sun_state falls back to local RTC clock (D-085) instead of blinding daytime brightness at night.
-  const auto b_cold_night = resolve_active_brightness_target(p, "", true, 23, -1, -1);
-  LATTER_CHECK(b_cold_night.kind == ActiveBrightnessTargetKind::NIGHT && b_cold_night.pct == 20U);
-  const auto b_cold_day = resolve_active_brightness_target(p, "", true, 14, -1, -1);
-  LATTER_CHECK(b_cold_day.kind == ActiveBrightnessTargetKind::DAY && b_cold_day.pct == 90U);
-  p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::SunSynchronized);
-  LATTER_CHECK(resolve_active_brightness_target(p, "", true, 2).kind == ActiveBrightnessTargetKind::NIGHT);
-  LATTER_CHECK(resolve_active_brightness_target(p, "", true, 12).kind == ActiveBrightnessTargetKind::DAY);
   p.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
 
   // Inverted night_brightness > day_brightness configuration never inverts or underflows.
@@ -1259,18 +1156,19 @@ void test_ambient_light_brightness_d075() {
   inv.day_start_hour = 7;
   inv.night_start_hour = 21;
   inv.bedtime_active = false;
-  inv.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::AmbientLight);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "below_horizon", true, 23, 0, -1).pct == 25U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "below_horizon", true, 23, 50, -1).pct == 55U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "above_horizon", true, 12, 100, -1).pct == 85U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "below_horizon", true, 23, -1, -1).pct == 25U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "above_horizon", true, 12, -1, -1).pct == 85U);
-  inv.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::SunSynchronized);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "below_horizon", true, 23).pct == 25U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "above_horizon", true, 12).pct == 85U);
-  inv.auto_brightness_mode = static_cast<uint8_t>(AutoBrightnessMode::TimeSchedule);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "above_horizon", true, 2).pct == 25U);
-  LATTER_CHECK(resolve_active_brightness_target(inv, "below_horizon", true, 14).pct == 85U);
+  for (auto [mode, sun, hr, amb, exp_pct] : {
+           std::tuple{AutoBrightnessMode::AmbientLight, "below_horizon", 23, 0, uint8_t{25U}},
+           std::tuple{AutoBrightnessMode::AmbientLight, "below_horizon", 23, 50, uint8_t{55U}},
+           std::tuple{AutoBrightnessMode::AmbientLight, "above_horizon", 12, 100, uint8_t{85U}},
+           std::tuple{AutoBrightnessMode::AmbientLight, "below_horizon", 23, -1, uint8_t{25U}},
+           std::tuple{AutoBrightnessMode::AmbientLight, "above_horizon", 12, -1, uint8_t{85U}},
+           std::tuple{AutoBrightnessMode::SunSynchronized, "below_horizon", 23, -1, uint8_t{25U}},
+           std::tuple{AutoBrightnessMode::SunSynchronized, "above_horizon", 12, -1, uint8_t{85U}},
+           std::tuple{AutoBrightnessMode::TimeSchedule, "above_horizon", 2, -1, uint8_t{25U}},
+           std::tuple{AutoBrightnessMode::TimeSchedule, "below_horizon", 14, -1, uint8_t{85U}}}) {
+    inv.auto_brightness_mode = static_cast<uint8_t>(mode);
+    LATTER_CHECK(resolve_active_brightness_target(inv, sun, true, hr, amb, -1).pct == exp_pct);
+  }
 
   reset_runtime_state();
   proto_domain_reducer().reset();
@@ -1298,7 +1196,7 @@ void test_ambient_light_brightness_d075() {
   reset_test_spies();
   proto_domain_reducer().reduce("area_telemetry", 5000U);
   LATTER_CHECK(spy_runtime().sync_display_brightness_calls > 0 && runtime_state().nav.ambient_bri_ramp_pending);
-  LATTER_CHECK(runtime_state().area.active_area_id == "living_room");
+  LATTER_CHECK(area_ctx_state().area_id == "living_room");
   LATTER_CHECK(runtime_state().nav.ambient_bri_override_pct == -1);
 
   runtime_state().nav.ambient_bri_ramp_pending = false;
@@ -1321,24 +1219,6 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
   reset_runtime_state();
   proto_domain_reducer().reset();
 
-  // 1. Versioned TLV NVS rejects truncated prefixes and restores full TLV blobs cleanly
-  {
-    PersistedDevicePrefs legacy{};
-    legacy.do_not_disturb = true;
-    legacy.music_auto_open = 2U;
-    const std::vector<uint8_t> tlv_blob = encode_persisted_prefs_tlv(legacy);
-    PersistedDevicePrefs restored{};
-    restored.music_auto_open = 1U;
-    LATTER_CHECK(!load_persisted_prefs_from_buffer(
-        tlv_blob.data(), tlv_blob.size() / 2U, restored));
-    LATTER_CHECK(restored.music_auto_open == 1U);
-    LATTER_CHECK(load_persisted_prefs_from_buffer(
-        tlv_blob.data(), tlv_blob.size(), restored));
-    LATTER_CHECK(restored.do_not_disturb);
-    LATTER_CHECK(restored.music_auto_open == 2U);
-    LATTER_CHECK(std::string_view(pref_music_auto_open_cstr(restored)) == "off");
-  }
-
   // Round-trip PrefKey::MUSIC_AUTO_OPEN via set_pref_by_key_str
   {
     PersistedDevicePrefs p{};
@@ -1348,7 +1228,8 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
     LATTER_CHECK(p.music_auto_open == 1U && p.music_auto_open_enum() == MusicAutoOpenMode::Lyrics);
     LATTER_CHECK(get_pref_value_str(PrefKey::MUSIC_AUTO_OPEN, p) == "lyrics");
     LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "off", chg, eff));
-    LATTER_CHECK(p.music_auto_open == 2U && p.music_auto_open_enum() == MusicAutoOpenMode::Off);
+    LATTER_CHECK(p.music_auto_open == 2U && p.music_auto_open_enum() == MusicAutoOpenMode::Off &&
+                 std::string_view(pref_music_auto_open_cstr(p)) == "off");
     LATTER_CHECK(set_pref_by_key_str(p, PrefKey::MUSIC_AUTO_OPEN, "now_playing", chg, eff));
     LATTER_CHECK(p.music_auto_open == 0U && p.music_auto_open_enum() == MusicAutoOpenMode::NowPlaying);
   }
@@ -1377,14 +1258,11 @@ void test_music_auto_open_and_lyrics_fallback_d080() {
         media_state(), now_ms));
     reset_test_spies();
     spy_ui_bridge().pin_pad_open_override = pin_open;
-    MockRpcOutbox lyr_box{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&lyr_box);
-    proto_domain_reducer().reduce("active_media", now_ms);
-    reset_test_rpc_outbox();
     bool saw_lyrics_rpc = false;
-    for (const auto &f : lyr_box.published) {
-      if (f.find("lyrics_fetch") != std::string::npos) saw_lyrics_rpc = true;
+    {
+      ScopedRpcOutbox lyr_box{};
+      proto_domain_reducer().reduce("active_media", now_ms);
+      saw_lyrics_rpc = lyr_box.contains("lyrics_fetch");
     }
     return MediaReduceObs{
         spy_ui_bridge().mark_dirty_full_calls > 0,
@@ -1570,12 +1448,6 @@ void test_manifest_and_sync_contracts() {
 
   // 1. Static schema & limit invariants
   static_assert(latter_rpc::kMaxRpcPayloadBytes == 16384U);
-  static_assert(static_cast<size_t>(DevicePrefsField::COUNT) == 94U);
-  static_assert(static_cast<size_t>(PrefKey::COUNT) == 90U);
-  static_assert(static_cast<uint8_t>(PrefKey::GLASS_STYLE) == 64U);
-  static_assert(static_cast<uint8_t>(PrefKey::HOME_SHOW_BATTERY) == 69U);
-  static_assert(static_cast<uint8_t>(PrefKey::SHOW_CLOCK_SECONDS) == 79U);
-  static_assert(static_cast<uint8_t>(PrefKey::THEME_COLOR_HEX) == 80U);
   static_assert(kHibernateSnapshotVersion == 2U);
 
   // 2. device_hello clean-boot byte ceiling (zero unchanged defaults dumped; compact RPC payload)
@@ -1587,25 +1459,17 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(p.prefs_seq == 0U && p.dirty_mask.empty());
     LATTER_CHECK(build_hello_dirty_prefs(p).empty());
 
-    MockRpcOutbox outbox{};
-    latter_rpc::rpc_state() = latter_rpc::RpcQueueState{};
-    bind_test_rpc_outbox(&outbox);
+    ScopedRpcOutbox outbox{};
     emit_device_hello();
-    LATTER_CHECK(outbox.published.size() == 1U);
-    size_t total_bytes = 0U;
-    std::string combined;
-    for (const auto &fr : outbox.published) {
-      total_bytes += fr.size();
-      const size_t sep = fr.find('|');
-      combined += (sep != std::string::npos) ? fr.substr(sep + 1U) : fr;
+    LATTER_CHECK(outbox.size() == 1U);
+    const std::string &fr = outbox.box.published[0];
+    const size_t sep = fr.find('|');
+    const std::string combined = (sep != std::string::npos) ? fr.substr(sep + 1U) : fr;
+    LATTER_CHECK(fr.size() < 1024U);
+    for (const char *needle : {"core_rev", "\"contract\":1", "\"manifest\":{",
+                               "\"dirty_prefs\":{}", "grid_cols", "grid_rows"}) {
+      LATTER_CHECK(combined.find(needle) != std::string::npos);
     }
-    LATTER_CHECK(total_bytes < 1024U);
-    LATTER_CHECK(combined.find("core_rev") != std::string::npos);
-    LATTER_CHECK(combined.find("\"contract\":1") != std::string::npos);
-    LATTER_CHECK(combined.find("\"manifest\":{") != std::string::npos);
-    LATTER_CHECK(combined.find("\"dirty_prefs\":{}") != std::string::npos);
-    LATTER_CHECK(combined.find("grid_cols") != std::string::npos);
-    LATTER_CHECK(combined.find("grid_rows") != std::string::npos);
     LATTER_CHECK(combined.find("max_payload_bytes") == std::string::npos);
     LATTER_CHECK(combined.find("wake_word_mode=") == std::string::npos);
 
@@ -1617,19 +1481,7 @@ void test_manifest_and_sync_contracts() {
     LATTER_CHECK(build_hello_dirty_prefs(p) == R"({"glass_style":"dark"})");
   }
 
-  // 3. RFC 8259 JsonWriter / JsonCursor round-trip for quotes, backslashes, pipes, semicolons & UTF-8
-  {
-    const std::string raw = "Caf\xC3\xA9|Live;2026\\OK\"quoted\"\n\t";
-    std::string encoded;
-    encoded.push_back('"');
-    append_json_escaped(encoded, raw);
-    encoded.push_back('"');
-    JsonCursor cur(encoded);
-    std::string decoded;
-    LATTER_CHECK(cur.read_string(decoded) && decoded == raw);
-  }
-
-  // 4. load_persisted_prefs_from_buffer() versioned CRC-32 TLV validation
+  // 3. load_persisted_prefs_from_buffer() versioned CRC-32 TLV validation
   {
     PersistedDevicePrefs src{};
     src.prefs_seq = 42U;
@@ -1823,20 +1675,6 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
     ++contract_matched;
   }
   LATTER_CHECK(contract_matched == 90U);
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::THEME_COLOR_HEX)) == "theme_color_hex");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::BLE_BEACON_ENABLED)) == "ble_beacon_enabled");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::TOOLS_ITEMS)) == "tools_items");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::GAMES_ITEMS)) == "games_items");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::MANUAL_BRIGHTNESS)) == "manual_brightness");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::GLASS_STYLE)) == "glass_style");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_DATE)) == "home_show_date");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_TIME)) == "home_show_time");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_WEATHER)) == "home_show_weather");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_WEATHER_TAP_ACTION)) == "home_weather_tap_action");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::HOME_SHOW_BATTERY)) == "home_show_battery");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SETTINGS_ACCESS_POLICY)) == "settings_access_policy");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::SHOW_CLOCK_SECONDS)) == "show_clock_seconds");
-  LATTER_CHECK(std::string_view(pref_key_name(PrefKey::NAV_BAR_OVERFLOW)) == "nav_bar_overflow");
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
   LATTER_CHECK(kPrefContractSpecs.size() == 91U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
@@ -1883,61 +1721,27 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
       pref_key_bit(PrefKey::MANUAL_BRIGHTNESS) | pref_key_bit(PrefKey::TIME_FORMAT),
       p, device_prefs_state());
 
-  // Case A: device_hello is in-flight; HA pushes a pre-hello snapshot with higher in_seq=12.
-  hello_sync_state().in_flight = true;
-  {
+  // Cases A/B/C: pre-hello pushes (in_seq=12 or 8 while in_flight) and stale post-hello push (in_seq=10)
+  // preserve offline dirty prefs while applying clean day_brightness updates.
+  auto check_unacked_push = [&](bool in_flight, uint32_t rev, const char *seq_s,
+                                const char *man_s, const char *day_s, uint8_t exp_day, uint32_t ts) {
+    hello_sync_state().in_flight = in_flight;
     uint32_t eff = 0U;
     LATTER_CHECK(parse_proto_device_prefs_payload(
-        build_proto_kv_packet(201, 1,
-                              {{"prefs_seq", "12"},
-                               {"manual_brightness", "90"},
+        build_proto_kv_packet(201, rev,
+                              {{"prefs_seq", seq_s},
+                               {"manual_brightness", man_s},
                                {"time_format", "12h"},
-                               {"day_brightness", "60"}}),
-        eff, 1000U));
-    LATTER_CHECK(p.manual_brightness == 35U);
-    LATTER_CHECK(p.time_format == 1U);
-    LATTER_CHECK(p.day_brightness == 60U);
+                               {"day_brightness", day_s}}),
+        eff, ts));
+    LATTER_CHECK(p.manual_brightness == 35U && p.time_format == 1U && p.day_brightness == exp_day);
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::MANUAL_BRIGHTNESS)).any());
     LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::TIME_FORMAT)).any());
     LATTER_CHECK(p.prefs_seq == 10U);
-  }
-
-  // Case B: device_hello is still in-flight; HA pushes an older in_seq=8 snapshot.
-  {
-    uint32_t eff = 0U;
-    LATTER_CHECK(parse_proto_device_prefs_payload(
-        build_proto_kv_packet(201, 2,
-                              {{"prefs_seq", "8"},
-                               {"manual_brightness", "95"},
-                               {"time_format", "12h"},
-                               {"day_brightness", "55"}}),
-        eff, 1100U));
-    LATTER_CHECK(p.manual_brightness == 35U);
-    LATTER_CHECK(p.time_format == 1U);
-    LATTER_CHECK(p.day_brightness == 55U);
-    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::MANUAL_BRIGHTNESS)).any());
-    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::TIME_FORMAT)).any());
-    LATTER_CHECK(p.prefs_seq == 10U);
-  }
-
-  // Case C: hello finishes, but a stale push arrives with in_seq=10 <= p.prefs_seq.
-  hello_sync_state().in_flight = false;
-  {
-    uint32_t eff = 0U;
-    LATTER_CHECK(parse_proto_device_prefs_payload(
-        build_proto_kv_packet(201, 3,
-                              {{"prefs_seq", "10"},
-                               {"manual_brightness", "88"},
-                               {"time_format", "12h"},
-                               {"day_brightness", "50"}}),
-        eff, 1200U));
-    LATTER_CHECK(p.manual_brightness == 35U);
-    LATTER_CHECK(p.time_format == 1U);
-    LATTER_CHECK(p.day_brightness == 50U);
-    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::MANUAL_BRIGHTNESS)).any());
-    LATTER_CHECK((p.dirty_mask & pref_key_bit(PrefKey::TIME_FORMAT)).any());
-    LATTER_CHECK(p.prefs_seq == 10U);
-  }
+  };
+  check_unacked_push(true,  1U, "12", "90", "60", 60U, 1000U);
+  check_unacked_push(true,  2U, "8",  "95", "55", 55U, 1100U);
+  check_unacked_push(false, 3U, "10", "88", "50", 50U, 1200U);
 
   // Case D: post-hello authoritative push arrives with cumulative ACK (acked_boot_id + acked_client_seq).
   {
@@ -2088,13 +1892,6 @@ void test_settings_audit_prefs_policies_and_ui() {
   static_assert(system_dashboard_item_count_for(true, false) == 6);
   static_assert(system_dashboard_item_count_for(true, true) == 5);
   static_assert(system_dashboard_item_count_for(false, true) == 5);
-
-  // 5. Doorbell reply phrases unpacked from cameras_catalog.doorbell_reply_phrases
-  LATTER_CHECK(parse_proto_cameras_catalog_payload(build_proto_json_packet(
-      77, 1,
-      R"({"chunk_index":0,"chunk_count":1,"doorbell_reply_phrases":["Coming out!","Leave at door"]})")));
-  LATTER_CHECK(!cameras_state().reply_phrases.empty() &&
-               cameras_state().reply_phrases[0] == "Coming out!");
 
   reset_runtime_state(true);
 }

@@ -67,7 +67,7 @@ output:
     id: backlight_brightness
     type: float
     write_action:
-      - lambda: 'latter_core::latter_runtime().apply_panel_brightness_output(state);'
+      - lambda: 'latter_core::latter_runtime_component().apply_panel_brightness_output(state);'
 
 light:
   - platform: monochromatic

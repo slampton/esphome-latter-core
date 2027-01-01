@@ -99,6 +99,13 @@
 #ifndef LATTER_HAS_GAMES
 #define LATTER_HAS_GAMES 1
 #endif
+#ifndef LATTER_HAS_SHOWCASE
+#ifdef USE_ESP32
+#define LATTER_HAS_SHOWCASE 0
+#else
+#define LATTER_HAS_SHOWCASE 1
+#endif
+#endif
 #ifndef LATTER_HAS_VIDEO_STREAM
 #define LATTER_HAS_VIDEO_STREAM 1
 #endif

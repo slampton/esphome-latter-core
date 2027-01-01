@@ -500,23 +500,17 @@ def validate_schema_compat(baseline: dict[str, Any], current: dict[str, Any]) ->
                         f"({bf.get('type')} -> {cur_fields[fname].get('type')}) without bumping min_protocol_rev"
                     )
 
+    def _tag_map(s: dict[str, Any]) -> dict[int, tuple[str, str]]:
+        tags = {int(tid): (f"internal:{k}", "internal") for k, tid in ((s.get("nvs_tlv") or {}).get("internal_tags") or {}).items()}
+        for spec in s.get("device_pref_specs") or []:
+            if spec.get("tlv_id") is not None:
+                tags[int(spec["tlv_id"])] = (str(spec["key"]), str(spec["domain"]))
+        return tags
+
     base_nvs = baseline.get("nvs_tlv") or {}
     cur_nvs = current.get("nvs_tlv") or {}
     if int(cur_nvs.get("format_version", 1)) <= int(base_nvs.get("format_version", 1)):
-        base_tags: dict[int, tuple[str, str]] = {
-            int(tid): (f"internal:{k}", "internal")
-            for k, tid in (base_nvs.get("internal_tags") or {}).items()
-        }
-        for spec in baseline.get("device_pref_specs") or []:
-            if spec.get("tlv_id") is not None:
-                base_tags[int(spec["tlv_id"])] = (str(spec["key"]), str(spec["domain"]))
-        cur_tags: dict[int, tuple[str, str]] = {
-            int(tid): (f"internal:{k}", "internal")
-            for k, tid in (cur_nvs.get("internal_tags") or {}).items()
-        }
-        for spec in current.get("device_pref_specs") or []:
-            if spec.get("tlv_id") is not None:
-                cur_tags[int(spec["tlv_id"])] = (str(spec["key"]), str(spec["domain"]))
+        base_tags, cur_tags = _tag_map(baseline), _tag_map(current)
         for tid, (b_key, b_dom) in sorted(base_tags.items()):
             if tid in cur_tags and cur_tags[tid] != (b_key, b_dom):
                 c_key, c_dom = cur_tags[tid]
@@ -1067,6 +1061,58 @@ def build_cpp_header(schema: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _opt_duration_ms(opt: str) -> int:
+    if opt in ("never", "disabled", "off", "always_on"):
+        return 0
+    m = re.fullmatch(r"(\d+)_?(s|sec|m|min)", opt)
+    if m:
+        val = int(m.group(1))
+        return val * 1000 if m.group(2) in ("s", "sec") else val * 60000
+    raise ValueError(f"Unsupported duration option token {opt!r}")
+
+
+_GENERATED_PREF_ENUM_TYPES: dict[str, str] = {
+    "music_auto_open": "MusicAutoOpenMode",
+    "settings_access_policy": "SettingsAccessPolicy",
+    "notify_wake_policy": "NotifyWakePolicy",
+    "wallpaper_scrim": "WallpaperScrim",
+    "calendar_default_tab": "CalendarDefaultTab",
+    "music_default_tab": "MusicDefaultTab",
+    "nav_bar_overflow": "NavBarOverflowMode",
+}
+
+_EXTERNAL_PREF_ENUM_ACCESSORS: tuple[tuple[str, str, str], ...] = (
+    ("screensaver_camera_layout", "ScreensaverCameraLayout", "screensaver_camera_layout_enum"),
+    ("glass_style", "GlassStyle", "glass_style_enum"),
+    ("wake_word_mode", "WakeWordMode", "wake_word_mode_enum"),
+    ("screensaver_style", "ScreensaverStyle", "screensaver_style_enum"),
+    ("auto_brightness_mode", "AutoBrightnessMode", "auto_brightness_enum"),
+    ("va_visual_profile", "VaVisualStyle", "va_style"),
+)
+
+_DURATION_MS_ACCESSORS: tuple[tuple[str, str], ...] = (
+    ("camera_hud_timeout", "camera_hud_timeout_ms"),
+    ("battery_screen_timeout", "battery_screen_timeout_ms"),
+    ("docked_idle_timeout", "docked_idle_timeout_ms"),
+    ("battery_hibernate_timeout", "battery_hibernate_timeout_ms"),
+    ("return_to_home_timeout", "return_to_home_ms"),
+    ("camera_carousel_interval", "camera_carousel_interval_ms"),
+)
+
+_BRIGHTNESS_PCT_KEYS: tuple[str, ...] = (
+    "manual_brightness",
+    "day_brightness",
+    "night_brightness",
+    "bedtime_brightness",
+)
+
+_CSTR_HELPER_NAME_OVERRIDES: dict[str, str] = {
+    "home_clock_tap_action": "pref_home_clock_tap_cstr",
+    "home_date_tap_action": "pref_home_date_tap_cstr",
+    "home_weather_tap_action": "pref_home_weather_tap_cstr",
+}
+
+
 def _emit_archetype_seed_branch(
     lines: list[str],
     indent: str,
@@ -1087,7 +1133,7 @@ def _emit_archetype_seed_branch(
 
 
 def build_prefs_codec_header(schema: dict[str, Any]) -> str:
-    """Render include/latter_prefs_codec.h with NVS TLV tags, PrefCodecTable, capability clamping, and archetype seeding."""
+    """Render include/latter_prefs_codec.h with PersistedDevicePrefs, pref_*_cstr(), NVS TLV tags, PrefCodecTable, capability clamping, and archetype seeding."""
     validate_schema(schema)
     nvs_tlv = schema["nvs_tlv"]
     fmt_ver = int(nvs_tlv["format_version"])
@@ -1105,9 +1151,11 @@ def build_prefs_codec_header(schema: dict[str, Any]) -> str:
         "#include <cstddef>",
         "#include <cstdint>",
         "#include <span>",
+        "#include <string>",
         "#include <string_view>",
+        "#include <type_traits>",
         "",
-        '#include "state/state_prefs.h"',
+        '#include "state/state_common.h"',
         "",
         "namespace latter_core {",
         "",
@@ -1115,9 +1163,229 @@ def build_prefs_codec_header(schema: dict[str, Any]) -> str:
         f"static constexpr uint16_t kNvsPrefsTlvFormatVersion = {fmt_ver}U;",
         "static constexpr size_t kNvsPrefsMaxBlobBytes = 2048U;",
         "",
-        "enum class NvsPrefTag : uint16_t {",
-        "  NONE = 0U,",
+        'static_assert(static_cast<uint8_t>(PrefKey::COUNT) < 256U,',
+        '              "PrefKey::COUNT must remain < 256 to fit in 256-bit PrefMask.");',
+        "",
+        "struct PrefMask {",
+        "  uint64_t words[4]{0ULL, 0ULL, 0ULL, 0ULL};",
+        "",
+        "  constexpr PrefMask() noexcept = default;",
+        "  constexpr PrefMask(uint64_t w0, uint64_t w1 = 0ULL, uint64_t w2 = 0ULL, uint64_t w3 = 0ULL) noexcept",
+        "      : words{w0, w1, w2, w3} {}",
+        "",
+        "  constexpr bool empty() const noexcept { return (words[0] | words[1] | words[2] | words[3]) == 0ULL; }",
+        "  constexpr bool any() const noexcept { return !empty(); }",
+        "  constexpr void clear() noexcept { words[0] = words[1] = words[2] = words[3] = 0ULL; }",
+        "",
+        "  constexpr PrefMask operator|(const PrefMask &o) const noexcept {",
+        "    return {words[0] | o.words[0], words[1] | o.words[1], words[2] | o.words[2], words[3] | o.words[3]};",
+        "  }",
+        "  constexpr PrefMask operator&(const PrefMask &o) const noexcept {",
+        "    return {words[0] & o.words[0], words[1] & o.words[1], words[2] & o.words[2], words[3] & o.words[3]};",
+        "  }",
+        "  constexpr PrefMask operator~() const noexcept { return {~words[0], ~words[1], ~words[2], ~words[3]}; }",
+        "  constexpr PrefMask &operator|=(const PrefMask &o) noexcept {",
+        "    words[0] |= o.words[0]; words[1] |= o.words[1]; words[2] |= o.words[2]; words[3] |= o.words[3];",
+        "    return *this;",
+        "  }",
+        "  constexpr PrefMask &operator&=(const PrefMask &o) noexcept {",
+        "    words[0] &= o.words[0]; words[1] &= o.words[1]; words[2] &= o.words[2]; words[3] &= o.words[3];",
+        "    return *this;",
+        "  }",
+        "  constexpr bool operator==(const PrefMask &o) const noexcept = default;",
+        "  constexpr bool operator!=(const PrefMask &o) const noexcept = default;",
+        "  constexpr bool operator==(uint64_t v) const noexcept {",
+        "    return words[0] == v && words[1] == 0ULL && words[2] == 0ULL && words[3] == 0ULL;",
+        "  }",
+        "  constexpr bool operator!=(uint64_t v) const noexcept { return !(*this == v); }",
+        "  constexpr PrefMask &operator=(uint64_t v) noexcept {",
+        "    words[0] = v; words[1] = 0ULL; words[2] = 0ULL; words[3] = 0ULL;",
+        "    return *this;",
+        "  }",
+        "  constexpr explicit operator bool() const noexcept { return any(); }",
+        "};",
+        "static_assert(sizeof(PrefMask) == 32U && std::is_trivially_copyable_v<PrefMask>,",
+        '              "PrefMask must remain 256-bit trivially copyable for PersistedDevicePrefs POD.");',
+        "",
+        "inline constexpr PrefMask pref_key_bit(PrefKey k) noexcept {",
+        "  const uint8_t idx = static_cast<uint8_t>(k);",
+        "  PrefMask m{};",
+        "  m.words[idx >> 6U] = 1ULL << (idx & 63U);",
+        "  return m;",
+        "}",
+        "",
+        "static constexpr uint32_t kPrefEffectNone              = 0U;",
     ]
+    for bit_idx, (_, cpp_const) in enumerate(_EFFECT_TOKEN_TO_CPP.items()):
+        lines.append(f"static constexpr uint32_t {cpp_const:<28} = 1U << {bit_idx};")
+    lines.append("")
+
+    for key, enum_name in _GENERATED_PREF_ENUM_TYPES.items():
+        opts = [str(o) for o in spec_by_key[key]["options"]]
+        lines.append(f"enum class {enum_name} : uint8_t {{")
+        for idx, opt in enumerate(opts):
+            lines.append(f"  {_assert_cpp_ident(_pascal_case(opt), f'{enum_name}.{opt}')} = {idx},")
+        lines.extend(["};", ""])
+
+    lines.extend(
+        [
+            "struct PersistedAlarmPref {",
+            "  uint8_t hour = 7;",
+            "  uint8_t minute = 0;",
+            "  bool enabled = false;",
+            "  uint8_t recurrence = 1;  // 0 = Daily, 1 = Weekdays, 2 = Weekends, 3 = Once",
+            "};",
+            "",
+            "struct PersistedDevicePrefs {",
+            "  bool defaults_seeded = false;",
+            "  uint32_t prefs_seq = 0;",
+            "  PrefMask dirty_mask{};",
+            "  uint32_t custom_theme_rgb = 0x3898FFU;",
+            "  PersistedAlarmPref alarms[static_cast<uint8_t>(kLimitAlarmsMax)] = {",
+            "      {7, 0, false, 1},",
+            "      {8, 30, false, 2},",
+            "      {8, 0, false, 0},",
+            "      {8, 0, false, 0},",
+            "      {8, 0, false, 0},",
+            "      {8, 0, false, 0},",
+            "  };",
+            "  uint8_t alarm_count = 2U;",
+            "  uint8_t speaker_volume_pct = 60;",
+        ]
+    )
+
+    for spec in persisted_specs:
+        key = str(spec["key"])
+        pascal = _pascal_case(key)
+        dom = str(spec["domain"])
+        if dom == "select":
+            lines.append(f"  uint8_t {key} = kPrefDefault{pascal}Idx;")
+        elif dom == "switch":
+            init_expr = "false" if key == "ble_beacon_enabled" else f"kPrefDefault{pascal}"
+            lines.append(f"  bool {key} = {init_expr};")
+        elif dom == "number":
+            lines.append(f"  uint8_t {key} = static_cast<uint8_t>(kPrefDefault{pascal});")
+
+    lines.extend(
+        [
+            "  char local_clock_label[static_cast<size_t>(kLimitClockLabelMaxBytes) + 1U]{};",
+            "  char world_clocks_spec[kLimitWorldClocksSpecBufBytes]{};",
+            "  char tools_items[80]{};",
+            "  char games_items[64]{};",
+            "",
+        ]
+    )
+
+    all_enum_accessors = [
+        *((k, et, f"{k}_enum") for k, et in _GENERATED_PREF_ENUM_TYPES.items()),
+        *_EXTERNAL_PREF_ENUM_ACCESSORS,
+    ]
+    for key, enum_type, fn_name in all_enum_accessors:
+        pascal = _pascal_case(key)
+        lines.extend(
+            [
+                f"  constexpr {enum_type} {fn_name}() const noexcept {{",
+                f"    return static_cast<{enum_type}>(({key} < kPrefOpts{pascal}.size()) ? {key} : kPrefDefault{pascal}Idx);",
+                "  }",
+            ]
+        )
+
+    for key, fn_name in _DURATION_MS_ACCESSORS:
+        pascal = _pascal_case(key)
+        opts = [str(o) for o in spec_by_key[key]["options"]]
+        ms_vals = ", ".join(f"{_opt_duration_ms(o)}U" for o in opts)
+        lines.extend(
+            [
+                f"  constexpr uint32_t {fn_name}() const noexcept {{",
+                f"    constexpr uint32_t kMs[{len(opts)}] = {{{ms_vals}}};",
+                f"    return kMs[({key} < kPrefOpts{pascal}.size()) ? {key} : kPrefDefault{pascal}Idx];",
+                "  }",
+            ]
+        )
+
+    for key in _BRIGHTNESS_PCT_KEYS:
+        pascal = _pascal_case(key)
+        lines.extend(
+            [
+                f"  constexpr uint8_t {key}_pct() const noexcept {{",
+                f"    return ({key} >= static_cast<uint8_t>(kPrefMin{pascal}) && {key} <= static_cast<uint8_t>(kPrefMax{pascal}))",
+                f"               ? {key}",
+                f"               : static_cast<uint8_t>(kPrefDefault{pascal});",
+                "  }",
+            ]
+        )
+
+    lookahead_opts = [int(str(o)) for o in spec_by_key["calendar_lookahead_days"]["options"]]
+    lookahead_csv = ", ".join(f"{v}U" for v in lookahead_opts)
+    time_24h_idx = [str(o) for o in spec_by_key["time_format"]["options"]].index("24h")
+    lines.extend(
+        [
+            "  constexpr uint8_t screensaver_brightness_pct() const noexcept {",
+            "    return (screensaver_brightness == 0U) ? 0U : ((screensaver_brightness <= 100U) ? screensaver_brightness : 100U);",
+            "  }",
+            f"  constexpr bool is_24h() const noexcept {{ return time_format == {time_24h_idx}U; }}",
+            "  constexpr uint8_t calendar_lookahead_days_val() const noexcept {",
+            f"    constexpr uint8_t kDays[{len(lookahead_opts)}] = {{{lookahead_csv}}};",
+            "    return kDays[(calendar_lookahead_days < kPrefOptsCalendarLookaheadDays.size())",
+            "                     ? calendar_lookahead_days",
+            "                     : kPrefDefaultCalendarLookaheadDaysIdx];",
+            "  }",
+            "};",
+            "",
+            "struct DevicePrefsState {",
+            "  uint32_t epoch = 0;",
+            "  uint32_t rev = 0;",
+            "  uint32_t last_effects = 0;",
+            "  uint8_t weather_sim_condition = kPrefDefaultWeatherSimConditionIdx;",
+            "  bool loaded = false;",
+            "  bool nvs_save_pending = false;",
+            "  uint32_t nvs_dirty_since_ms = 0;",
+            "  uint32_t local_edit_seq = 0;",
+            "  std::array<uint32_t, static_cast<size_t>(PrefKey::COUNT)> key_edit_seq{};",
+            "};",
+            "",
+            "extern constinit DevicePrefsState g_device_prefs_state;",
+            "extern constinit PersistedDevicePrefs g_persisted_prefs;",
+            "",
+            "inline DevicePrefsState &device_prefs_state() noexcept { return g_device_prefs_state; }",
+            "inline PersistedDevicePrefs &persisted_prefs() noexcept { return g_persisted_prefs; }",
+            "",
+            "inline constexpr uint8_t kStartScreenTimeAppIdx =",
+            '    static_cast<uint8_t>(find_pref_option_index(std::span<const std::string_view>{kPrefOptsStartScreen}, "time_app"));',
+            'static_assert(kStartScreenTimeAppIdx == 2U, "Start screen time_app option index mismatch");',
+            "",
+            "template <size_t N>",
+            "inline constexpr const char *pref_opt_cstr(const std::array<std::string_view, N> &opts,",
+            "                                           size_t idx, size_t fallback = 0U) noexcept {",
+            "  const std::string_view sv = pref_option_at_clamped(std::span<const std::string_view>{opts}, idx, fallback);",
+            '  return sv.empty() ? "" : sv.data();',
+            "}",
+            "",
+        ]
+    )
+
+    for spec in persisted_specs:
+        if str(spec["domain"]) != "select":
+            continue
+        key = str(spec["key"])
+        pascal = _pascal_case(key)
+        fn_name = _CSTR_HELPER_NAME_OVERRIDES.get(key, f"pref_{key}_cstr")
+        lines.append(
+            f"inline const char *{fn_name}(const PersistedDevicePrefs &p = persisted_prefs()) "
+            f"{{ return pref_opt_cstr(kPrefOpts{pascal}, p.{key}, kPrefDefault{pascal}Idx); }}"
+        )
+    lines.extend(
+        [
+            "inline const char *pref_ww_sens_cstr(uint8_t idx) { return pref_opt_cstr(kPrefOptsWwSensOkayNabu, idx, kPrefDefaultWwSensOkayNabuIdx); }",
+            "inline const char *pref_weather_sim_cstr(const DevicePrefsState &st = device_prefs_state()) { return pref_opt_cstr(kPrefOptsWeatherSimCondition, st.weather_sim_condition, kPrefDefaultWeatherSimConditionIdx); }",
+            "",
+            "std::string normalize_tools_items_csv(std::string_view sv);",
+            "std::string normalize_games_items_csv(std::string_view sv);",
+            "",
+            "enum class NvsPrefTag : uint16_t {",
+            "  NONE = 0U,",
+        ]
+    )
     for name, tid in sorted(internal_tags.items(), key=lambda kv: kv[1]):
         enum_id = _assert_cpp_ident(name.upper(), f"nvs_tlv.internal_tags.{name}")
         lines.append(f"  {enum_id} = {tid}U,")
@@ -1174,71 +1442,65 @@ def build_prefs_codec_header(schema: dict[str, Any]) -> str:
         ]
     )
 
+    def _codec_row(
+        pref_enum: str,
+        kind: str,
+        member: str,
+        *,
+        norm: str = "NONE",
+        cap_expr: str = "0U",
+        opts_expr: str = "std::span<const std::string_view>{}",
+        def_idx: str = "0U",
+        def_i: str = "0",
+        lo: str = "0",
+        hi: str = "0",
+        eff: str = "kPrefEffectNone",
+        flg: str = "kPrefFlagNone",
+    ) -> str:
+        return (
+            f"    {{PrefKey::{pref_enum}, NvsPrefTag::{pref_enum}, PrefCodecKind::{kind}, "
+            f"PrefTextNorm::{norm}, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {member})), "
+            f"{cap_expr}, {opts_expr}, {def_idx}, {def_i}, {lo}, {hi}, {eff}, {flg}}},"
+        )
+
     hour_wrap_keys = {"day_start_hour", "night_start_hour", "bedtime_start_hour", "bedtime_end_hour"}
+    text_specs: dict[str, tuple[str, str, str]] = {
+        "theme_color_hex": ("THEME_RGB", "NONE", "custom_theme_rgb"),
+        "alarms_summary": ("ALARMS", "NONE", "alarms"),
+        "world_clocks": ("CSTR", "WORLD_CLOCKS", "world_clocks_spec"),
+        "local_clock_label": ("CSTR", "CLOCK_LABEL", "local_clock_label"),
+        "tools_items": ("CSTR", "TOOLS_CSV", "tools_items"),
+        "games_items": ("CSTR", "GAMES_CSV", "games_items"),
+    }
     for spec in persisted_specs:
         key = str(spec["key"])
         pref_enum = key.upper()
-        tag_id = key.upper()
         pascal = _pascal_case(key)
         dom = str(spec["domain"])
         eff_cpp = _effects_cpp_expr(list(spec["effects"]))
         flags_cpp = _flags_cpp_expr(list(spec["flags"]))
 
         if dom == "select":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::ENUM_U8, "
-                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
-                f"std::span<const std::string_view>{{kPrefOpts{pascal}}}, kPrefDefault{pascal}Idx, "
-                f"0, 0, 0, {eff_cpp}, {flags_cpp}}},"
+            row = _codec_row(
+                pref_enum, "ENUM_U8", key,
+                opts_expr=f"std::span<const std::string_view>{{kPrefOpts{pascal}}}",
+                def_idx=f"kPrefDefault{pascal}Idx", eff=eff_cpp, flg=flags_cpp,
             )
         elif dom == "switch":
-            def_i = 1 if bool(spec["default"]) else 0
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::BOOL, "
-                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
-                f"std::span<const std::string_view>{{}}, 0U, {def_i}, 0, 1, {eff_cpp}, {flags_cpp}}},"
+            row = _codec_row(
+                pref_enum, "BOOL", key,
+                def_i="1" if bool(spec["default"]) else "0", hi="1", eff=eff_cpp, flg=flags_cpp,
             )
         elif dom == "number":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::NUM_U8, "
-                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), 0U, "
-                f"std::span<const std::string_view>{{}}, 0U, kPrefDefault{pascal}, "
-                f"kPrefMin{pascal}, kPrefMax{pascal}, {eff_cpp}, {flags_cpp}}},"
+            row = _codec_row(
+                pref_enum, "NUM_U8", key,
+                def_i=f"kPrefDefault{pascal}", lo=f"kPrefMin{pascal}", hi=f"kPrefMax{pascal}",
+                eff=eff_cpp, flg=flags_cpp,
             )
-        elif key == "theme_color_hex":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::THEME_RGB, "
-                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, custom_theme_rgb)), 0U, "
-                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
-            )
-        elif key == "alarms_summary":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::ALARMS, "
-                f"PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, alarms)), 0U, "
-                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
-            )
-        elif key == "world_clocks":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::CSTR, "
-                f"PrefTextNorm::WORLD_CLOCKS, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, world_clocks_spec)), "
-                f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::world_clocks_spec)), "
-                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
-            )
-        elif key == "local_clock_label":
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::CSTR, "
-                f"PrefTextNorm::CLOCK_LABEL, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, local_clock_label)), "
-                f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::local_clock_label)), "
-                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
-            )
-        elif key in ("tools_items", "games_items"):
-            norm_enum = "TOOLS_CSV" if key == "tools_items" else "GAMES_CSV"
-            row = (
-                f"    {{PrefKey::{pref_enum}, NvsPrefTag::{tag_id}, PrefCodecKind::CSTR, "
-                f"PrefTextNorm::{norm_enum}, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, {key})), "
-                f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::{key})), "
-                f"std::span<const std::string_view>{{}}, 0U, 0, 0, 0, {eff_cpp}, {flags_cpp}}},"
-            )
+        elif key in text_specs:
+            kind, norm, member = text_specs[key]
+            cap = f"static_cast<uint16_t>(sizeof(PersistedDevicePrefs::{member}))" if kind == "CSTR" else "0U"
+            row = _codec_row(pref_enum, kind, member, norm=norm, cap_expr=cap, eff=eff_cpp, flg=flags_cpp)
         else:
             raise ValueError(f"Unhandled text pref {key!r} in build_prefs_codec_header()")
         lines.append(row)

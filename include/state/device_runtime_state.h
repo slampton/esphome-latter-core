@@ -360,8 +360,8 @@ inline void cancel_broadcast_dictation(const char *msg,
   }
 }
 
-inline bool remote_has_mic_slot(const DeviceRuntimeState &rs = runtime_state()) noexcept {
-  return (rs.remote.remote_caps & kRemCapTextInput) != 0U;
+inline bool remote_has_mic_slot(const DeviceRuntimeState & = runtime_state()) noexcept {
+  return (remote_state().remote_caps & kRemCapTextInput) != 0U;
 }
 
 inline int remote_mode_bar_count(const DeviceRuntimeState &rs = runtime_state()) noexcept {
@@ -552,11 +552,11 @@ inline bool is_music_playing_effective(bool is_remote, bool local_playing,
 // Quick Actions contextual remote-volume target predicates (D-142, amends D-134):
 // Shows the inline target switcher only when a controllable remote speaker is actively playing,
 // smart-defaulting to that speaker on shade open unless the user flips to `This Device`.
-inline bool quick_actions_remote_vol_eligible(const DeviceRuntimeState &rs,
+inline bool quick_actions_remote_vol_eligible(const DeviceRuntimeState &,
                                               const MediaState &ms,
                                               uint32_t now_ms) noexcept {
   if (ms.is_local) return false;
-  if (ms.active_speaker.empty() && rs.music.active_speaker_entity.empty()) return false;
+  if (ms.active_speaker.empty()) return false;
   if (!is_music_playing_effective(/*is_remote=*/true, /*local_playing=*/false, ms.state, now_ms)) {
     return false;
   }
@@ -896,21 +896,22 @@ inline bool &pwr_key_wake_consumed() { return runtime_state().nav.pwr_key_wake_c
 
 inline bool &ui_anim_poller_running() { return runtime_state().nav.ui_anim_poller_running; }
 
-template <typename PollerT>
-inline void set_ui_anim_poller(PollerT *tick, bool want) {
-  if (tick == nullptr) return;
-  if (ui_anim_poller_running() == want) return;
-  ui_anim_poller_running() = want;
-  if (want) {
-    tick->start_poller();
-  } else {
-    tick->stop_poller();
-  }
+inline bool can_reuse_wallpaper_for_photo_frame(
+    std::string_view screensaver_photo_url,
+    std::string_view loaded_wallpaper_url,
+    bool has_wallpaper_art) noexcept {
+  return has_wallpaper_art && !screensaver_photo_url.empty() &&
+         screensaver_photo_url == loaded_wallpaper_url;
 }
 
-template <typename PollerT>
-inline void ensure_ui_anim_poller(PollerT *tick) {
-  set_ui_anim_poller(tick, true);
+inline bool has_screensaver_photo_frame_art(
+    bool photo_art_loaded,
+    bool wallpaper_loaded,
+    const DeviceRuntimeState &rs = runtime_state(),
+    const AreaContextState &ac = area_ctx_state()) noexcept {
+  return (photo_art_loaded && !ac.screensaver_photo_url.empty()) ||
+         can_reuse_wallpaper_for_photo_frame(
+             ac.screensaver_photo_url, rs.music.loaded_wallpaper_url, wallpaper_loaded);
 }
 
 // ==============================================================================
@@ -925,19 +926,20 @@ inline uint32_t &last_music_page_req_ms() { return runtime_state().last_music_pa
 inline uint32_t &music_scroll_tap_lockout_until_ms() { return runtime_state().music.scroll_tap_lockout_until_ms; }
 
 
-inline PsramVector<RemoteSlotItem> &remote_slots() { return runtime_state().remote.slots; }
+inline int &remote_active_slot() { return remote_state().active_slot; }
+inline PsramVector<RemoteSlotItem> &remote_slots() { return remote_state().catalog_slots; }
 inline const RemoteSlotItem *remote_slot_at(int idx) noexcept {
-  const auto &slots = runtime_state().remote.slots;
+  const auto &slots = remote_state().catalog_slots;
   if (idx < 0 || static_cast<size_t>(idx) >= slots.size()) return nullptr;
   return &slots[static_cast<size_t>(idx)];
 }
 inline int &remote_control_page() { return runtime_state().remote.control_page; }
-inline std::string &remote_vol_target_name() { return runtime_state().remote.vol_target_name; }
+inline std::string &remote_vol_target_name() { return remote_state().vol_target_name; }
 inline int &remote_target_vol_pct() { return runtime_state().remote.vol_pct; }
 inline int &remote_target_vol_half_pct() { return runtime_state().remote.vol_half_pct; }
 inline bool &remote_vol_muted() { return runtime_state().remote.vol_muted; }
-inline uint16_t &remote_vol_caps() { return runtime_state().remote.vol_caps; }
-inline uint16_t &remote_caps() { return runtime_state().remote.remote_caps; }
+inline uint16_t &remote_vol_caps() { return remote_state().vol_caps; }
+inline uint16_t &remote_caps() { return remote_state().remote_caps; }
 inline uint32_t &remote_last_local_vol_tap_ms() { return runtime_state().remote.last_local_vol_tap_ms; }
 inline bool &remote_has_local_vol_tap() { return runtime_state().remote.has_local_vol_tap; }
 
@@ -964,7 +966,7 @@ inline bool is_configured_remote_slot(std::string_view ent) noexcept {
 }
 
 inline bool has_any_configured_remote() {
-  for (const auto &slot : runtime_state().remote.slots) {
+  for (const auto &slot : remote_state().catalog_slots) {
     if (is_configured_remote_slot(slot.entity_id)) return true;
   }
   return false;
@@ -1004,7 +1006,7 @@ int collect_configured_remote_slots(std::vector<int> &out_slots);
 int collect_other_remote_slots(int active_slot, std::vector<int> &out_slots);
 int resolve_active_remote_slot(int active_slot);
 
-inline std::string &area_available_domains_csv() { return runtime_state().area.available_domains_csv; }
+inline std::string &area_available_domains_csv() { return area_ctx_state().available_domains; }
 inline int &area_cat_dock_page() { return runtime_state().area.cat_dock_page; }
 inline std::string &light_insp_entity_id() { return runtime_state().area.light_insp_entity_id; }
 inline std::string &light_insp_name() { return runtime_state().area.light_insp_name; }
@@ -1077,6 +1079,7 @@ class ProtoDomainReducer {
  public:
   void reset();
   void sync_remote_availability(bool has_remote) noexcept;
+  void sync_active_area(std::string_view area_id) noexcept;
   void reduce(std::string_view domain, uint32_t now_ms);
 
  private:
@@ -1091,6 +1094,8 @@ class ProtoDomainReducer {
   LATTER_NOINLINE void reduce_remote_(uint32_t now_ms);
   LATTER_NOINLINE void reduce_other_domains_(std::string_view sv_dom, uint32_t now_ms);
 
+  uint64_t prev_area_id_hash_{kFnv1a64Offset};
+  uint64_t prev_available_domains_hash_{kFnv1a64Offset};
   uint64_t prev_area_icon_hash_{kFnv1a64Offset};
   uint64_t prev_area_ambient_light_hash_{kFnv1a64Offset};
   uint64_t prev_title_hash_{kFnv1a64Offset};
@@ -1101,6 +1106,7 @@ class ProtoDomainReducer {
   uint64_t prev_spk_name_hash_{kFnv1a64Offset};
   uint64_t prev_art_hash_{kFnv1a64Offset};
   bool prev_is_local_{false};
+  bool prev_area_assigned_{false};
   bool area_telemetry_primed_{false};
   bool active_media_primed_{false};
   bool prev_default_playing_{false};

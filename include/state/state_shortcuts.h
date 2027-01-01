@@ -105,6 +105,17 @@ struct ShortcutsState {
     *this = ShortcutsState{};
   }
 
+  void clear_staging() {
+    staging_epoch = 0;
+    staging_rev = 0;
+    staging_chunk_count = 0;
+    staging_next_chunk = 0;
+    staging_pinned_total = 0;
+    staging_dock_items.clear();
+    staging_pinned_items.clear();
+    staged_pinned_page_titles.clear();
+  }
+
   std::string_view find_pinned_page_title(int logical_page) const noexcept {
     if (logical_page < 0 || logical_page >= kTileGridMaxLogicalPages) return {};
     for (const auto &entry : pinned_page_titles) {

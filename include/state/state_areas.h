@@ -206,8 +206,164 @@ struct HomeHubState {
   }
 };
 
+struct WorldClockCatalogItem {
+  const char *iana;
+  const char *city;
+  int16_t std_offset_min;
+};
+
+inline constexpr WorldClockCatalogItem kWorldClockCatalog[24] = {
+    {"America/Los_Angeles", "Los Angeles", -480},
+    {"America/Denver", "Denver", -420},
+    {"America/Chicago", "Chicago", -360},
+    {"America/New_York", "New York", -300},
+    {"America/Toronto", "Toronto", -300},
+    {"America/Sao_Paulo", "Sao Paulo", -180},
+    {"America/Argentina/Buenos_Aires", "Buenos Aires", -180},
+    {"Pacific/Honolulu", "Honolulu", -600},
+    {"America/Anchorage", "Anchorage", -540},
+    {"Europe/London", "London", 0},
+    {"Europe/Paris", "Paris", 60},
+    {"Europe/Berlin", "Berlin", 60},
+    {"Europe/Zurich", "Zurich", 60},
+    {"Africa/Cairo", "Cairo", 120},
+    {"Africa/Johannesburg", "Johannesburg", 120},
+    {"Asia/Dubai", "Dubai", 240},
+    {"Asia/Kolkata", "Kolkata", 330},
+    {"Asia/Bangkok", "Bangkok", 420},
+    {"Asia/Singapore", "Singapore", 480},
+    {"Asia/Hong_Kong", "Hong Kong", 480},
+    {"Asia/Shanghai", "Shanghai", 480},
+    {"Asia/Tokyo", "Tokyo", 540},
+    {"Asia/Seoul", "Seoul", 540},
+    {"Australia/Sydney", "Sydney", 600},
+};
+inline constexpr size_t kWorldClockCatalogCount =
+    sizeof(kWorldClockCatalog) / sizeof(kWorldClockCatalog[0]);
+
+struct LocalTzInfo {
+  std::string iana = "";
+  std::string city = "";
+  std::string abbr = "";
+  int utc_offset_min = 0;
+  bool is_dst = false;
+  bool valid = false;
+};
+
+struct WorldClockSummaryRecord {
+  std::string iana = "";
+  std::string label = "";
+  std::string abbr = "";
+  int offset_min = 0;
+  bool is_dst = false;
+};
+
+inline std::string format_utc_offset_str(int offset_min) {
+  if (offset_min == 0) return "UTC+0";
+  const char sign = (offset_min >= 0) ? '+' : '-';
+  const int abs_m = std::abs(offset_min);
+  const int h = abs_m / 60;
+  const int m = abs_m % 60;
+  char buf[16];
+  if (m == 0) {
+    std::snprintf(buf, sizeof(buf), "UTC%c%d", sign, h);
+  } else {
+    std::snprintf(buf, sizeof(buf), "UTC%c%d:%02d", sign, h, m);
+  }
+  return std::string(buf);
+}
+
+inline std::string city_from_iana_fallback(std::string_view iana) {
+  for (const auto &item : kWorldClockCatalog) {
+    if (iana == item.iana) return item.city;
+  }
+  const size_t slash = iana.rfind('/');
+  std::string city(slash == std::string_view::npos ? iana : iana.substr(slash + 1));
+  for (char &c : city) {
+    if (c == '_') c = ' ';
+  }
+  return city;
+}
+
+LATTER_NOINLINE inline LocalTzInfo parse_local_tz_info(std::string_view raw) {
+  LocalTzInfo info{};
+  if (raw.empty()) return info;
+  JsonCursor cur(raw);
+  JsonObjectIter obj{};
+  if (!cur.enter_object(obj)) return info;
+  std::string_view key;
+  std::string key_scratch;
+  int off = 0;
+  bool ok = true;
+  while (cur.next_key(obj, key, key_scratch)) {
+    if (key == "z") {
+      ok = cur.read_string_or_null(info.iana);
+    } else if (key == "c") {
+      ok = cur.read_string_or_null(info.city);
+    } else if (key == "a") {
+      ok = cur.read_string_or_null(info.abbr);
+    } else if (key == "o") {
+      ok = cur.read_int_or(off, 0);
+    } else if (key == "d") {
+      ok = cur.read_bool_or(info.is_dst, false);
+    } else {
+      ok = cur.skip_value();
+    }
+    if (!ok) return LocalTzInfo{};
+  }
+  if (!cur.ok() || info.iana.empty()) return LocalTzInfo{};
+  if (info.city.empty()) info.city = city_from_iana_fallback(info.iana);
+  info.utc_offset_min = std::clamp(off, -840, 840);
+  if (info.abbr.empty()) info.abbr = format_utc_offset_str(info.utc_offset_min);
+  info.valid = true;
+  return info;
+}
+
+LATTER_NOINLINE inline size_t parse_world_clocks_summary_json(
+    std::string_view raw, WorldClockSummaryRecord *out, size_t max_records) {
+  if (raw.empty() || out == nullptr || max_records == 0U) return 0U;
+  JsonCursor cur(raw);
+  JsonArrayIter arr{};
+  if (!cur.enter_array(arr)) return 0U;
+  size_t cnt = 0U;
+  std::string key_scratch;
+  while (cur.next_elem(arr) && cnt < max_records) {
+    if (cur.peek_type() != JsonType::Object) {
+      if (!cur.skip_value()) break;
+      continue;
+    }
+    JsonObjectIter obj{};
+    if (!cur.enter_object(obj)) break;
+    WorldClockSummaryRecord rec{};
+    std::string_view key;
+    bool ok = true;
+    while (cur.next_key(obj, key, key_scratch)) {
+      if (key == "z") {
+        ok = cur.read_string_or_null(rec.iana);
+      } else if (key == "l" || key == "c") {
+        ok = cur.read_string_or_null(rec.label);
+      } else if (key == "a") {
+        ok = cur.read_string_or_null(rec.abbr);
+      } else if (key == "o") {
+        ok = cur.read_int_or(rec.offset_min, 0);
+      } else if (key == "d") {
+        ok = cur.read_bool_or(rec.is_dst, false);
+      } else {
+        ok = cur.skip_value();
+      }
+      if (!ok) break;
+    }
+    if (!ok || !cur.ok()) break;
+    if (!rec.iana.empty()) {
+      out[cnt++] = std::move(rec);
+    }
+  }
+  return cnt;
+}
+
 // Protocol v1 area_telemetry + device_media_urls + device_runtime_config state.
 struct AreaContextState {
+  static constexpr size_t kMaxWorldClockSummary = static_cast<size_t>(kLimitWorldClocksMax);
   uint32_t telemetry_epoch = 0;
   uint32_t telemetry_rev = 0;
   uint32_t media_epoch = 0;
@@ -219,7 +375,7 @@ struct AreaContextState {
   std::string area_name = "";
   std::string site_id = "";
   std::string ble_closest_proxy = "";
-  std::string wallpaper_url = "";
+  PsramString wallpaper_url = "";
   std::string available_domains = "";
   float area_temp = NAN;
   float area_humidity = NAN;
@@ -229,13 +385,31 @@ struct AreaContextState {
   std::string activity_sources = "";     // csv of source keys; empty = not set -> kDefaultActivitySources
   std::string security_pin_policy = "";  // "allow" | "require_pin" | "block"
   std::string area_icon = "";            // Home Assistant AreaEntry icon (e.g. "mdi:sofa") or inferred archetype icon
-  std::string local_tz_info = "";        // "<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst_0_or_1>"
-  std::string world_clocks_summary = ""; // ";"-delimited "<iana>|<city>|<abbr>|<utc_offset_min>|<is_dst_0_or_1>"
-  std::string screensaver_photo_url = "";
-  std::string va_asset_url = "";         // Signed URL for custom voice assistant character/sprite asset
+  LocalTzInfo local_tz{};
+  uint64_t local_tz_hash = 0ULL;
+  std::array<WorldClockSummaryRecord, kMaxWorldClockSummary> world_clocks{};
+  uint8_t world_clocks_count = 0;
+  PsramString screensaver_photo_url = "";
+  PsramString va_asset_url = "";         // Signed URL for custom voice assistant character/sprite asset
   std::string area_ambient_light = "";   // Canonical "<pct>:<lux>" change token from {"pct":0..100,"lux":"..."}, empty when null
   int8_t area_ambient_pct = -1;          // 0..100 parsed calibrated ambient light; -1 when unavailable
   bool boot_synced = false;              // True once the first live area_telemetry with a non-empty area_id has hydrated
+
+  void set_local_tz_json(std::string_view raw) {
+    local_tz = parse_local_tz_info(raw);
+    local_tz_hash = raw.empty() ? 0ULL : fnv1a_64(raw);
+  }
+
+  void set_world_clocks_json(std::string_view raw) {
+    for (auto &w : world_clocks) w = WorldClockSummaryRecord{};
+    world_clocks_count = static_cast<uint8_t>(
+        parse_world_clocks_summary_json(raw, world_clocks.data(), world_clocks.size()));
+  }
+
+  void clear_world_clocks() noexcept {
+    for (auto &w : world_clocks) w = WorldClockSummaryRecord{};
+    world_clocks_count = 0U;
+  }
 };
 
 struct RemoteSlotItem {
@@ -273,6 +447,7 @@ struct RemoteState {
   uint16_t remote_caps = 0;
   bool session_active = false;           // Causal echo: true when HA packed this frame while Remote app session is active
   bool cold_has_remote = false;          // Cold-boot structural hint from HibernateSnapshot until live remote_catalog arrives
+  bool deferred_empty_catalog = false;   // Defers un-acked empty catalog eviction while PageId::REMOTE is open
 
   void clear_catalog_staging() {
     stage_epoch = 0U;
@@ -288,12 +463,8 @@ struct RemoteState {
 struct AreaRuntimeState {
   std::string browse_mode = "entities";
   std::string domain_filter = "scene";
-  std::string active_area_id = "";
-  std::string active_area_name = "Area Control";
-  std::string available_domains_csv = "";
   int cat_dock_page = 0;
   int more_cat_page = 0;
-  std::string alarm_state = "";
   std::string alarm_service = "alarm_control_panel.alarm_disarm";
   std::string target_entity_id = "";
   std::string target_action = "toggle";
@@ -428,18 +599,13 @@ inline bool sync_light_inspector_from_slot(const BrowseSlotItem &slot,
 
 struct RemoteRuntimeState {
   static constexpr int kMaxSlots = kLimitRemotesMaxRecords;
-  int active_slot = 0;
   int control_page = 0;
   int mode_bar_win_start = 0;
-  PsramVector<RemoteSlotItem> slots{};
   std::string action_feedback = "";
   uint32_t feedback_timer = 0;
-  std::string vol_target_name = "";
   int vol_pct = -1;
   int vol_half_pct = -1;
   bool vol_muted = false;
-  uint16_t vol_caps = 0;
-  uint16_t remote_caps = 0;
   bool dictation_active = false;
   std::string dictation_text = "";
   static constexpr uint32_t kVolHoldoffMs = 3000U;

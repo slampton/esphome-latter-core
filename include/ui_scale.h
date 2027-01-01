@@ -121,18 +121,9 @@ inline constexpr int dp_px_for(int dp, int scale_milli) noexcept {
   return -((-dp * scale_milli + 500) / 1000);
 }
 
-inline constexpr float dp_f_for(float dp, int scale_milli) noexcept {
-  return dp * (static_cast<float>(scale_milli) * 0.001f);
-}
-
 inline constexpr int px_to_dp_for(int px, int scale_milli) noexcept {
   const int s = (scale_milli > 100) ? scale_milli : 1000;
   return (px * 1000 + s / 2) / s;
-}
-
-inline constexpr int mm_ceil_px_for(int mm_x10, int ppi) noexcept {
-  const int eff_ppi = (ppi > 50) ? ppi : 266;
-  return (mm_x10 * eff_ppi + 253) / 254;
 }
 
 inline constexpr UiDisplaySpec current_display_spec() noexcept {
@@ -156,7 +147,7 @@ inline constexpr int dp_px(int dp) noexcept {
 }
 
 inline constexpr float dp_f(float dp) noexcept {
-  return dp_f_for(dp, kUiScaleMilli);
+  return dp * (static_cast<float>(kUiScaleMilli) * 0.001f);
 }
 
 // Proportional 466 px full-bleed canvas scaler for circular horology, tools & games artwork.
@@ -205,7 +196,7 @@ inline constexpr AutoFontSizes compute_auto_font_sizes(const UiDisplaySpec &spec
   const int micro = std::max(12, std::max(floor_micro, raw_micro));
 
   const int raw_small = dp_px_for(21, s);
-  const int floor_small = mm_ceil_px_for(20, eff_ppi);
+  const int floor_small = (20 * eff_ppi + 253) / 254;
   const int small = std::max(15, std::max(floor_small, raw_small));
 
   const int cap_btn = (eff_w * 71) / 1000;

@@ -67,10 +67,8 @@ void draw_qa_mode_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (active) {
     const int dot_r = std::clamp(dp_px(3), 3, 5);
     const int dot_off = std::max(8, dp_px(10));
-    const int dot_cx = x0 + w - dot_off;
-    const int dot_cy = y0 + dot_off;
-    fast_filled_circle_aa(it, dot_cx + 1, dot_cy + 1, dot_r, kChromeShadow);
-    fast_filled_circle_aa(it, dot_cx, dot_cy, dot_r, theme_primary);
+    fast_filled_circle_aa(it, x0 + w - dot_off + 1, y0 + dot_off + 1, dot_r, kChromeShadow);
+    fast_filled_circle_aa(it, x0 + w - dot_off, y0 + dot_off, dot_r, theme_primary);
   }
 
   int line_h = kAutoFonts.small;
@@ -81,10 +79,9 @@ void draw_qa_mode_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   }
 
   const int ic_px = std::clamp(std::min(h / 2 - dp_px(4), dp_px(30)), 18, dp_px(32));
-  const int gap_ic_lbl = std::max(4, dp_px(6));
   const VStackItem tile_items[2] = {
       {ic_px, 0, -1},
-      {line_h, gap_ic_lbl, 2},
+      {line_h, std::max(4, dp_px(6)), 2},
   };
   const int v_pad = std::max(4, dp_px(6));
   const VStackLayout tv = solve_vstack(y0 + v_pad, y0 + h - v_pad, tile_items, 2, true);
@@ -94,8 +91,7 @@ void draw_qa_mode_tile(Rgb565Surface &it, int cx, int cy, int w, int h,
   if (font != nullptr && full_label != nullptr) {
     const int max_txt_w = std::max(28, w - dp_px(12));
     const char *chosen = pick_qa_label(font, max_txt_w, full_label, short_label);
-    const std::string fit_lbl = fit_text_to_width_font(std::string(chosen), max_txt_w, font);
-    ui::shadow_print(it, cx, tv.cy[1], font, text_c, UiTextAlign::CENTER, fit_lbl.c_str());
+    ui::shadow_print_fit(it, cx, tv.cy[1], font, text_c, UiTextAlign::CENTER, chosen, max_txt_w);
   }
 
   if (widget_id != WidgetId::NONE) {
@@ -110,8 +106,7 @@ void draw_qa_power_pill(Rgb565Surface &it, int x0, int w, int cy, int h,
                         UiColor col_white, UiFontView font,
                         uint16_t widget_id, int min_hit_w, int min_hit_h) {
   const int icon_px = std::min(ui::inline_icon_px(kAutoFonts.small), std::max(14, h - dp_px(10)));
-  const int icon_gap = dp_px(5);
-  const int max_txt_w = std::max(24, w - icon_px - icon_gap - dp_px(18));
+  const int max_txt_w = std::max(24, w - icon_px - dp_px(23));
   const char *chosen = pick_qa_label(font, max_txt_w, full_label, short_label);
 
   ui::action_pill(it, x0, w, cy, h,
@@ -125,7 +120,92 @@ void draw_qa_power_pill(Rgb565Surface &it, int x0, int w, int cy, int h,
   }
 }
 
+struct QaRowStack {
+  int row_cy[4]{};
+  int row_h[4]{};
+  int vol_sw_cy{0};
+  int vol_sw_h{0};
+};
+
+inline QaRowStack solve_qa_row_stack(bool show_vol_switcher) noexcept {
+  const auto &ly = layout();
+  constexpr bool kCompactRound = (LATTER_ROUND_DISPLAY != 0) && (LATTER_SCREEN_H < 400);
+  constexpr bool kStationary = (LATTER_IS_STATIONARY != 0);
+
+  const int band_top = ly.hdr_y + std::max(dp_px(18), kAutoFonts.small / 2 + dp_px(10));
+  const int band_bot = ly.back_y - dp_px(18);
+  const int avail_h = std::max(140, band_bot - band_top);
+  const int min_g_lvl = show_vol_switcher ? std::max(5, dp_px(6)) : std::max(6, dp_px(8));
+  const int min_g_sec = show_vol_switcher ? std::max(min_g_lvl + 3, dp_px(10)) : std::max(9, dp_px(12));
+  const int pref_g_lvl = show_vol_switcher
+                             ? std::max(min_g_lvl + 2, dp_px(kStationary ? 20 : (LATTER_ROUND_DISPLAY ? 11 : 14)))
+                             : std::max(min_g_lvl + 2, dp_px(kStationary ? 24 : (LATTER_ROUND_DISPLAY ? 15 : 18)));
+  const int pref_g_sec = show_vol_switcher
+                             ? std::max(min_g_sec + 4, dp_px(kStationary ? 36 : (LATTER_ROUND_DISPLAY ? 20 : 24)))
+                             : std::max(min_g_sec + 4, dp_px(kStationary ? 40 : (LATTER_ROUND_DISPLAY ? 23 : 28)));
+  const int vol_sw_h = show_vol_switcher
+                           ? std::clamp(kAutoFonts.small + dp_px(4), dp_px(20), dp_px(34))
+                           : 0;
+  const int min_g_sw_vol = show_vol_switcher ? std::max(2, dp_px(2)) : 0;
+  const int pref_g_sw_vol = show_vol_switcher
+                                ? std::max(min_g_sw_vol + 1, dp_px(kStationary ? 6 : 4))
+                                : 0;
+  const int min_gaps_sum = min_g_lvl + min_g_sw_vol + 2 * min_g_sec;
+
+  int bri_h = kCompactRound ? std::clamp(dp_px(44), 36, dp_px(48))
+                            : std::clamp(dp_px(kStationary ? 56 : 50), 38, dp_px(64));
+  int vol_h = bri_h;
+  int pwr_h = (LATTER_HAS_BATTERY != 0)
+                  ? bri_h
+                  : std::clamp(dp_px(kStationary ? 60 : 50), 38, dp_px(66));
+  const int pref_bento = kCompactRound ? dp_px(56) : dp_px(kStationary ? 78 : 66);
+  const int max_bento_budget = avail_h - (bri_h + vol_sw_h + vol_h + pwr_h + min_gaps_sum);
+  int bento_h = std::clamp(pref_bento, std::min(bri_h, std::max(36, max_bento_budget)),
+                           std::max(36, std::min(dp_px(88), max_bento_budget)));
+  if (bri_h + vol_sw_h + vol_h + bento_h + pwr_h + min_gaps_sum > avail_h) {
+    const int row_budget = std::max(120, avail_h - vol_sw_h - min_gaps_sum);
+    const int base_row = std::max(30, row_budget / 4);
+    bri_h = vol_h = pwr_h = base_row;
+    bento_h = std::max(base_row, row_budget - 3 * base_row);
+  }
+
+  QaRowStack st{
+      {0, 0, 0, 0},
+      {bri_h, vol_h, bento_h, pwr_h},
+      0,
+      vol_sw_h,
+  };
+  VStackItem items[5]{};
+  int n = 0;
+  items[n++] = {bri_h, 0, -1};
+  if (show_vol_switcher) {
+    items[n++] = {vol_sw_h, pref_g_lvl, min_g_lvl};
+    items[n++] = {vol_h, pref_g_sw_vol, min_g_sw_vol};
+  } else {
+    items[n++] = {vol_h, pref_g_lvl, min_g_lvl};
+  }
+  items[n++] = {bento_h, pref_g_sec, min_g_sec};
+  items[n++] = {pwr_h, pref_g_sec, min_g_sec};
+  const VStackLayout vs = solve_vstack(band_top, band_bot, items, n, true);
+  st.row_cy[0] = vs.cy[0];
+  const int off = show_vol_switcher ? 1 : 0;
+  if (show_vol_switcher) st.vol_sw_cy = vs.cy[1];
+  for (int i = 1; i < 4; ++i) st.row_cy[i] = vs.cy[i + off];
+  return st;
+}
+
 }  // namespace
+
+void quick_actions_row_dirty_band(int row_idx, int &out_y0, int &out_y1, uint32_t now_ms) noexcept {
+  const bool show_sw = quick_actions_remote_vol_eligible(runtime_state(), media_state(), now_ms);
+  const QaRowStack st = solve_qa_row_stack(show_sw);
+  const int r = std::clamp(row_idx, 0, 3);
+  const int pad = std::max(4, dp_px(4));
+  const int y0 = st.row_cy[r] - st.row_h[r] / 2;
+  const int y1 = y0 + st.row_h[r] - 1;
+  out_y0 = std::max(0, y0 - pad);
+  out_y1 = std::min(SCREEN_H - 1, y1 + pad);
+}
 
 void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st) {
@@ -136,29 +216,31 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   const auto &ly = layout();
   const bool show_vol_switcher = quick_actions_remote_vol_eligible(rs, ms, ctx.now_ms);
   const bool controls_remote = quick_actions_controls_remote_volume(rs, ms, ctx.now_ms);
-  const auto g = compute_quick_actions_geom(show_vol_switcher);
+  const int min_hit = ly.min_hit_px();
   const int row_min_h = ly.min_row_hit_px();
   const int cx = st.cx;
   const int cy = st.cy;
+  (void)cy;
+  constexpr bool kCompactRound = (LATTER_ROUND_DISPLAY != 0) && (LATTER_SCREEN_H < 400);
+  constexpr bool kStationary = (LATTER_IS_STATIONARY != 0);
 
-  // Single backdrop paint respecting user-configured Day/Night Sky, Custom Wallpaper, or Solid Black.
-  if (is_day_night_sky_wallpaper_url(ac.wallpaper_url)) {
-    const auto &ws_qa = weather_state();
-    if (has_known_day_night_phase(ws_qa.sun_state, ctx.now.is_valid(), ctx.now.hour)) {
-      render_static_day_night_sky_base(
-          it, cx, cy,
-          resolve_day_night_sky_is_night(ws_qa.sun_state, ctx.now.is_valid(), ctx.now.hour));
-    } else {
-      frame_base(it, st.col_bg);
-    }
-  } else {
-    const bool has_wall = (!ac.wallpaper_url.empty() &&
-                           ac.wallpaper_url == rs.music.loaded_wallpaper_url &&
-                           ctx.home_wallpaper_art.valid());
-    render_page_wallpaper_base(it, ctx.home_wallpaper_art, has_wall, cx, st.col_bg);
+  const QaRowStack qst = solve_qa_row_stack(show_vol_switcher);
+  const int (&row_cy)[4] = qst.row_cy;
+  const int (&row_h_arr)[4] = qst.row_h;
+  const int vol_sw_cy = qst.vol_sw_cy;
+  const int vol_sw_h = qst.vol_sw_h;
+  const int side_inset = dp_px(14);
+  const int col_cap = std::min(ly.w - 2 * side_inset, dp_px(460));
+  int row_w_arr[4]{};
+  for (int i = 0; i < 4; ++i) {
+    int rw = std::min(col_cap, ly.band_safe_span(row_cy[i], row_h_arr[i], side_inset));
+    if (rw < 160) rw = std::min(ly.w - 16, 160);
+    row_w_arr[i] = rw & ~1;
   }
+  const int tile_gap = std::max(10, dp_px(kStationary ? 18 : (kCompactRound ? 10 : 13)));
 
-  // Live Context Header at ly.hdr_y: "<time> · <Area>" (mains) or "<time> · <batt%>" (battery)
+  ui::render_non_art_backdrop(it, ctx);
+
   {
     char t_buf[16];
     char ampm_buf[8] = "";
@@ -181,13 +263,8 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       std::snprintf(hdr_buf, sizeof(hdr_buf), "%s · %s", time_full, kUnknownGlyph);
     } else {
       const int batt_pct = std::clamp(static_cast<int>(std::lround(rs.hw_batt_level)), 0, 100);
-      if (rs.hw_batt_charging) {
-        std::snprintf(hdr_buf, sizeof(hdr_buf), "%s · %d%% Chg", time_full, batt_pct);
-      } else if (rs.hw_usb_connected) {
-        std::snprintf(hdr_buf, sizeof(hdr_buf), "%s · %d%% USB", time_full, batt_pct);
-      } else {
-        std::snprintf(hdr_buf, sizeof(hdr_buf), "%s · %d%%", time_full, batt_pct);
-      }
+      const char *sfx = rs.hw_batt_charging ? " Chg" : (rs.hw_usb_connected ? " USB" : "");
+      std::snprintf(hdr_buf, sizeof(hdr_buf), "%s · %d%%%s", time_full, batt_pct, sfx);
     }
 #else
     const std::string &area_lbl = !ac.area_name.empty() ? ac.area_name : latter_area_label();
@@ -202,7 +279,7 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     ui::chrome_print(it, cx, ly.hdr_y, ctx.font_small, st.col_white, UiTextAlign::CENTER, fit_hdr.c_str());
   }
 
-  // Zone 0: Tactile Brightness Thumb Slider (1..100%) with clean uncut percentage readout
+  // Zone 0: Tactile Brightness Thumb Slider (1..100%)
   const auto bri = resolve_active_brightness_target(
       prefs, weather_state().sun_state, ctx.now.is_valid(),
       ctx.now.is_valid() ? ctx.now.hour : 12,
@@ -210,43 +287,29 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   {
     const int bri_pct = std::clamp(static_cast<int>(bri.pct), 1, 100);
     const float bri_frac = static_cast<float>(bri_pct - 1) / 99.0f;
-    const int y_mid = g.row_cy[kQuickActionsBriRowIdx];
-    const int row_h = g.row_h[kQuickActionsBriRowIdx];
-    const int row_w = g.row_w[kQuickActionsBriRowIdx];
-    const int x0 = g.bri_x0;
-    const int y0 = g.bri_y0;
+    const int y_mid = row_cy[kQuickActionsBriRowIdx];
+    const int row_h = row_h_arr[kQuickActionsBriRowIdx];
+    const int row_w = row_w_arr[kQuickActionsBriRowIdx];
+    const int x0 = cx - row_w / 2;
+    const int y0 = y_mid - row_h / 2;
+    const int bar_h = std::clamp(dp_px(12), 8, 18);
+    const int thumb_r = std::clamp(bar_h / 2 + dp_px(4), 8, 16);
+    const int pad_l = dp_px(12);
+    const int ic_sz = std::clamp(std::min(inline_icon_px_for(kAutoFonts.small), std::max(20, row_h - dp_px(14))),
+                                 20, dp_px(32));
+    const int lbl_space = std::max(dp_px(56), (kAutoFonts.small * 28) / 10 + dp_px(18));
+    const int track_x0 = x0 + pad_l + ic_sz + dp_px(12);
+    const int track_w = std::max(dp_px(72), (x0 + row_w - lbl_space) - track_x0);
 
     render_card_box(it, x0, y0, row_w, row_h,
                     ui::chrome_card_bg_on(), ui::chrome_card_brd_on(),
                     kRadiusCardPx(), GlassVariant::Clear, st.col_white);
-
-    render_mdi_icon(it, "mdi:white-balance-sunny", g.bri_ic_cx, y_mid, g.bri_ic_sz,
+    render_mdi_icon(it, "mdi:white-balance-sunny", x0 + pad_l + ic_sz / 2, y_mid, ic_sz,
                     st.col_white, true, "mdi:brightness-6");
-
-    const int bar_h = g.bri_bar_h;
-    const int bar_y0 = y_mid - bar_h / 2;
-    const float bar_r = 0.5f * static_cast<float>(bar_h);
-    const int track_x0 = g.bri_track_x0;
-    const int track_w = g.bri_track_w;
-
-    fill_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r, kChromeLightRailTrack);
-    stroke_round_rect_aa(it, track_x0, bar_y0, track_w, bar_h, bar_r,
-                         ui::chrome_card_brd_off(), kChromeLightRailTrack, 1);
-    const int fill_w = static_cast<int>(std::lround(bri_frac * static_cast<float>(track_w)));
-    if (fill_w >= bar_h) {
-      fill_round_rect_aa(it, track_x0, bar_y0, fill_w, bar_h, bar_r, st.theme_primary);
-    } else if (fill_w > 2) {
-      fill_round_rect_aa(it, track_x0, bar_y0, std::min(track_w, bar_h), bar_h, bar_r, st.theme_primary);
-    }
-
-    const int thumb_r = g.bri_thumb_r;
-    const int thumb_min_x = track_x0 + thumb_r;
-    const int thumb_max_x = std::max(thumb_min_x, track_x0 + track_w - thumb_r);
-    const int thumb_x = thumb_min_x + static_cast<int>(std::lround(bri_frac * static_cast<float>(thumb_max_x - thumb_min_x)));
-    fast_filled_circle_aa(it, thumb_x + 1, y_mid + 1, thumb_r + 1, kChromeShadow);
-    fast_filled_circle_aa(it, thumb_x, y_mid, thumb_r + 1, kChromeSliderThumbRing);
-    fast_filled_circle_aa(it, thumb_x, y_mid, thumb_r - 1, kChromeSliderThumb);
-    fast_filled_circle_aa(it, thumb_x, y_mid, std::max(3, thumb_r - 4), st.theme_primary);
+    ui::inline_slider(it, track_x0, track_w, y_mid, bar_h, y0, row_h,
+                      bri_frac, st.theme_primary, WidgetId::QUICK_BRI_SLIDER,
+                      static_cast<int16_t>(bri.kind),
+                      qa_required_hit_pad(track_w, row_h, min_hit, row_min_h), thumb_r);
 
     char bri_txt[12];
     std::snprintf(bri_txt, sizeof(bri_txt), "%d%%", bri_pct);
@@ -254,47 +317,30 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const std::string fit_bri = fit_text_to_width_font(std::string(bri_txt), lbl_max_w, ctx.font_small);
     ui::shadow_print(it, x0 + row_w - dp_px(12), y_mid, ctx.font_small, st.col_white,
                      UiTextAlign::CENTER_RIGHT, fit_bri.c_str());
-
-    frame_hits().add_rect(track_x0, y0, track_w, row_h,
-                          WidgetId::QUICK_BRI_SLIDER, kHitTap | kHitHorizSlider,
-                          static_cast<int16_t>(bri.kind),
-                          qa_required_hit_pad(track_w, row_h, g.min_hit, row_min_h));
   }
 
-  // Zone 1a: Contextual Volume Target Switcher (D-142: shown only while a controllable
-  // remote speaker is actively playing; 1-tap flips between Remote Speaker and This Device).
-  if (g.has_vol_switcher) {
-    std::string target_lbl;
-    const char *lead_mdi = "mdi:speaker";
-    UiColor txt_col = st.col_silver;
-    UiColor swap_col = st.col_slate;
-    if (controls_remote) {
-      lead_mdi = "mdi:speaker-wireless";
-      txt_col = st.col_white;
-      swap_col = st.theme_primary;
-      if (!ms.speaker_name.empty()) {
-        target_lbl = ms.speaker_name;
-      } else if (!rs.music.active_speaker_name.empty()) {
-        target_lbl = rs.music.active_speaker_name;
-      } else {
-        target_lbl = "Music Speaker";
-      }
-    } else {
-      target_lbl = "This Device";
-    }
+  // Zone 1a: Contextual Volume Target Switcher
+  if (show_vol_switcher) {
+    int vol_sw_max_w = std::min(col_cap, ly.band_safe_span(vol_sw_cy, vol_sw_h, side_inset));
+    if (vol_sw_max_w < 120) vol_sw_max_w = std::min(ly.w - 16, 120);
+    vol_sw_max_w &= ~1;
+    const std::string target_lbl =
+        controls_remote ? (!ms.speaker_name.empty() ? ms.speaker_name : "Music Speaker") : "This Device";
     const int sw_vis_w = ui::context_switcher_row(
-        it, cx, g.vol_sw_cy, g.vol_sw_max_w,
-        lead_mdi, target_lbl, ctx.font_small, kAutoFonts.small,
-        txt_col, swap_col, "mdi:speaker", "mdi:swap-horizontal");
+        it, cx, vol_sw_cy, vol_sw_max_w,
+        controls_remote ? "mdi:speaker-wireless" : "mdi:speaker",
+        target_lbl, ctx.font_small, kAutoFonts.small,
+        controls_remote ? st.col_white : st.col_silver,
+        controls_remote ? st.theme_primary : st.col_slate,
+        "mdi:speaker", "mdi:swap-horizontal");
     const int sw_hit_w = std::clamp(sw_vis_w + dp_px(24),
-                                    std::min(g.vol_sw_max_w, g.min_hit), g.vol_sw_max_w);
-    const int sw_y0 = g.vol_sw_cy - g.vol_sw_h / 2;
-    frame_hits().add_rect(cx - sw_hit_w / 2, sw_y0, sw_hit_w, g.vol_sw_h,
+                                    std::min(vol_sw_max_w, min_hit), vol_sw_max_w);
+    frame_hits().add_rect(cx - sw_hit_w / 2, vol_sw_cy - vol_sw_h / 2, sw_hit_w, vol_sw_h,
                           WidgetId::QUICK_VOL_TARGET_BTN, kHitTap, 0,
-                          qa_required_hit_pad(sw_hit_w, g.vol_sw_h, g.min_hit, row_min_h));
+                          qa_required_hit_pad(sw_hit_w, vol_sw_h, min_hit, row_min_h));
   }
 
-  // Zone 1: Volume Stepper Deck (Mute orb + [ - | % + visual level meter | + ] rocker)
+  // Zone 1: Volume Stepper Deck
   {
     const bool can_step = !controls_remote ||
                           (ms.media_caps == 0U) ||
@@ -305,12 +351,26 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const int vol_pct = std::clamp(controls_remote ? rs.music.remote_vol_pct : ctx.spk_vol_pct, 0, 100);
     const int vol_half_pct = half_step ? std::clamp(rs.music.remote_vol_half_pct, 0, 200) : (vol_pct * 2);
     const bool muted = controls_remote ? (can_mute && ms.muted) : (vol_pct == 0);
-    const int y_mid = g.row_cy[kQuickActionsVolRowIdx];
-    const int row_h = g.row_h[kQuickActionsVolRowIdx];
+    const int y_mid = row_cy[kQuickActionsVolRowIdx];
+    const int row_h = row_h_arr[kQuickActionsVolRowIdx];
+    const int row_w = row_w_arr[kQuickActionsVolRowIdx];
     const int y0 = y_mid - row_h / 2;
+    const int vol_mute_r = std::max(16, row_h / 2);
+    const int mute_d = 2 * vol_mute_r + 1;
+    const int vol_x0 = cx - row_w / 2;
+    const int vol_card_x0 = vol_x0 + mute_d + tile_gap;
+    const int vol_card_w = std::max(dp_px(120), row_w - mute_d - tile_gap);
+    const int btn_w = std::clamp(
+        std::max(row_h, std::max(min_hit, kStationary ? dp_px(64) : 0)),
+        row_h, std::max(row_h, (vol_card_w * 34) / 100));
+    const int vol_well_w = std::max(24, vol_card_w - 2 * btn_w);
+    const int vol_bar_pad = std::clamp(dp_px(12), 6, std::max(6, vol_well_w / 6));
+    const int vol_bar_x0 = vol_card_x0 + btn_w + vol_bar_pad;
+    const int vol_bar_w = std::max(24, vol_well_w - 2 * vol_bar_pad);
+    const int vol_bar_h = std::clamp(dp_px(8), 6, 12);
 
     ui::icon_circle_button(
-        it, g.vol_mute_cx, y_mid, g.vol_mute_r,
+        it, vol_x0 + vol_mute_r, y_mid, vol_mute_r,
         !can_mute ? ui::chrome_card_bg_off()
                   : (muted ? ui::chrome_danger_bg() : ui::chrome_card_bg_off()),
         !can_mute ? ui::chrome_card_brd_off()
@@ -324,38 +384,31 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
     const uint16_t pressed_wid = (gest.active && !gest.swipe_committed && !gest.tap_cancelled)
                                      ? gest.pressed_wid
                                      : WidgetId::NONE;
-    const bool down_pressed = can_step && (pressed_wid == WidgetId::QUICK_VOL_DOWN_BTN);
-    const bool up_pressed = can_step && (pressed_wid == WidgetId::QUICK_VOL_UP_BTN);
-
-    render_card_box(it, g.vol_card_x0, y0, g.vol_card_w, row_h,
+    render_card_box(it, vol_card_x0, y0, vol_card_w, row_h,
                     can_step ? ui::chrome_card_bg_on() : ui::chrome_card_bg_off(),
                     can_step ? ui::chrome_card_brd_on() : ui::chrome_card_brd_off(),
                     kRadiusCardPx(), GlassVariant::Clear, can_step ? st.col_white : ctx.col_gray);
 
-    const int btn_w = g.vol_btn_w;
-    const int down_x0 = g.vol_card_x0;
-    const int up_x0 = g.vol_card_x0 + g.vol_card_w - btn_w;
+    const int up_x0 = vol_card_x0 + vol_card_w - btn_w;
     const int card_r = kRadiusCardPx();
-
-    if (down_pressed) {
-      fill_round_rect_glass(it, down_x0 + 2, y0 + 2, btn_w - 4, row_h - 4,
+    if (can_step && pressed_wid == WidgetId::QUICK_VOL_DOWN_BTN) {
+      fill_round_rect_glass(it, vol_card_x0 + 2, y0 + 2, btn_w - 4, row_h - 4,
                             static_cast<float>(std::max(2, card_r - 2)), st.theme_primary, 112, 84);
     }
-    if (up_pressed) {
+    if (can_step && pressed_wid == WidgetId::QUICK_VOL_UP_BTN) {
       fill_round_rect_glass(it, up_x0 + 2, y0 + 2, btn_w - 4, row_h - 4,
                             static_cast<float>(std::max(2, card_r - 2)), st.theme_primary, 112, 84);
     }
 
     const int div_h = std::max(14, row_h - dp_px(18));
-    const int div_y0 = y_mid - div_h / 2;
-    fast_vline(it, down_x0 + btn_w, div_y0, div_h, ui::chrome_card_brd_off());
-    fast_vline(it, up_x0 - 1, div_y0, div_h, ui::chrome_card_brd_off());
+    fast_vline(it, vol_card_x0 + btn_w, y_mid - div_h / 2, div_h, ui::chrome_card_brd_off());
+    fast_vline(it, up_x0 - 1, y_mid - div_h / 2, div_h, ui::chrome_card_brd_off());
 
     const int step_ic = std::clamp(dp_px(20), 15, 28);
-    const UiColor minus_col = !can_step ? ctx.col_gray : ((has_pct && vol_half_pct <= 0) ? st.col_slate : st.col_white);
-    const UiColor plus_col = !can_step ? ctx.col_gray : ((has_pct && vol_half_pct >= 200) ? st.col_slate : st.col_white);
-    render_mdi_icon(it, "mdi:minus", down_x0 + btn_w / 2, y_mid, step_ic, minus_col, true);
-    render_mdi_icon(it, "mdi:plus", up_x0 + btn_w / 2, y_mid, step_ic, plus_col, true);
+    render_mdi_icon(it, "mdi:minus", vol_card_x0 + btn_w / 2, y_mid, step_ic,
+                    !can_step ? ctx.col_gray : ((has_pct && vol_half_pct <= 0) ? st.col_slate : st.col_white), true);
+    render_mdi_icon(it, "mdi:plus", up_x0 + btn_w / 2, y_mid, step_ic,
+                    !can_step ? ctx.col_gray : ((has_pct && vol_half_pct >= 200) ? st.col_slate : st.col_white), true);
 
     char vol_buf[16];
     if (muted) {
@@ -370,10 +423,9 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       std::snprintf(vol_buf, sizeof(vol_buf), "%s", kUnknownGlyph);
     }
 
-    const int mid_cx = g.vol_card_x0 + g.vol_card_w / 2;
-    const int mid_max_w = std::max(36, g.vol_card_w - 2 * btn_w - dp_px(8));
-    const UiFontView vol_font =
-        ui::pick_fitting_font(vol_buf, mid_max_w, ctx.font_small, ctx.font_micro);
+    const int mid_cx = vol_card_x0 + vol_card_w / 2;
+    const int mid_max_w = std::max(36, vol_card_w - 2 * btn_w - dp_px(8));
+    const UiFontView vol_font = ui::pick_fitting_font(vol_buf, mid_max_w, ctx.font_small, ctx.font_micro);
     const std::string fit_vol = fit_text_to_width_font(std::string(vol_buf), mid_max_w, vol_font);
     const UiColor vol_txt_col = muted ? st.col_red : (has_pct ? st.col_white : st.col_silver);
 
@@ -387,76 +439,66 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
       const int vol_vpad = std::max(4, dp_px(5));
       const VStackItem vol_items[2] = {
           {vol_lh, 0, -1},
-          {g.vol_bar_h, std::max(4, dp_px(6)), 3},
+          {vol_bar_h, std::max(4, dp_px(6)), 3},
       };
       const VStackLayout vv = solve_vstack(y0 + vol_vpad, y0 + row_h - vol_vpad, vol_items, 2, true);
+      ui::shadow_print(it, mid_cx, vv.cy[0], vol_font, vol_txt_col, UiTextAlign::CENTER, fit_vol.c_str());
 
-      ui::shadow_print(it, mid_cx, vv.cy[0], vol_font, vol_txt_col,
-                       UiTextAlign::CENTER, fit_vol.c_str());
-
-      // Visual Volume Level Gauge Bar matching Brightness track styling (no thumb knob).
-      const int vb_h = g.vol_bar_h;
-      const float vb_r = 0.5f * static_cast<float>(vb_h);
-      fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r, kChromeLightRailTrack);
-      stroke_round_rect_aa(it, g.vol_bar_x0, vv.top[1], g.vol_bar_w, vb_h, vb_r,
+      const float vb_r = 0.5f * static_cast<float>(vol_bar_h);
+      fill_round_rect_aa(it, vol_bar_x0, vv.top[1], vol_bar_w, vol_bar_h, vb_r, kChromeLightRailTrack);
+      stroke_round_rect_aa(it, vol_bar_x0, vv.top[1], vol_bar_w, vol_bar_h, vb_r,
                            ui::chrome_card_brd_off(), kChromeLightRailTrack, 1);
       if (!muted && vol_half_pct > 0) {
-        const float vol_frac = static_cast<float>(vol_half_pct) * 0.005f;
-        const int raw_fill = static_cast<int>(std::lround(vol_frac * static_cast<float>(g.vol_bar_w)));
-        const int v_fill_w = std::clamp(std::max(vb_h, raw_fill), vb_h, g.vol_bar_w);
-        fill_round_rect_aa(it, g.vol_bar_x0, vv.top[1], v_fill_w, vb_h, vb_r, st.theme_primary);
+        const int raw_fill = static_cast<int>(std::lround(static_cast<float>(vol_half_pct) * 0.005f *
+                                                          static_cast<float>(vol_bar_w)));
+        fill_round_rect_aa(it, vol_bar_x0, vv.top[1],
+                           std::clamp(std::max(vol_bar_h, raw_fill), vol_bar_h, vol_bar_w),
+                           vol_bar_h, vb_r, st.theme_primary);
       }
     } else {
-      ui::shadow_print(it, mid_cx, y_mid, vol_font, vol_txt_col,
-                       UiTextAlign::CENTER, fit_vol.c_str());
+      ui::shadow_print(it, mid_cx, y_mid, vol_font, vol_txt_col, UiTextAlign::CENTER, fit_vol.c_str());
     }
 
     if (can_step) {
-      const int step_pad = qa_required_hit_pad(btn_w, row_h, g.min_hit, row_min_h);
-      frame_hits().add_rect(down_x0, y0, btn_w, row_h,
-                            WidgetId::QUICK_VOL_DOWN_BTN, kHitTap, -1, step_pad);
+      const int step_pad = qa_required_hit_pad(btn_w, row_h, min_hit, row_min_h);
+      frame_hits().add_rect(vol_card_x0, y0, btn_w, row_h,
+                            WidgetId::QUICK_VOL_DOWN_BTN, kHitTap | kHitRapid, -1, step_pad);
       frame_hits().add_rect(up_x0, y0, btn_w, row_h,
-                            WidgetId::QUICK_VOL_UP_BTN, kHitTap, 1, step_pad);
+                            WidgetId::QUICK_VOL_UP_BTN, kHitTap | kHitRapid, 1, step_pad);
     }
   }
 
-  // Zone 2: 3-Up Quick Action Tiles (Bedtime, Do Not Disturb, Voice Assist)
+  // Zone 2: 3-Up Quick Action Tiles
   {
-    const int y_mid = g.row_cy[2];
-    const int row_h = g.row_h[2];
+    const int y_mid = row_cy[2];
+    const int row_h = row_h_arr[2];
+    const int bento_tile_w = std::max(dp_px(64), (row_w_arr[2] - 2 * tile_gap) / 3);
+    const int bento_span = 3 * bento_tile_w + 2 * tile_gap;
+    const int bento_x0 = cx - bento_span / 2;
     draw_qa_mode_tile(
-        it, g.tile_cx[0], y_mid, g.bento_tile_w, row_h,
+        it, bento_x0 + bento_tile_w / 2, y_mid, bento_tile_w, row_h,
         prefs.bedtime_active ? "mdi:weather-night" : "mdi:moon-waning-crescent",
-        "mdi:weather-night",
-        "Bedtime", "Bedtime",
-        prefs.bedtime_active, false,
-        st.theme_primary, st.col_white, st.col_slate,
-        ctx.font_small, WidgetId::QUICK_BEDTIME_TOGGLE, g.min_hit, row_min_h);
-
+        "mdi:weather-night", "Bedtime", "Bedtime",
+        prefs.bedtime_active, false, st.theme_primary, st.col_white, st.col_slate,
+        ctx.font_small, WidgetId::QUICK_BEDTIME_TOGGLE, min_hit, row_min_h);
     draw_qa_mode_tile(
-        it, g.tile_cx[1], y_mid, g.bento_tile_w, row_h,
+        it, cx, y_mid, bento_tile_w, row_h,
         prefs.do_not_disturb ? "mdi:bell-off" : "mdi:bell-off-outline",
-        "mdi:bell-off",
-        "Do Not Disturb", "DND",
-        prefs.do_not_disturb, false,
-        st.theme_primary, st.col_white, st.col_slate,
-        ctx.font_small, WidgetId::QUICK_DND_TOGGLE, g.min_hit, row_min_h);
-
+        "mdi:bell-off", "Do Not Disturb", "DND",
+        prefs.do_not_disturb, false, st.theme_primary, st.col_white, st.col_slate,
+        ctx.font_small, WidgetId::QUICK_DND_TOGGLE, min_hit, row_min_h);
     draw_qa_mode_tile(
-        it, g.tile_cx[2], y_mid, g.bento_tile_w, row_h,
-        "mdi:microphone", "mdi:microphone",
-        "Assist", "Assist",
-        false, !ctx.ha_connected,
-        st.theme_primary, st.col_white, st.col_slate,
-        ctx.font_small, WidgetId::QUICK_ASSIST_BTN, g.min_hit, row_min_h);
+        it, bento_x0 + bento_span - bento_tile_w / 2, y_mid, bento_tile_w, row_h,
+        "mdi:microphone", "mdi:microphone", "Assist", "Assist",
+        false, !ctx.ha_connected, st.theme_primary, st.col_white, st.col_slate,
+        ctx.font_small, WidgetId::QUICK_ASSIST_BTN, min_hit, row_min_h);
   }
 
 #if LATTER_HAS_BATTERY
-  // Progressive dim curtain over upper shade while sliding toward Hibernate
   const uint8_t hib_q8 = effective_qa_hib_slide_q8(rs, ctx.now_ms);
   if (hib_q8 > 0U) {
     const int dim_a = (static_cast<int>(hib_q8) * 188) / 255;
-    const int dim_y1 = std::min(SCREEN_H - 1, g.row_cy[3] - g.row_h[3] / 2 - dp_px(4));
+    const int dim_y1 = std::min(SCREEN_H - 1, row_cy[3] - row_h_arr[3] / 2 - dp_px(4));
     for_each_clip_y_band(0, dim_y1, [&](int cy0, int cy1) {
       for (int py = cy0; py <= cy1; ++py) {
         fast_hline_blend(it, 0, SCREEN_W, py, UiColor::BLACK, dim_a);
@@ -465,135 +507,130 @@ void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 #endif
 
-  // Zone 3: Power Stage — Stadium Action Pills with Clear Safety Separation
+  // Zone 3: Power Stage
   {
-    const int y_mid = g.row_cy[3];
-    const int row_h = g.row_h[3];
+    const int y_mid = row_cy[3];
+    const int row_h = row_h_arr[3];
+    const int row_w = row_w_arr[3];
+    const int pwr_gap = std::max(tile_gap + dp_px(4), dp_px(kStationary ? 24 : (kCompactRound ? 14 : 18)));
 #if LATTER_HAS_BATTERY
-    // Left: Labeled Stadium Screen Off Pill (clearly separated from Hibernate)
-    draw_qa_power_pill(
-        it, g.scr_x0, g.scr_w, y_mid, row_h,
-        "mdi:sleep", "Screen Off", "Sleep",
-        st.col_white, ctx.font_small,
-        WidgetId::QUICK_SCREEN_OFF_BTN, g.min_hit, row_min_h);
+    const int pwr_x0 = cx - row_w / 2;
+    const int avail_pwr = std::max(120, row_w - pwr_gap);
+    const int min_hib = std::min(avail_pwr / 2, dp_px(110));
+    const int max_scr = std::max(min_hit, avail_pwr - min_hib);
+    const int scr_w = std::clamp((avail_pwr * 49) / 100, std::min(min_hit, max_scr), max_scr);
+    const int hib_x0 = pwr_x0 + scr_w + pwr_gap;
+    const int hib_w = std::max(dp_px(96), (pwr_x0 + row_w) - hib_x0);
+    const int hib_inset = std::max(3, dp_px(4));
+    const int hib_thumb_r = std::max(12, row_h / 2 - hib_inset);
+    const int hib_thumb_min_x = hib_x0 + hib_inset + hib_thumb_r;
+    const int hib_thumb_max_x = std::max(hib_thumb_min_x + 1, hib_x0 + hib_w - hib_inset - hib_thumb_r);
 
-    // Right: Compact Crimson Slide-to-Hibernate Track
-    {
-      const int x0 = g.hib_x0;
-      const int y0 = y_mid - row_h / 2;
-      const int track_r = row_h / 2;
-      render_card_box(it, x0, y0, g.hib_w, row_h,
-                      ui::chrome_danger_bg(), st.col_red, track_r,
-                      GlassVariant::Clear, st.col_white);
+    draw_qa_power_pill(it, pwr_x0, scr_w, y_mid, row_h,
+                       "mdi:sleep", "Screen Off", "Sleep",
+                       st.col_white, ctx.font_small,
+                       WidgetId::QUICK_SCREEN_OFF_BTN, min_hit, row_min_h);
 
-      const int travel = std::max(1, g.hib_thumb_max_x - g.hib_thumb_min_x);
-      const int thumb_x = g.hib_thumb_min_x +
-                          static_cast<int>(std::lround((static_cast<float>(hib_q8) / 255.0f) *
-                                                       static_cast<float>(travel)));
+    const int y0 = y_mid - row_h / 2;
+    const int track_r = row_h / 2;
+    render_card_box(it, hib_x0, y0, hib_w, row_h,
+                    ui::chrome_danger_bg(), st.col_red, track_r,
+                    GlassVariant::Clear, st.col_white);
 
-      const int fill_w = std::clamp((thumb_x + g.hib_thumb_r + dp_px(2)) - (x0 + 2), 0, g.hib_w - 4);
-      if (fill_w >= row_h - 4) {
-        fill_round_rect_glass(it, x0 + 2, y0 + 2, fill_w, row_h - 4,
-                              static_cast<float>(std::max(2, track_r - 2)), st.col_red, 118, 86);
-      }
-
-      if (hib_q8 < 200U && ctx.font_small != nullptr) {
-        const int lbl_x0 = g.hib_thumb_min_x + g.hib_thumb_r + dp_px(4);
-        const int lbl_x1 = x0 + g.hib_w - dp_px(8);
-        const int lbl_max_w = std::max(28, lbl_x1 - lbl_x0);
-        const int lbl_cx = (lbl_x0 + lbl_x1) / 2;
-
-        const char *hib_lbl = "Hibernate";
-        UiFontView hib_font = ui::pick_fitting_font(hib_lbl, lbl_max_w, ctx.font_small, ctx.font_micro);
-        if (hib_font == nullptr) hib_font = ctx.font_small;
-
-        int hib_lh = kAutoFonts.small;
-        {
-          int fw = 0, fxo = 0, fbase = 0, fh = 0;
-          hib_font->measure(hib_lbl, &fw, &fxo, &fbase, &fh);
-          if (fh > 0) hib_lh = fh;
-        }
-        const int ch_hh_i = std::clamp(dp_px(4), 3, 6);
-        const int ch_h = 2 * ch_hh_i;
-        const int v_pad = std::max(3, dp_px(4));
-        const VStackItem hib_items[2] = {
-            {hib_lh, 0, -1},
-            {ch_h, std::max(2, dp_px(3)), 1},
-        };
-        const VStackLayout hv = solve_vstack(y0 + v_pad, y0 + row_h - v_pad, hib_items, 2, true);
-
-        const std::string fit_hib = fit_text_to_width_font(std::string(hib_lbl), lbl_max_w, hib_font);
-        const UiColor lbl_c = (hib_q8 > 110U) ? st.col_slate : st.col_white;
-        ui::shadow_print(it, lbl_cx, hv.cy[0], hib_font, lbl_c,
-                         UiTextAlign::CENTER, fit_hib.c_str());
-
-        // Graduated left-to-right AA chevrons (`› › ›`) give an unmistakable slide affordance
-        // on every battery geometry without truncating or dropping the directional cue.
-        const int ch_alphas[3] = {105, 175, 250};
-        const float ch_hh = static_cast<float>(ch_hh_i);
-        const float ch_w = std::max(3.5f, ch_hh * 1.15f);
-        const float ch_thick = std::max(1.6f, dp_f(1.8f));
-        const int ch_step = std::clamp(dp_px(12), 10, 16);
-        const float ch_cy = static_cast<float>(hv.cy[1]);
-        const int fade_alpha = (hib_q8 > 110U) ? 140 : 255;
-        for (int ci = 0; ci < 3; ++ci) {
-          const int ccx = lbl_cx + (ci - 1) * ch_step;
-          if (ccx <= thumb_x + g.hib_thumb_r + dp_px(2)) continue;
-          const float x_l = static_cast<float>(ccx) - ch_w * 0.5f;
-          const float x_r = static_cast<float>(ccx) + ch_w * 0.5f;
-          const int eff_a = (ch_alphas[ci] * fade_alpha) / 255;
-          ui::draw_aa_line(it, x_l, ch_cy - ch_hh, x_r, ch_cy, ch_thick, st.col_white, eff_a);
-          ui::draw_aa_line(it, x_r, ch_cy, x_l, ch_cy + ch_hh, ch_thick, st.col_white, eff_a);
-        }
-      }
-
-      fast_filled_circle_aa(it, thumb_x + 1, y_mid + 1, g.hib_thumb_r + 1, kChromeShadow);
-      fast_filled_circle_aa(it, thumb_x, y_mid, g.hib_thumb_r, st.col_red);
-      fast_circle_aa(it, thumb_x, y_mid, static_cast<float>(g.hib_thumb_r), kChromeGlassSheen, 1.6f);
-      const int ic_sz = std::clamp((g.hib_thumb_r * 13) / 10, 14, dp_px(24));
-      render_mdi_icon(it, "mdi:power", thumb_x, y_mid, ic_sz, st.col_white, true);
-
-      frame_hits().add_rect(x0, y0, g.hib_w, row_h,
-                            WidgetId::QUICK_HIBERNATE_BTN, kHitHorizSlider, 0,
-                            qa_required_hit_pad(g.hib_w, row_h, g.min_hit, row_min_h));
+    const int travel = std::max(1, hib_thumb_max_x - hib_thumb_min_x);
+    const int thumb_x = hib_thumb_min_x +
+                        static_cast<int>(std::lround((static_cast<float>(hib_q8) / 255.0f) *
+                                                     static_cast<float>(travel)));
+    const int fill_w = std::clamp((thumb_x + hib_thumb_r + dp_px(2)) - (hib_x0 + 2), 0, hib_w - 4);
+    if (fill_w >= row_h - 4) {
+      fill_round_rect_glass(it, hib_x0 + 2, y0 + 2, fill_w, row_h - 4,
+                            static_cast<float>(std::max(2, track_r - 2)), st.col_red, 118, 86);
     }
+
+    if (hib_q8 < 200U && ctx.font_small != nullptr) {
+      const int lbl_x0 = hib_thumb_min_x + hib_thumb_r + dp_px(4);
+      const int lbl_x1 = hib_x0 + hib_w - dp_px(8);
+      const int lbl_max_w = std::max(28, lbl_x1 - lbl_x0);
+      const int lbl_cx = (lbl_x0 + lbl_x1) / 2;
+      const char *hib_lbl = "Hibernate";
+      UiFontView hib_font = ui::pick_fitting_font(hib_lbl, lbl_max_w, ctx.font_small, ctx.font_micro);
+      if (hib_font == nullptr) hib_font = ctx.font_small;
+      int fw = 0, fxo = 0, fbase = 0, fh = 0;
+      hib_font->measure(hib_lbl, &fw, &fxo, &fbase, &fh);
+      const int hib_lh = (fh > 0) ? fh : kAutoFonts.small;
+      const int ch_hh_i = std::clamp(dp_px(4), 3, 6);
+      const int v_pad = std::max(3, dp_px(4));
+      const VStackItem hib_items[2] = {
+          {hib_lh, 0, -1},
+          {2 * ch_hh_i, std::max(2, dp_px(3)), 1},
+      };
+      const VStackLayout hv = solve_vstack(y0 + v_pad, y0 + row_h - v_pad, hib_items, 2, true);
+      const std::string fit_hib = fit_text_to_width_font(std::string(hib_lbl), lbl_max_w, hib_font);
+      ui::shadow_print(it, lbl_cx, hv.cy[0], hib_font, (hib_q8 > 110U) ? st.col_slate : st.col_white,
+                       UiTextAlign::CENTER, fit_hib.c_str());
+
+      const int ch_alphas[3] = {105, 175, 250};
+      const float ch_hh = static_cast<float>(ch_hh_i);
+      const float ch_w = std::max(3.5f, ch_hh * 1.15f);
+      const float ch_thick = std::max(1.6f, dp_f(1.8f));
+      const int ch_step = std::clamp(dp_px(12), 10, 16);
+      const float ch_cy = static_cast<float>(hv.cy[1]);
+      const int fade_alpha = (hib_q8 > 110U) ? 140 : 255;
+      for (int ci = 0; ci < 3; ++ci) {
+        const int ccx = lbl_cx + (ci - 1) * ch_step;
+        if (ccx <= thumb_x + hib_thumb_r + dp_px(2)) continue;
+        const float x_l = static_cast<float>(ccx) - ch_w * 0.5f;
+        const float x_r = static_cast<float>(ccx) + ch_w * 0.5f;
+        const int eff_a = (ch_alphas[ci] * fade_alpha) / 255;
+        ui::draw_aa_line(it, x_l, ch_cy - ch_hh, x_r, ch_cy, ch_thick, st.col_white, eff_a);
+        ui::draw_aa_line(it, x_r, ch_cy, x_l, ch_cy + ch_hh, ch_thick, st.col_white, eff_a);
+      }
+    }
+
+    fast_filled_circle_aa(it, thumb_x + 1, y_mid + 1, hib_thumb_r + 1, kChromeShadow);
+    fast_filled_circle_aa(it, thumb_x, y_mid, hib_thumb_r, st.col_red);
+    fast_circle_aa(it, thumb_x, y_mid, static_cast<float>(hib_thumb_r), kChromeGlassSheen, 1.6f);
+    render_mdi_icon(it, "mdi:power", thumb_x, y_mid,
+                    std::clamp((hib_thumb_r * 13) / 10, 14, dp_px(24)), st.col_white, true);
+    frame_hits().add_rect(hib_x0, y0, hib_w, row_h,
+                          WidgetId::QUICK_HIBERNATE_BTN, kHitHorizSlider, 0,
+                          qa_required_hit_pad(hib_w, row_h, min_hit, row_min_h));
 #else
-    if (prefs.screensaver_mode != static_cast<uint8_t>(ScreensaverMode::Never)) {
-      draw_qa_power_pill(
-          it, g.pwr_left_cx - g.pwr_tile_w / 2, g.pwr_tile_w, y_mid, row_h,
-          resolve_qa_screensaver_mdi(prefs), "Screensaver", "Saver",
-          st.col_white, ctx.font_small,
-          WidgetId::QUICK_SCREENSAVER_BTN, g.min_hit, row_min_h);
-
-      draw_qa_power_pill(
-          it, g.pwr_right_cx - g.pwr_tile_w / 2, g.pwr_tile_w, y_mid, row_h,
-          "mdi:sleep", "Screen Off", "Sleep",
-          st.col_white, ctx.font_small,
-          WidgetId::QUICK_SCREEN_OFF_BTN, g.min_hit, row_min_h);
-    } else {
-      draw_qa_power_pill(
-          it, cx - g.pwr_single_w / 2, g.pwr_single_w, y_mid, row_h,
-          "mdi:sleep", "Screen Off", "Sleep",
-          st.col_white, ctx.font_small,
-          WidgetId::QUICK_SCREEN_OFF_BTN, g.min_hit, row_min_h);
+    const bool show_saver = (prefs.screensaver_mode != static_cast<uint8_t>(ScreensaverMode::Never));
+    const int pwr_w = show_saver
+                          ? std::max(dp_px(84), (row_w - pwr_gap) / 2)
+                          : std::min(row_w, std::max(dp_px(220), min_hit * 2));
+    const int pwr_span = 2 * pwr_w + pwr_gap;
+    if (show_saver) {
+      draw_qa_power_pill(it, cx - pwr_span / 2, pwr_w, y_mid, row_h,
+                         resolve_qa_screensaver_mdi(prefs), "Screensaver", "Saver",
+                         st.col_white, ctx.font_small,
+                         WidgetId::QUICK_SCREENSAVER_BTN, min_hit, row_min_h);
     }
+    draw_qa_power_pill(it, show_saver ? (cx + pwr_span / 2 - pwr_w) : (cx - pwr_w / 2),
+                       pwr_w, y_mid, row_h,
+                       "mdi:sleep", "Screen Off", "Sleep",
+                       st.col_white, ctx.font_small,
+                       WidgetId::QUICK_SCREEN_OFF_BTN, min_hit, row_min_h);
 #endif
   }
 
-  // Bottom Pull-Shade Dismiss Handle at ly.back_y (registered as BACK_BUTTON)
+  // Bottom Pull-Shade Dismiss Handle
   {
-    const int hy = g.handle_y;
-    const int chv_sz = std::clamp(dp_px(20), 14, 28);
-    render_mdi_icon(it, "mdi:chevron-up", cx, hy - dp_px(3), chv_sz, st.col_silver, true);
+    const int hy = ly.back_y;
+    const int handle_hit_h = std::max(18, dp_px(24));
+    int handle_hit_w = std::min(ly.band_safe_span(hy, handle_hit_h, dp_px(12)),
+                                std::max(min_hit, dp_px(110)));
+    if (handle_hit_w < 44) handle_hit_w = std::min(ly.w - 16, 44);
+    render_mdi_icon(it, "mdi:chevron-up", cx, hy - dp_px(3), std::clamp(dp_px(20), 14, 28), st.col_silver, true);
     const int bar_w = std::clamp(dp_px(38), 24, 56);
     const int bar_h = std::clamp(dp_px(4), 3, 6);
     fill_round_rect_aa(it, cx - bar_w / 2, hy + dp_px(6), bar_w, bar_h,
                        static_cast<float>(bar_h) * 0.5f, kChromeHomePill);
-
-    const int h_y0 = std::clamp(hy - g.handle_hit_h / 2, 0, std::max(0, SCREEN_H - g.handle_hit_h));
-    frame_hits().add_rect(cx - g.handle_hit_w / 2, h_y0, g.handle_hit_w, g.handle_hit_h,
+    const int h_y0 = std::clamp(hy - handle_hit_h / 2, 0, std::max(0, SCREEN_H - handle_hit_h));
+    frame_hits().add_rect(cx - handle_hit_w / 2, h_y0, handle_hit_w, handle_hit_h,
                           WidgetId::BACK_BUTTON, kHitTap, 0,
-                          qa_required_hit_pad(g.handle_hit_w, g.handle_hit_h, g.min_hit, g.min_hit));
+                          qa_required_hit_pad(handle_hit_w, handle_hit_h, min_hit, min_hit));
   }
 }
 
