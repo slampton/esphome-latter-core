@@ -298,6 +298,7 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32",
             "ESP_PLATFORM",
             "USE_I2C",
+            "USE_TOUCHSCREEN",
             "USE_API",
             "USE_WIFI",
             "USE_LATTER_BEACON",
@@ -306,6 +307,7 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_MICRO_WAKE_WORD",
             "USE_MICROPHONE",
             "CONFIG_IDF_TARGET_ESP32S3=1",
+            "LATTER_FIXED_FRAME_ENDIAN_MODE=2",
             "LATTER_SCREEN_W=410",
             "LATTER_SCREEN_H=502",
             "LATTER_PANEL_PPI=315",
@@ -323,6 +325,7 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32",
             "ESP_PLATFORM",
             "USE_I2C",
+            "USE_TOUCHSCREEN",
             "USE_API",
             "USE_WIFI",
             "USE_LATTER_BEACON",
@@ -336,6 +339,7 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
             "LATTER_PANEL_IPS=1",
+            "LATTER_FIXED_FRAME_ENDIAN_MODE=2",
             "LATTER_SCREEN_W=320",
             "LATTER_SCREEN_H=480",
             "LATTER_ROUND_DISPLAY=0",
@@ -355,6 +359,7 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32",
             "ESP_PLATFORM",
             "USE_I2C",
+            "USE_TOUCHSCREEN",
             "USE_API",
             "USE_WIFI",
             "USE_LATTER_BEACON",
@@ -368,6 +373,8 @@ UI_TRAIT_MATRICES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "USE_ESP32_VARIANT_ESP32P4=1",
             "LATTER_CHIP_P4=1",
             "LATTER_PANEL_IPS=1",
+            "LATTER_DSI_IRAM_SAFE=1",
+            "LATTER_FIXED_FRAME_ENDIAN_MODE=1",
             "LATTER_SCREEN_W=720",
             "LATTER_SCREEN_H=720",
             "LATTER_PANEL_PPI=254",
@@ -1871,6 +1878,15 @@ def _run_msvc_gates(
         prune_host_cache(cache_root)
 
 
+def _resolve_host_gpp() -> str | None:
+    env_cxx = os.environ.get("CXX", "").strip()
+    if env_cxx:
+        found = shutil.which(env_cxx)
+        if found:
+            return found
+    return shutil.which("g++-15") or shutil.which("g++") or shutil.which("clang++")
+
+
 def build_cached_host_binary(
     geom_lbl: str,
     defs: tuple[str, ...],
@@ -1906,7 +1922,7 @@ def build_cached_host_binary(
     workers = min(max(os.cpu_count() or 4, 2), 8)
     digests = HeaderDigestIndex(ROOT)
 
-    gpp = shutil.which("g++") or shutil.which("clang++")
+    gpp = _resolve_host_gpp()
     if gpp:
         ccache = None if os.environ.get("LATTER_DISABLE_CCACHE") == "1" else shutil.which("ccache")
         compile_env = _gpp_compile_env(ccache)
@@ -2006,7 +2022,7 @@ def run_subprocess_gates(
     if not run_host_tests and not run_syntax:
         return
 
-    gpp = shutil.which("g++") or shutil.which("clang++")
+    gpp = _resolve_host_gpp()
     if gpp:
         _run_gpp_gates(
             gpp,

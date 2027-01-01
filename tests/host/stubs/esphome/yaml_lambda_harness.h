@@ -346,10 +346,13 @@ struct HostApiStringRef {
   rt.bind_battery_charge_state(&any_str_id_singleton());
 #ifdef USE_I2C
   rt.bind_audio_codec_hw(&i2c_bus_singleton(), &disp, &disp, true);
+  rt.bind_pmu_axp2101(&i2c_bus_singleton());
+  rt.bind_rtc_pcf85063(&i2c_bus_singleton());
   rt.bind_imu_qmi8658(&i2c_bus_singleton(), &any_flt_id_singleton());
 #endif
   static ::latter_ui::LatterUiBridge uib{};
   uib.bind_display(&disp);
   uib.bind_theme_primary(&any_color_singleton());
   uib.bind_online_image_release(0U, &disp);
+  uib.bind_fallback_touchscreen(&disp);
 }

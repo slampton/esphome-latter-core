@@ -19,6 +19,11 @@
 
 #include <cstdint>
 #include <string_view>
+#include <type_traits>
+
+namespace latter_core {
+class LatterTouchscreen;
+}  // namespace latter_core
 
 namespace latter_ui {
 
@@ -149,7 +154,8 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void bind_fallback_touchscreen(TsT *ts) noexcept {
 #if defined(USE_TOUCHSCREEN) && __has_include("esphome/components/touchscreen/touchscreen.h")
     if (ts == nullptr) return;
-    if constexpr (!std::is_base_of_v<::latter_core::hal::ITouchDriver, TsT>) {
+    if constexpr (!std::is_same_v<std::remove_cv_t<TsT>, ::latter_core::LatterTouchscreen> &&
+                  !requires(TsT &d) { d.pump_from_host(); }) {
       if constexpr (requires(TsT *t, ::esphome::touchscreen::TouchListener *l) { t->register_listener(l); }) {
         struct FallbackListener final : public ::esphome::touchscreen::TouchListener {
           LatterUiBridge *owner{nullptr};
