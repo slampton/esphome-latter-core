@@ -4303,11 +4303,12 @@
         "battery_screen_timeout": "30s",
         "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "15_min",
-        "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
         "ble_beacon_mode": "handheld_screen_off"
       },
-      "firmware_seed_prefs": {}
+      "firmware_seed_prefs": {
+        "screensaver_mode": "docked_only"
+      }
     },
     {
       "id": "handhelds",
@@ -4319,11 +4320,12 @@
         "battery_screen_timeout": "30s",
         "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "30_min",
-        "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
         "ble_beacon_mode": "handheld_screen_off"
       },
-      "firmware_seed_prefs": {}
+      "firmware_seed_prefs": {
+        "screensaver_mode": "docked_only"
+      }
     },
     {
       "id": "wearables",
@@ -4335,11 +4337,11 @@
         "battery_screen_timeout": "15s",
         "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "15_min",
-        "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
         "ble_beacon_mode": "handheld_screen_off"
       },
       "firmware_seed_prefs": {
+        "screensaver_mode": "docked_only",
         "day_brightness": 70,
         "night_brightness": 15
       }
@@ -4354,11 +4356,12 @@
         "battery_screen_timeout": "never",
         "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "disabled",
-        "screensaver_mode": "never",
         "wake_word_mode": "always_on",
         "ble_beacon_mode": "handheld_only"
       },
-      "firmware_seed_prefs": {}
+      "firmware_seed_prefs": {
+        "screensaver_mode": "never"
+      }
     }
   ]
 }

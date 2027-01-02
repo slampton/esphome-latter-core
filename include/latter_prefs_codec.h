@@ -725,18 +725,18 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.battery_screen_timeout = 5U;  // 'never'
     p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 4U;  // 'disabled'
-    p.screensaver_mode = 2U;  // 'never'
     p.wake_word_mode = 1U;  // 'always_on'
     p.ble_beacon_mode = 0U;  // 'handheld_only'
+    p.screensaver_mode = 2U;  // 'never'
   } else if (is_wearable) {
     p.tap_to_wake = 1U;  // 'double_tap'
     p.pickup_to_wake = 0U;  // 'always_on'
     p.battery_screen_timeout = 1U;  // '15s'
     p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 2U;  // '15_min'
-    p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'
     p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+    p.screensaver_mode = 0U;  // 'docked_only'
     p.day_brightness = 70U;
     p.night_brightness = 15U;
   } else if (is_round_display && has_battery) {
@@ -745,18 +745,18 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.battery_screen_timeout = 2U;  // '30s'
     p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 2U;  // '15_min'
-    p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'
     p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+    p.screensaver_mode = 0U;  // 'docked_only'
   } else {
     p.tap_to_wake = 0U;  // 'single_tap'
     p.pickup_to_wake = 0U;  // 'always_on'
     p.battery_screen_timeout = 2U;  // '30s'
     p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 3U;  // '30_min'
-    p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'
     p.ble_beacon_mode = 1U;  // 'handheld_screen_off'
+    p.screensaver_mode = 0U;  // 'docked_only'
   }
 }
 
