@@ -550,6 +550,7 @@ STAGED_HEADERS: tuple[str, ...] = (
     "hal_touch.h",
     "hal_link_report.h",
     "hal_video_stream.h",
+    "hal_art_loader.h",
     "hal_intercom_audio.h",
     "esphome_bridge.h",
     "latter_actions.h",
@@ -567,6 +568,7 @@ GLOBAL_YAML_INCLUDES: tuple[str, ...] = (
     "hal_link_report.h",
     "hal_touch.h",
     "hal_video_stream.h",
+    "hal_art_loader.h",
     "hal_intercom_audio.h",
 )
 
@@ -898,16 +900,6 @@ async def _wire_latter_runtime(rt: Any, config: dict[str, Any]) -> None:
 
     enum_slot_bindings: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
         (
-            "image",
-            "bind_online_image",
-            (
-                ("remote_album_art", "::latter_core::OnlineImgSlot::RemoteAlbum"),
-                ("home_wallpaper_art", "::latter_core::OnlineImgSlot::HomeWallpaper"),
-                ("screensaver_photo_art", "::latter_core::OnlineImgSlot::ScreensaverPhoto"),
-                ("camera_snapshot_art", "::latter_core::OnlineImgSlot::CameraSnapshot"),
-            ),
-        ),
-        (
             "media_player",
             "bind_media_player",
             (
@@ -1084,6 +1076,25 @@ async def to_code(config: dict[str, Any]) -> None:
         cg.add(rt.set_device_identity(dev_name, friendly, fw_ver))
         ann_buf_s = int(str(subs.get("announcement_buffer_s") or "1").strip() or "1")
         cg.add(rt.set_announcement_buffer_s(max(1, ann_buf_s)))
+
+        disp_cfg = config[CONF_DISPLAY]
+        disp_w = int(disp_cfg[CONF_WIDTH])
+        disp_h = int(disp_cfg[CONF_HEIGHT])
+
+        def _parse_resize_pair(raw: Any, def_w: int, def_h: int) -> tuple[int, int]:
+            s = str(raw or "").strip().lower()
+            if "x" in s:
+                lhs, _, rhs = s.partition("x")
+                if lhs.strip().isdigit() and rhs.strip().isdigit():
+                    return max(16, int(lhs.strip())), max(16, int(rhs.strip()))
+            return max(16, def_w), max(16, def_h)
+
+        rem_w, rem_h = _parse_resize_pair(
+            subs.get("sendspin_art_resize"), max(16, disp_w // 2), max(16, disp_h // 2)
+        )
+        full_w, full_h = _parse_resize_pair(subs.get("art_resize"), disp_w, disp_h)
+        if hasattr(rt, "configure_art_loader_dims"):
+            cg.add(rt.configure_art_loader_dims(rem_w, rem_h, full_w, full_h))
 
         holds = config[CONF_POWER].get(CONF_HIBERNATE_HOLDS) or []
         if holds:

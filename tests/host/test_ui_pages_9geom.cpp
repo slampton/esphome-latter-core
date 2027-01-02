@@ -1,5 +1,6 @@
 #include "test_harness.h"
 #include "ui_control_grid.h"
+#include "hal_art_loader.h"
 
 namespace latter_test {
 
@@ -3722,6 +3723,122 @@ void test_inline_icon_standard_and_context_switchers_9geom() {
   LATTER_CHECK(icon_px > 20 && caret_px > 6);
 }
 
+void test_wifi_ap_setup_qr_and_art_loader_eviction_9geom() {
+  using namespace latter_ui;
+  using namespace latter_core;
+
+  // 1. Wi-Fi QR payload escaping & ISO/IEC 18004 Byte-mode ECC-L matrix invariants (V1..V5)
+  {
+    char payload[128]{};
+    const size_t n_open = format_wifi_qr_payload("desk-assistant-a1b2c3", "", payload, sizeof(payload));
+    LATTER_CHECK(std::string_view(payload, n_open) == "WIFI:S:desk-assistant-a1b2c3;T:nopass;;");
+
+    const size_t n_wpa = format_wifi_qr_payload("Site:North;1", "p@ss,word\\2", payload, sizeof(payload));
+    LATTER_CHECK(std::string_view(payload, n_wpa) ==
+                 "WIFI:S:Site\\:North\\;1;T:WPA;P:p@ss\\,word\\\\2;;");
+
+    QrCodeMatrix qr{};
+    LATTER_CHECK(encode_qr_code_l(std::string_view(payload, n_open), qr));
+    LATTER_CHECK(qr.version == 3 && qr.size == 29);
+    // Top-left, top-right, and bottom-left 7x7 finder corners + centers + fixed dark module
+    auto check_finder = [&](int ox, int oy) {
+      LATTER_CHECK(qr.dark(ox, oy) && qr.dark(ox + 6, oy) &&
+                   qr.dark(ox, oy + 6) && qr.dark(ox + 6, oy + 6));
+      LATTER_CHECK(!qr.dark(ox + 1, oy + 1) && !qr.dark(ox + 5, oy + 5));
+      LATTER_CHECK(qr.dark(ox + 3, oy + 3));
+    };
+    check_finder(0, 0);
+    check_finder(qr.size - 7, 0);
+    check_finder(0, qr.size - 7);
+    // White 1-module finder separator & alternating timing pattern
+    LATTER_CHECK(!qr.dark(7, 0) && !qr.dark(0, 7) && !qr.dark(7, 7));
+    LATTER_CHECK(qr.dark(8, 6) && !qr.dark(9, 6) && qr.dark(10, 6));
+    // Version 3 alignment center at (22, 22) and fixed dark module at (8, size - 8)
+    LATTER_CHECK(qr.dark(22, 22) && !qr.dark(21, 21) && qr.dark(20, 20));
+    LATTER_CHECK(qr.dark(8, qr.size - 8));
+  }
+
+  // 2. 9-Geometry Wi-Fi AP Captive-Portal Setup QR takeover render, dismiss & top-pill re-open
+  reset_runtime_state();
+  auto &fix = shared_ui_fixture();
+  populate_rich_host_state(fix.ctx);
+  auto &rs = runtime_state();
+  rs.nav.display_power_state = 0;
+  rs.nav.gui_page = PageId::HOME;
+  rs.nav.wifi_ap_active = true;
+  rs.nav.wifi_ap_setup_dismissed = false;
+  copy_bounded_cstr(rs.nav.wifi_ap_ssid, "desk-assistant-a1b2c3");
+  rs.nav.wifi_ap_password[0] = '\0';
+  fix.ctx.ha_connected = false;
+  fix.ctx.now_ms = 25000U;
+
+  fix.fill(0U);
+  populate_frame_context_state(fix.ctx);
+  FrameRenderPlan plan{};
+  mark_dirty_full();
+  LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+  LATTER_CHECK((plan.takeover_sig & (1U << 13)) != 0U);
+  render_composed_frame(fix.surf, fix.ctx, plan);
+
+  // Verify white quiet-zone card + dark QR modules rendered inside screen bounds
+  const uint16_t white_hw = encode_hw_rgb565(fix.ctx.col_white);
+  const uint16_t black_hw = encode_hw_rgb565(fix.ctx.col_black);
+  int white_cnt = 0;
+  int qr_black_in_upper = 0;
+  for (int y = layout().hdr_y + dp_px(10); y < SCREEN_H - dp_px(60); ++y) {
+    const size_t roff = static_cast<size_t>(y) * static_cast<size_t>(SCREEN_W);
+    for (int x = SCREEN_W / 4; x < (SCREEN_W * 3) / 4; ++x) {
+      const uint16_t px = fix.pixels[roff + static_cast<size_t>(x)];
+      if (px == white_hw) ++white_cnt;
+      else if (px == black_hw) ++qr_black_in_upper;
+    }
+  }
+  LATTER_CHECK(white_cnt > 400 && qr_black_in_upper > 100);
+
+  const HitRegion *dismiss_hit = frame_hits().find_by_id(WidgetId::WIFI_AP_DISMISS_BTN);
+  LATTER_CHECK(dismiss_hit != nullptr);
+  const int eff_dismiss_h = dismiss_hit->height() + 2 * static_cast<int>(dismiss_hit->hit_pad);
+  LATTER_CHECK(eff_dismiss_h >= layout().min_hit_px());
+
+  // Tap Dismiss -> closes QR takeover, reveals Home page + tappable "Wi-Fi Setup" top pill
+  touch_engine().on_touch_down(dismiss_hit->cx(), dismiss_hit->cy(), 26000U);
+  touch_engine().on_touch_up(26040U);
+  LATTER_CHECK(rs.nav.wifi_ap_setup_dismissed);
+
+  mark_dirty_full();
+  LATTER_CHECK(prepare_frame_plan(fix.ctx, plan));
+  LATTER_CHECK((plan.takeover_sig & (1U << 13)) == 0U);
+  render_composed_frame(fix.surf, fix.ctx, plan);
+
+  const HitRegion *open_hit = frame_hits().find_by_id(WidgetId::WIFI_AP_OPEN_BTN);
+  LATTER_CHECK(open_hit != nullptr);
+  LATTER_CHECK(open_hit->width() >= layout().min_hit_px() &&
+               open_hit->height() >= layout().min_hit_px());
+
+  // Tap "Wi-Fi Setup" top pill -> re-opens Wi-Fi AP Setup QR card
+  touch_engine().on_touch_down(open_hit->cx(), open_hit->cy(), 27000U);
+  touch_engine().on_touch_up(27040U);
+  LATTER_CHECK(!rs.nav.wifi_ap_setup_dismissed);
+
+  // 3. Background ArtLoader + evict_registered_psram_caches() UI integration
+  auto &al = art_loader();
+  al.reset_for_test();
+  std::vector<uint16_t> wp_src(32U * 32U, 0x001FU);
+  LATTER_CHECK(al.complete_with_rgb565_for_test(OnlineImgSlot::HomeWallpaper, wp_src.data(), 32, 32));
+  ArtLoaderSlotEvent evs[kArtSlotCount]{};
+  LATTER_CHECK(al.drain_events(evs) == 1U && evs[0].ok);
+  rs.music.loaded_wallpaper_url = "http://ha.local:8123/api/latter/wallpaper";
+  const uint16_t *wpx = nullptr;
+  int ww = 0, wh = 0;
+  LATTER_CHECK(al.read_slot(OnlineImgSlot::HomeWallpaper, wpx, ww, wh) && ww == 32 && wh == 32);
+  render_page_wallpaper_base(fix.surf, ArtImageView{wpx, ww, wh}, true, fix.ctx.cx, fix.ctx.col_bg);
+  evict_registered_psram_caches();
+  LATTER_CHECK(al.slot_width(OnlineImgSlot::HomeWallpaper) == 0);
+  LATTER_CHECK(rs.music.loaded_wallpaper_url.empty());
+
+  reset_runtime_state();
+}
+
 }  // namespace
 
 void run_ui_pages_9geom_tests() {
@@ -3740,6 +3857,7 @@ void run_ui_pages_9geom_tests() {
   test_d132_vstack_autofit_and_proportion_9geom();
   test_page_chrome_and_layout_regressions_9geom();
   test_inline_icon_standard_and_context_switchers_9geom();
+  test_wifi_ap_setup_qr_and_art_loader_eviction_9geom();
 }
 
 }  // namespace latter_test

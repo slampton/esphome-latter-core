@@ -283,10 +283,6 @@ def _sanitize_full_lambda_cpp(code: str) -> str:
         "mww": "mww_comp_singleton()",
     }
     ptr_ids = {
-        "remote_album_art",
-        "home_wallpaper_art",
-        "screensaver_photo_art",
-        "camera_snapshot_art",
         "album_art",
         "touch_screen",
         "screensaver_anim_tick",

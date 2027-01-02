@@ -146,20 +146,24 @@ void render_back_button(Rgb565Surface &it, int cx, UiFontView font,
 void render_offline_pill(Rgb565Surface &it, int cx, uint32_t now_ms,
                          UiFontView font, UiColor text_c,
                          bool ha_connected, uint32_t ha_disconnect_ms) {
-  if (font == nullptr || !offline_pill_due(ha_connected, ha_disconnect_ms, now_ms)) return;
-  static const char *const kLabel = "Offline";
+  const bool ap_active = runtime_state().nav.wifi_ap_active;
+  if (font == nullptr || (!ap_active && !offline_pill_due(ha_connected, ha_disconnect_ms, now_ms))) {
+    return;
+  }
+  const char *const label = ap_active ? "Wi-Fi Setup" : "Offline";
   int text_w = 0, x_off = 0, base = 0, text_h = 0;
-  font->measure(kLabel, &text_w, &x_off, &base, &text_h);
+  font->measure(label, &text_w, &x_off, &base, &text_h);
   const int em = (text_h * 2048 + 1200) / 2400;
   const int glyph_h = (em * 3 + 2) / 4;
-  const int pad_y = std::max(2, layout().mm_to_px(0.2f));
-  const int pad_x = layout().mm_to_px(1.4f);
+  const auto ly = layout();
+  const int pad_y = std::max(2, ly.mm_to_px(0.2f));
+  const int pad_x = ly.mm_to_px(1.4f);
   const int pill_h = glyph_h + 2 * pad_y;
   const int pill_w = text_w + 2 * pad_x;
   const int r = pill_h / 2;
   const int x0 = cx - pill_w / 2;
 #if LATTER_ROUND_DISPLAY
-  const int margin = layout().mm_to_px(0.6f);
+  const int margin = ly.mm_to_px(0.6f);
   const int y0 = (SCREEN_MIN_R - chord_half_span_int(SCREEN_MIN_R, pill_w / 2 + margin)) + margin;
   const bool round_top = true;
 #else
@@ -178,8 +182,14 @@ void render_offline_pill(Rgb565Surface &it, int cx, uint32_t now_ms,
   fill_round_rect_glass(it, x0 - 1, sy0 - 1, pill_w + 2, sh + 2, rad + 1.0f, rim_col, rim_top, rim_bot, 1);
   fill_round_rect_glass(it, x0, sy0, pill_w, sh, rad, eff_tint, a_top, a_bot);
   const int text_top = y0 + pad_y - (base - glyph_h);
-  fast_print(it, cx + 1, text_top + 1, font, kChromeShadow, UiTextAlign::TOP_CENTER, kLabel);
-  fast_print(it, cx, text_top, font, text_c, UiTextAlign::TOP_CENTER, kLabel);
+  fast_print(it, cx + 1, text_top + 1, font, kChromeShadow, UiTextAlign::TOP_CENTER, label);
+  fast_print(it, cx, text_top, font, text_c, UiTextAlign::TOP_CENTER, label);
+  if (ap_active) {
+    const int hit_w = std::max(pill_w, ly.min_hit_px());
+    const int hit_h = std::max(pill_h, ly.min_hit_px());
+    frame_hits().add_rect(cx - hit_w / 2, std::max(0, y0), hit_w, hit_h,
+                          WidgetId::WIFI_AP_OPEN_BTN, kHitTap);
+  }
 }
 
 namespace ui {

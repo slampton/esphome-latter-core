@@ -22,6 +22,8 @@ namespace esphome::latter_beacon {
 static const char *const TAG = "latter_beacon";
 static constexpr const char *kBeaconNvsNamespace = "latter_prefs";
 static constexpr const char *kBeaconUuidNvsKey = "ble_uuid";
+static constexpr const char *kBeaconMajorNvsKey = "ble_major";
+static constexpr const char *kBeaconMinorNvsKey = "ble_minor";
 
 static constexpr uint32_t STEP_TIMEOUT_MS = 1000;
 static constexpr uint32_t RETRY_AFTER_FAILURE_MS = 60000;
@@ -284,6 +286,18 @@ void LatterBeacon::setup() {
     if (nvs_get_blob(h, kBeaconUuidNvsKey, stored.data(), &sz) == ESP_OK && sz == stored.size()) {
       this->uuid_ = stored;
     }
+    uint8_t maj_le[2]{};
+    sz = sizeof(maj_le);
+    if (nvs_get_blob(h, kBeaconMajorNvsKey, maj_le, &sz) == ESP_OK && sz == sizeof(maj_le)) {
+      const uint16_t m = static_cast<uint16_t>(maj_le[0]) | (static_cast<uint16_t>(maj_le[1]) << 8U);
+      if (m > 0U) this->major_ = m;
+    }
+    uint8_t min_le[2]{};
+    sz = sizeof(min_le);
+    if (nvs_get_blob(h, kBeaconMinorNvsKey, min_le, &sz) == ESP_OK && sz == sizeof(min_le)) {
+      const uint16_t m = static_cast<uint16_t>(min_le[0]) | (static_cast<uint16_t>(min_le[1]) << 8U);
+      if (m > 0U) this->minor_ = m;
+    }
     nvs_close(h);
   }
   this->publish_scan_filter_uuid_();
@@ -391,6 +405,13 @@ bool LatterBeacon::set_uuid_hex(std::string_view uuid_str) {
   }
   this->refresh_adv_payload_();
   return true;
+}
+
+void LatterBeacon::set_uuid_bytes(const std::array<uint8_t, 16> &uuid) {
+  if (uuid == this->uuid_) return;
+  this->uuid_ = uuid;
+  this->publish_scan_filter_uuid_();
+  this->refresh_adv_payload_();
 }
 
 void LatterBeacon::format_uuid_cstr(char out[37]) const {

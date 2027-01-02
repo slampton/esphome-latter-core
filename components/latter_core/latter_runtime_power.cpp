@@ -85,6 +85,14 @@ void LatterRuntime::wake_to_active() noexcept {
   this->apply_power_policy();
 
   this->sync_audio_hw(kHwHintNone);
+  if (!rs.nav.ota_in_progress) {
+    art_loader().resume();
+    if (!area_ctx_state().wallpaper_url.empty() &&
+        !is_day_night_sky_wallpaper_url(area_ctx_state().wallpaper_url) &&
+        area_ctx_state().wallpaper_url != rs.music.loaded_wallpaper_url) {
+      this->fetch_wallpaper_debounced();
+    }
+  }
   const auto &ms = media_state();
   const auto &art_u = ms.art_url;
   if (rs.nav.gui_page == PageId::MUSIC &&
@@ -436,7 +444,7 @@ void LatterRuntime::apply_power_policy() noexcept {
       radio_boost_active(now_p) || ui.query_flag(UiQueryFlag::ActiveAppKeepsAwake) ||
       rs.alarms.ringing ||
       rs.timers.ringing || rs.alarms.find_my_active || rs.alert.active || cam_call_active() ||
-      cam_listen_active() || !video_client().is_quiesced();
+      cam_listen_active() || !video_client().is_quiesced() || !art_loader().is_quiesced();
 
   uint32_t wake_mask = pm_wake_bit(PM_WAKE_PWR_KEY) | pm_wake_bit(PM_WAKE_ACTION_BTN);
   const std::string_view tw_mode = pref_tap_to_wake_cstr(prefs);
@@ -526,6 +534,7 @@ void LatterRuntime::prepare_hibernation_teardown_(int countdown_sec) noexcept {
   rs.nav.hibernate_countdown_val = countdown_sec;
   rs.nav.is_hibernating = true;
   (void)video_client().stop_and_wait();
+  (void)art_loader().pause_and_wait();
   evict_calendar_window_store();
   va_asset_loader().evict();
   ui.trim_psram(UiPsramTrimOp::ScreensaverHeavyBuffers);
@@ -993,6 +1002,66 @@ void LatterRuntime::step_power_fsm_(uint32_t now_ms) noexcept {
       this->power_stage_ = PowerStage::Idle;
       if (this->btn_factory_reset_ != nullptr) this->btn_factory_reset_->press();
       return;
+  }
+}
+
+void LatterRuntime::sync_wifi_ap_fallback_state_() noexcept {
+  auto &rs = runtime_state();
+  bool ap_now = false;
+  char ssid_buf[33]{};
+  char pass_buf[65]{};
+#ifdef USE_WIFI
+  if (auto *w = ::esphome::wifi::global_wifi_component; w != nullptr && !w->is_connected()) {
+    if constexpr (requires { w->is_ap_active(); }) {
+      ap_now = w->is_ap_active();
+    }
+#if defined(USE_ESP32) && !defined(LATTER_HOST_TEST) && __has_include(<esp_wifi.h>)
+    if (!ap_now) {
+      wifi_mode_t wmode = WIFI_MODE_NULL;
+      if (esp_wifi_get_mode(&wmode) == ESP_OK &&
+          (wmode == WIFI_MODE_AP || wmode == WIFI_MODE_APSTA)) {
+        ap_now = true;
+      }
+    }
+    if (ap_now) {
+      wifi_config_t ap_cfg{};
+      if (esp_wifi_get_config(WIFI_IF_AP, &ap_cfg) == ESP_OK && ap_cfg.ap.ssid[0] != 0U) {
+        const size_t slen = (ap_cfg.ap.ssid_len > 0U && ap_cfg.ap.ssid_len <= 32U)
+                                ? static_cast<size_t>(ap_cfg.ap.ssid_len)
+                                : strnlen(reinterpret_cast<const char *>(ap_cfg.ap.ssid), 32U);
+        std::memcpy(ssid_buf, ap_cfg.ap.ssid, slen);
+        ssid_buf[slen] = '\0';
+        if (ap_cfg.ap.authmode != WIFI_AUTH_OPEN && ap_cfg.ap.password[0] != 0U) {
+          const size_t plen = strnlen(reinterpret_cast<const char *>(ap_cfg.ap.password), 64U);
+          std::memcpy(pass_buf, ap_cfg.ap.password, plen);
+          pass_buf[plen] = '\0';
+        }
+      }
+    }
+#endif
+  }
+#endif
+  if (ap_now && ssid_buf[0] == '\0') {
+    copy_bounded_cstr(ssid_buf, (this->device_name_ != nullptr && this->device_name_[0] != '\0')
+                                    ? this->device_name_
+                                    : "latter-device");
+  }
+  const bool was_active = rs.nav.wifi_ap_active;
+  const bool ssid_changed = (std::strcmp(rs.nav.wifi_ap_ssid, ssid_buf) != 0) ||
+                            (std::strcmp(rs.nav.wifi_ap_password, pass_buf) != 0);
+  if (ap_now != was_active || ssid_changed) {
+    rs.nav.wifi_ap_active = ap_now;
+    copy_bounded_cstr(rs.nav.wifi_ap_ssid, ssid_buf);
+    copy_bounded_cstr(rs.nav.wifi_ap_password, pass_buf);
+    if (!was_active && ap_now) {
+      rs.nav.wifi_ap_setup_dismissed = false;
+    } else if (!ap_now) {
+      rs.nav.wifi_ap_setup_dismissed = false;
+    }
+    if (rs.nav.display_power_state == 0 && !rs.nav.is_hibernating) {
+      (void)ui_bridge().invalidate_band(UiBandTarget::DirtyFullOnly);
+      (void)ui_bridge().invalidate_band(UiBandTarget::FullNow);
+    }
   }
 }
 

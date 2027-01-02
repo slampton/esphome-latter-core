@@ -255,6 +255,10 @@ struct NavRuntimeState {
   int last_pub_display_power_state = -1;
   int last_pub_display_bri_pct = -1;
   int last_pub_remote_active = -1;
+  bool wifi_ap_active = false;
+  bool wifi_ap_setup_dismissed = false;
+  char wifi_ap_ssid[33]{};
+  char wifi_ap_password[65]{};
 };
 
 

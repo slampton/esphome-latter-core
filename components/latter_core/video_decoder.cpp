@@ -1,7 +1,9 @@
 #if __has_include("hal_video_stream.h")
 #include "hal_video_stream.h"
+#include "hal_art_loader.h"
 #else
 #include "../../include/hal_video_stream.h"
+#include "../../include/hal_art_loader.h"
 #endif
 
 #if __has_include("esphome/core/defines.h")
@@ -21,6 +23,8 @@
 #define LATTER_VIDEO_ESP32_DEC 1
 #include <esp_err.h>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #if LATTER_HAS_HW_JPEG && __has_include(<driver/jpeg_decode.h>)
 #include <driver/jpeg_decode.h>
@@ -77,8 +81,8 @@ struct JpegDecDrawCtx {
   int img_h = 0;
 };
 
-// Accessed strictly from the single `latter_video` worker task.
-JpegDecDrawCtx *g_active_jpegdec_ctx = nullptr;
+// Thread-local so `latter_video` and `latter_art` worker tasks decode concurrently without contention.
+thread_local JpegDecDrawCtx *g_active_jpegdec_ctx = nullptr;
 
 int video_jpegdec_draw_cb(JPEGDRAW *pDraw) {
   JpegDecDrawCtx *ctx = g_active_jpegdec_ctx;
@@ -156,6 +160,74 @@ int video_tjpgd_out_cb(JDEC *jd, void *bitmap, JRECT *rect) {
   return 1;
 }
 #endif
+#if LATTER_VIDEO_HW_JPEG
+struct SharedHwJpegEngine {
+  SemaphoreHandle_t mtx{nullptr};
+  jpeg_decoder_handle_t handle{nullptr};
+  uint32_t refs{0U};
+
+  SemaphoreHandle_t ensure_mutex() noexcept {
+    if (mtx == nullptr) {
+      mtx = xSemaphoreCreateMutex();
+    }
+    return mtx;
+  }
+};
+
+SharedHwJpegEngine &shared_hw_jpeg() noexcept {
+  static SharedHwJpegEngine s_eng{};
+  return s_eng;
+}
+
+jpeg_decoder_handle_t acquire_shared_hw_jpeg_engine() noexcept {
+  auto &eng = shared_hw_jpeg();
+  SemaphoreHandle_t m = eng.ensure_mutex();
+  if (m == nullptr || xSemaphoreTake(m, pdMS_TO_TICKS(500)) != pdTRUE) return nullptr;
+  if (eng.handle == nullptr) {
+    jpeg_decode_engine_cfg_t eng_cfg{};
+    eng_cfg.intr_priority = 0;
+    eng_cfg.timeout_ms = 200;
+    if (jpeg_new_decoder_engine(&eng_cfg, &eng.handle) != ESP_OK || eng.handle == nullptr) {
+      eng.handle = nullptr;
+      xSemaphoreGive(m);
+      return nullptr;
+    }
+  }
+  ++eng.refs;
+  jpeg_decoder_handle_t h = eng.handle;
+  xSemaphoreGive(m);
+  return h;
+}
+
+void release_shared_hw_jpeg_engine() noexcept {
+  auto &eng = shared_hw_jpeg();
+  SemaphoreHandle_t m = eng.ensure_mutex();
+  if (m == nullptr || xSemaphoreTake(m, pdMS_TO_TICKS(500)) != pdTRUE) return;
+  if (eng.refs > 0U) {
+    --eng.refs;
+    if (eng.refs == 0U && eng.handle != nullptr) {
+      jpeg_del_decoder_engine(eng.handle);
+      eng.handle = nullptr;
+    }
+  }
+  xSemaphoreGive(m);
+}
+
+esp_err_t run_shared_hw_jpeg_process(const jpeg_decode_cfg_t *cfg,
+                                     const uint8_t *jpeg_data, uint32_t jpeg_len,
+                                     uint8_t *out_buf, uint32_t out_cap,
+                                     uint32_t *out_size) noexcept {
+  auto &eng = shared_hw_jpeg();
+  SemaphoreHandle_t m = eng.ensure_mutex();
+  if (m == nullptr || xSemaphoreTake(m, pdMS_TO_TICKS(500)) != pdTRUE) return ESP_FAIL;
+  const esp_err_t err = (eng.handle != nullptr)
+                            ? jpeg_decoder_process(eng.handle, cfg, jpeg_data, jpeg_len,
+                                                   out_buf, out_cap, out_size)
+                            : ESP_FAIL;
+  xSemaphoreGive(m);
+  return err;
+}
+#endif
 }  // namespace
 
 struct VideoDecoderContext {
@@ -190,7 +262,7 @@ void video_decoder_free(VideoDecoderContext *dec) noexcept {
   if (dec == nullptr) return;
 #if LATTER_VIDEO_HW_JPEG
   if (dec->hw_dec != nullptr) {
-    jpeg_del_decoder_engine(dec->hw_dec);
+    release_shared_hw_jpeg_engine();
     dec->hw_dec = nullptr;
   }
 #endif
@@ -262,12 +334,9 @@ bool video_decoder_ensure(VideoDecoderContext *dec, uint16_t max_w, uint16_t max
   video_decoder_free(dec);
 
 #if LATTER_VIDEO_HW_JPEG
-  jpeg_decode_engine_cfg_t eng_cfg{};
-  eng_cfg.intr_priority = 0;
-  eng_cfg.timeout_ms = 200;
-  const esp_err_t eng_err = jpeg_new_decoder_engine(&eng_cfg, &dec->hw_dec);
-  if (eng_err != ESP_OK || dec->hw_dec == nullptr) {
-    ESP_LOGE(kVideoDecTag, "HW JPEG engine init failed (err=%d)", static_cast<int>(eng_err));
+  dec->hw_dec = acquire_shared_hw_jpeg_engine();
+  if (dec->hw_dec == nullptr) {
+    ESP_LOGE(kVideoDecTag, "HW JPEG engine init failed");
     video_decoder_free(dec);
     return false;
   }
@@ -392,8 +461,8 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
   dec_cfg.conv_std = JPEG_YUV_RGB_CONV_STD_BT601;
 
   uint32_t out_size = 0U;
-  const esp_err_t derr = jpeg_decoder_process(
-      dec->hw_dec, &dec_cfg, jpeg_data, static_cast<uint32_t>(jpeg_len),
+  const esp_err_t derr = run_shared_hw_jpeg_process(
+      &dec_cfg, jpeg_data, static_cast<uint32_t>(jpeg_len),
       reinterpret_cast<uint8_t *>(dec->buf[back_idx]), static_cast<uint32_t>(dec->buf_alloc_bytes), &out_size);
   if (derr == ESP_OK && out_size > 0U) {
     const int decoded_w = static_cast<int>(pic_info.width);
@@ -511,6 +580,199 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
   return ok;
 }
 
+LATTER_NOINLINE bool video_decoder_decode_single_jpeg(
+    const uint8_t *jpeg_data, size_t jpeg_len,
+    uint16_t target_w, uint16_t target_h,
+    CancelCheckFn is_cancelled_fn, void *cb_ctx,
+    uint16_t *&out_px, int &out_w, int &out_h) noexcept {
+  out_px = nullptr;
+  out_w = 0;
+  out_h = 0;
+  if (jpeg_data == nullptr || jpeg_len < 4U || target_w == 0U || target_h == 0U) {
+    return false;
+  }
+  if (is_cancelled_fn != nullptr && is_cancelled_fn(cb_ctx)) return false;
+
+  constexpr int kMaxSingleRawDim = LATTER_VIDEO_HW_JPEG ? 2048 : 1024;
+  uint16_t *raw_px = nullptr;
+  int dec_w = 0;
+  int dec_h = 0;
+
+#if LATTER_VIDEO_HW_JPEG
+  jpeg_decode_picture_info_t pic_info{};
+  if (jpeg_decoder_get_info(jpeg_data, static_cast<uint32_t>(jpeg_len), &pic_info) != ESP_OK ||
+      pic_info.width == 0U || pic_info.height == 0U ||
+      pic_info.width > static_cast<uint32_t>(kMaxSingleRawDim) ||
+      pic_info.height > static_cast<uint32_t>(kMaxSingleRawDim)) {
+    return false;
+  }
+  uint32_t mcu_w = 16U;
+  uint32_t mcu_h = 16U;
+  switch (pic_info.sample_method) {
+    case JPEG_DOWN_SAMPLING_YUV422: mcu_w = 16U; mcu_h = 8U; break;
+    case JPEG_DOWN_SAMPLING_YUV444:
+    case JPEG_DOWN_SAMPLING_GRAY:   mcu_w = 8U;  mcu_h = 8U; break;
+    default:                        mcu_w = 16U; mcu_h = 16U; break;
+  }
+  const uint32_t padded_w = (pic_info.width + mcu_w - 1U) & ~(mcu_w - 1U);
+  const uint32_t padded_h = (pic_info.height + mcu_h - 1U) & ~(mcu_h - 1U);
+  const size_t want_bytes = static_cast<size_t>(padded_w) * static_cast<size_t>(padded_h) * sizeof(uint16_t);
+
+  if (acquire_shared_hw_jpeg_engine() == nullptr) return false;
+
+  jpeg_decode_memory_alloc_cfg_t tx_cfg{};
+  tx_cfg.buffer_direction = JPEG_DEC_ALLOC_INPUT_BUFFER;
+  size_t tx_alloc = 0U;
+  uint8_t *dma_in = static_cast<uint8_t *>(jpeg_alloc_decoder_mem(jpeg_len, &tx_cfg, &tx_alloc));
+
+  jpeg_decode_memory_alloc_cfg_t rx_cfg{};
+  rx_cfg.buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER;
+  size_t rx_alloc = 0U;
+  uint16_t *dma_out = static_cast<uint16_t *>(jpeg_alloc_decoder_mem(want_bytes, &rx_cfg, &rx_alloc));
+
+  if (dma_in != nullptr && dma_out != nullptr && rx_alloc >= want_bytes) {
+    std::memcpy(dma_in, jpeg_data, jpeg_len);
+    jpeg_decode_cfg_t dec_cfg{};
+    dec_cfg.output_format = JPEG_DECODE_OUT_FORMAT_RGB565;
+    dec_cfg.rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_BGR;
+    dec_cfg.conv_std = JPEG_YUV_RGB_CONV_STD_BT601;
+    uint32_t out_size = 0U;
+    const esp_err_t derr = run_shared_hw_jpeg_process(
+        &dec_cfg, dma_in, static_cast<uint32_t>(jpeg_len),
+        reinterpret_cast<uint8_t *>(dma_out), static_cast<uint32_t>(rx_alloc), &out_size);
+    if (derr == ESP_OK && out_size > 0U &&
+        (is_cancelled_fn == nullptr || !is_cancelled_fn(cb_ctx))) {
+      dec_w = static_cast<int>(pic_info.width);
+      dec_h = static_cast<int>(pic_info.height);
+      if (padded_w != pic_info.width) {
+        for (int row = 1; row < dec_h; ++row) {
+          std::memmove(dma_out + static_cast<size_t>(row) * static_cast<size_t>(dec_w),
+                       dma_out + static_cast<size_t>(row) * static_cast<size_t>(padded_w),
+                       static_cast<size_t>(dec_w) * sizeof(uint16_t));
+        }
+      }
+      raw_px = dma_out;
+      dma_out = nullptr;
+    }
+  }
+  if (dma_in != nullptr) heap_caps_free(dma_in);
+  if (dma_out != nullptr) heap_caps_free(dma_out);
+  release_shared_hw_jpeg_engine();
+
+#elif LATTER_VIDEO_HAS_JPEGDEC
+  void *dec_mem = heap_caps_malloc(sizeof(JPEGDEC), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (dec_mem == nullptr) return false;
+  auto *jdec = new (dec_mem) JPEGDEC();
+  if (jdec->openRAM(const_cast<uint8_t *>(jpeg_data), static_cast<int>(jpeg_len), &video_jpegdec_draw_cb) == 1) {
+    const int rw = jdec->getWidth();
+    const int rh = jdec->getHeight();
+    if (rw > 0 && rh > 0) {
+      int scale_opt = 0;
+      int shift = 0;
+      static constexpr int kScaleFlags[4] = {0, JPEG_SCALE_HALF, JPEG_SCALE_QUARTER, JPEG_SCALE_EIGHTH};
+      while (shift < 3 &&
+             (((rw >> shift) > kMaxSingleRawDim || (rh >> shift) > kMaxSingleRawDim) ||
+              ((rw >> (shift + 1)) >= static_cast<int>(target_w) &&
+               (rh >> (shift + 1)) >= static_cast<int>(target_h) &&
+               rw >= (16 << (shift + 1)) && rh >= (16 << (shift + 1))))) {
+        ++shift;
+      }
+      scale_opt = kScaleFlags[shift];
+      const int ew = std::max(1, rw >> shift);
+      const int eh = std::max(1, rh >> shift);
+      if (ew <= kMaxSingleRawDim && eh <= kMaxSingleRawDim) {
+        const size_t px_bytes = static_cast<size_t>(ew) * static_cast<size_t>(eh) * sizeof(uint16_t);
+        raw_px = static_cast<uint16_t *>(heap_caps_malloc(px_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (raw_px != nullptr) {
+          jdec->setPixelType(RGB565_LITTLE_ENDIAN);
+          JpegDecDrawCtx ctx{raw_px, ew, eh};
+          g_active_jpegdec_ctx = &ctx;
+          const int rc = jdec->decode(0, 0, scale_opt);
+          g_active_jpegdec_ctx = nullptr;
+          if (rc == 1 && (is_cancelled_fn == nullptr || !is_cancelled_fn(cb_ctx))) {
+            dec_w = ew;
+            dec_h = eh;
+          } else {
+            heap_caps_free(raw_px);
+            raw_px = nullptr;
+          }
+        }
+      }
+    }
+    jdec->close();
+  }
+  jdec->~JPEGDEC();
+  heap_caps_free(jdec);
+
+#elif LATTER_VIDEO_HAS_ROM_TJPGD
+  void *work = heap_caps_malloc(kTjpgdWorkBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (work == nullptr) return false;
+  RomTjpgdCtx ctx{jpeg_data, jpeg_len, 0U, nullptr, 0, 0};
+  JDEC jdec{};
+  if (jd_prepare(&jdec, &video_tjpgd_in_cb, work, static_cast<UINT>(kTjpgdWorkBytes), &ctx) == JDR_OK) {
+    const int rw = static_cast<int>(jdec.width);
+    const int rh = static_cast<int>(jdec.height);
+    if (rw > 0 && rh > 0) {
+      BYTE scale = 0;
+      while (scale < 3U &&
+             (((rw >> scale) > kMaxSingleRawDim || (rh >> scale) > kMaxSingleRawDim) ||
+              ((rw >> (scale + 1U)) >= static_cast<int>(target_w) &&
+               (rh >> (scale + 1U)) >= static_cast<int>(target_h) &&
+               rw >= (16 << (scale + 1U)) && rh >= (16 << (scale + 1U))))) {
+        ++scale;
+      }
+      const int ew = std::max(1, rw >> scale);
+      const int eh = std::max(1, rh >> scale);
+      if (ew <= kMaxSingleRawDim && eh <= kMaxSingleRawDim) {
+        const size_t px_bytes = static_cast<size_t>(ew) * static_cast<size_t>(eh) * sizeof(uint16_t);
+        raw_px = static_cast<uint16_t *>(heap_caps_malloc(px_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (raw_px != nullptr) {
+          ctx.dst = raw_px;
+          ctx.img_w = ew;
+          ctx.img_h = eh;
+          if (jd_decomp(&jdec, &video_tjpgd_out_cb, scale) == JDR_OK &&
+              (is_cancelled_fn == nullptr || !is_cancelled_fn(cb_ctx))) {
+            dec_w = ew;
+            dec_h = eh;
+          } else {
+            heap_caps_free(raw_px);
+            raw_px = nullptr;
+          }
+        }
+      }
+    }
+  }
+  heap_caps_free(work);
+#endif
+
+  if (raw_px == nullptr || dec_w <= 0 || dec_h <= 0) {
+    if (raw_px != nullptr) heap_caps_free(raw_px);
+    return false;
+  }
+  if (is_cancelled_fn != nullptr && is_cancelled_fn(cb_ctx)) {
+    heap_caps_free(raw_px);
+    return false;
+  }
+
+  const bool fitted = fit_rgb565_to_bounds(
+      raw_px, dec_w, dec_h, static_cast<int>(target_w), static_cast<int>(target_h),
+      out_px, out_w, out_h);
+  heap_caps_free(raw_px);
+  if (!fitted) return false;
+#if LATTER_VIDEO_HAS_ESP_CACHE
+  constexpr uintptr_t kCacheMask = 63U;
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(out_px);
+  const size_t bytes = static_cast<size_t>(out_w) * static_cast<size_t>(out_h) * sizeof(uint16_t);
+  const uintptr_t lo = addr & ~kCacheMask;
+  const uintptr_t hi = (addr + bytes + kCacheMask) & ~kCacheMask;
+  if (hi > lo) {
+    (void)esp_cache_msync(reinterpret_cast<void *>(lo), static_cast<size_t>(hi - lo),
+                          ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+  }
+#endif
+  return true;
+}
+
 #else  // Host test or synthetic compile harness
 
 struct VideoDecoderContext {};
@@ -537,6 +799,15 @@ bool video_decoder_ensure(VideoDecoderContext *, uint16_t, uint16_t,
 bool video_decoder_decode_frame(VideoDecoderContext *, const uint8_t *, size_t,
                                 AcquireBackFn, CommitBackFn, CancelCheckFn, void *,
                                 int &out_w, int &out_h) noexcept {
+  out_w = 0;
+  out_h = 0;
+  return false;
+}
+
+bool video_decoder_decode_single_jpeg(const uint8_t *, size_t, uint16_t, uint16_t,
+                                      CancelCheckFn, void *,
+                                      uint16_t *&out_px, int &out_w, int &out_h) noexcept {
+  out_px = nullptr;
   out_w = 0;
   out_h = 0;
   return false;

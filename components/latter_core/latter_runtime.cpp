@@ -139,6 +139,7 @@ void LatterRuntime::loop() {
   if (this->sound_stage_ != SoundStage::Idle) this->step_sound_fsm_(::esphome::millis());
   if (this->power_stage_ != PowerStage::Idle) this->step_power_fsm_(::esphome::millis());
   if (this->remote_art_wait_stage_ != 0U) this->step_remote_art_wait_(::esphome::millis());
+  if (art_loader().has_pending_events()) this->harvest_art_loader_events_();
 
   // High-frequency loop requester while fast audio/power FSMs or VA wake-word/mic streaming
   // need sub-16ms stepping (keeps ESPHome VoiceAssistant & APIServer draining audio cleanly).
@@ -271,12 +272,21 @@ void LatterRuntime::on_boot_late() noexcept {
   refresh_pin_session_key_from_api();
 #if LATTER_HAS_BEACON_HDR
   if (this->ble_ != nullptr) {
+    const auto restored = restore_provisioned_beacon_identity(
+        &this->ble_->uuid_bytes(), this->ble_->major(), this->ble_->minor());
+    if (restored.has_uuid) this->ble_->set_uuid_bytes(restored.uuid);
+    if (restored.major > 0U) this->ble_->set_major(restored.major);
+    if (restored.minor > 0U) this->ble_->set_minor(restored.minor);
     char beacon_uuid_buf[37] = {};
     this->ble_->format_uuid_cstr(beacon_uuid_buf);
     set_manifest_beacon_uuid(beacon_uuid_buf);
     set_manifest_beacon_major(this->ble_->major());
     set_manifest_beacon_minor(this->ble_->minor());
+  } else {
+    (void)restore_provisioned_beacon_identity();
   }
+#else
+  (void)restore_provisioned_beacon_identity();
 #endif
   ESP_LOGI("latter", "Latter v%s ready (core_rev %ld, reset: %s)", this->fw_version_,
            static_cast<long>(LATTER_CORE_REV), last_reset_reason());
@@ -497,15 +507,28 @@ void LatterRuntime::on_api_device_command(StringViewArg cmd) noexcept {
   execute_device_command(cmd.sv, ::esphome::millis());
 }
 
-void LatterRuntime::on_api_set_beacon_uuid(StringViewArg uuid) noexcept {
+void LatterRuntime::on_api_set_beacon_uuid(StringViewArg uuid, int major, int minor) noexcept {
+  ProvisionedBeaconIdentity applied{};
+  if (!persist_provisioned_beacon_identity(uuid.sv, major, minor, &applied)) {
+    return;
+  }
 #if LATTER_HAS_BEACON_HDR
-  if (this->ble_ != nullptr && this->ble_->set_uuid_hex(uuid.sv)) {
+  if (this->ble_ != nullptr) {
+    if (applied.has_uuid) {
+      this->ble_->set_uuid_bytes(applied.uuid);
+    }
+    if (applied.major > 0U) {
+      this->ble_->set_major(applied.major);
+    }
+    if (applied.minor > 0U) {
+      this->ble_->set_minor(applied.minor);
+    }
     char beacon_uuid_buf[37] = {};
     this->ble_->format_uuid_cstr(beacon_uuid_buf);
     set_manifest_beacon_uuid(beacon_uuid_buf);
+    set_manifest_beacon_major(this->ble_->major());
+    set_manifest_beacon_minor(this->ble_->minor());
   }
-#else
-  (void)uuid;
 #endif
 }
 
@@ -670,6 +693,7 @@ void LatterRuntime::on_ota_begin() noexcept {
   }
   this->stop_doorbell_audio_blocking_(300U);
   (void)video_client().stop_and_wait();
+  (void)art_loader().pause_and_wait();
   this->stop_and_release_all_fetchers(false);
   evict_calendar_window_store();
   va_asset_loader().evict();
@@ -698,6 +722,7 @@ void LatterRuntime::on_ota_end() noexcept {
 }
 
 void LatterRuntime::on_ota_error_or_abort() noexcept {
+  art_loader().resume();
   const uint32_t now_ms = ::esphome::millis();
   if (this->disp_ != nullptr) {
     handle_ota_error(this->disp_, now_ms, runtime_state());
@@ -773,6 +798,10 @@ RuntimeLiveStatus LatterRuntime::live_status() const noexcept {
   st.wifi_rssi = (this->wifi_signal_ != nullptr) ? this->wifi_signal_->state : NAN;
   st.local_mp_volume = this->local_mp_volume();
   st.wifi_ip_addr = (this->wifi_ip_ != nullptr) ? std::string_view(this->wifi_ip_->state) : std::string_view{};
+  const auto &nav = runtime_state().nav;
+  st.wifi_ap_active = nav.wifi_ap_active;
+  st.wifi_ap_ssid = std::string_view(nav.wifi_ap_ssid);
+  st.wifi_ap_password = std::string_view(nav.wifi_ap_password);
   return st;
 }
 
@@ -1068,8 +1097,9 @@ void LatterRuntime::tick_1s_(uint32_t now_1s_ms) noexcept {
                               rs.nav.sleep_start_time);
   }
 
-  // 6-7. Single power-policy owner
+  // 6-7. Single power-policy owner & Wi-Fi AP fallback state sync
   this->apply_power_policy();
+  this->sync_wifi_ap_fallback_state_();
 
   // 8. Safe Docked-Idle Background Firmware Update Check (after 3 min uptime, every 6h)
   if (now_1s_ms > 180000U && rs.hw_usb_connected && wifi_conn_1s &&

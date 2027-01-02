@@ -13,7 +13,8 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
                                     bool pin_pad_open, bool notif_active,
                                     bool shortcut_confirm_open,
                                     bool quick_actions_open,
-                                    bool intercom_call) {
+                                    bool intercom_call,
+                                    bool wifi_ap_setup_open) {
   uint32_t sig = 0U;
   if (ota_in_progress) sig |= (1U << 0);
   if (is_hibernating) sig |= (1U << 1);
@@ -26,6 +27,7 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
   if (shortcut_confirm_open) sig |= (1U << 10);
   if (quick_actions_open) sig |= (1U << 11);
   if (intercom_call) sig |= (1U << 12);
+  if (wifi_ap_setup_open) sig |= (1U << 13);
   return sig;
 }
 
@@ -502,6 +504,13 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
     return true;
   }
 
+  // 9b. WI-FI AP CAPTIVE-PORTAL SETUP QR OVERLAY (Challenge 6b)
+  if (st.display_power_state == 0 && st.wifi_ap_setup_open) {
+    frame_base(it, st.col_bg);
+    render_wifi_ap_setup_overlay(it, ctx, st);
+    return true;
+  }
+
   // 10. DOCKED SCREENSAVER (Mode 1)
   // Each screensaver style paints its own background via frame_base() or skips via frame_base_skip().
   if (st.display_power_state == 1) {
@@ -510,6 +519,411 @@ bool render_system_takeovers(Rgb565Surface &it, const UiFrameContext &ctx,
   }
 
   return false;
+}
+
+namespace {
+
+inline uint8_t qr_gf_mul(uint8_t a, uint8_t b) noexcept {
+  uint8_t p = 0U;
+  for (int i = 0; i < 8; ++i) {
+    if ((b & 1U) != 0U) p ^= a;
+    const uint8_t hi = static_cast<uint8_t>(a & 0x80U);
+    a = static_cast<uint8_t>(a << 1U);
+    if (hi != 0U) a ^= 0x1DU;  // x^8 + x^4 + x^3 + x^2 + 1 (0x11D)
+    b >>= 1U;
+  }
+  return p;
+}
+
+inline bool qr_mask_bit(int mask, int x, int y) noexcept {
+  switch (mask & 7) {
+    case 0: return ((x + y) & 1) == 0;
+    case 1: return (y & 1) == 0;
+    case 2: return (x % 3) == 0;
+    case 3: return ((x + y) % 3) == 0;
+    case 4: return (((y / 2) + (x / 3)) & 1) == 0;
+    case 5: return ((x * y) % 2 + (x * y) % 3) == 0;
+    case 6: return (((x * y) % 2 + (x * y) % 3) & 1) == 0;
+    default: return ((((x + y) & 1) + (x * y) % 3) & 1) == 0;
+  }
+}
+
+void qr_write_format_bits(QrCodeMatrix &m, int mask) noexcept {
+  const int sz = m.size;
+  const uint16_t d = static_cast<uint16_t>((1U << 3U) | (static_cast<uint16_t>(mask) & 7U));  // ECC L = 01
+  uint16_t rem = static_cast<uint16_t>(d << 10U);
+  for (int i = 14; i >= 10; --i) {
+    if ((rem & (1U << i)) != 0U) rem ^= static_cast<uint16_t>(0x537U << (i - 10));
+  }
+  const uint16_t fmt = static_cast<uint16_t>(((d << 10U) | rem) ^ 0x5412U);
+  auto fbit = [&](int idx) noexcept -> bool { return ((fmt >> idx) & 1U) != 0U; };
+
+  static constexpr int8_t kTlX[15] = {8, 8, 8, 8, 8, 8, 8, 8, 7, 5, 4, 3, 2, 1, 0};
+  static constexpr int8_t kTlY[15] = {0, 1, 2, 3, 4, 5, 7, 8, 8, 8, 8, 8, 8, 8, 8};
+  for (int i = 0; i < 15; ++i) {
+    m.set(kTlX[i], kTlY[i], fbit(i));
+  }
+  for (int i = 0; i < 8; ++i) {
+    m.set(sz - 1 - i, 8, fbit(i));
+  }
+  for (int i = 8; i < 15; ++i) {
+    m.set(8, sz - 15 + i, fbit(i));
+  }
+  m.set(8, sz - 8, true);
+}
+
+int qr_score_penalty(const QrCodeMatrix &m) noexcept {
+  const int sz = m.size;
+  int pen = 0;
+  for (int y = 0; y < sz; ++y) {
+    int run = 1;
+    bool prev = m.dark(0, y);
+    for (int x = 1; x < sz; ++x) {
+      const bool cur = m.dark(x, y);
+      if (cur == prev) {
+        ++run;
+      } else {
+        if (run >= 5) pen += 3 + (run - 5);
+        run = 1;
+        prev = cur;
+      }
+    }
+    if (run >= 5) pen += 3 + (run - 5);
+  }
+  for (int x = 0; x < sz; ++x) {
+    int run = 1;
+    bool prev = m.dark(x, 0);
+    for (int y = 1; y < sz; ++y) {
+      const bool cur = m.dark(x, y);
+      if (cur == prev) {
+        ++run;
+      } else {
+        if (run >= 5) pen += 3 + (run - 5);
+        run = 1;
+        prev = cur;
+      }
+    }
+    if (run >= 5) pen += 3 + (run - 5);
+  }
+  for (int y = 0; y + 1 < sz; ++y) {
+    for (int x = 0; x + 1 < sz; ++x) {
+      const bool c = m.dark(x, y);
+      if (m.dark(x + 1, y) == c && m.dark(x, y + 1) == c && m.dark(x + 1, y + 1) == c) {
+        pen += 3;
+      }
+    }
+  }
+  return pen;
+}
+
+}  // namespace
+
+size_t format_wifi_qr_payload(std::string_view ssid, std::string_view password,
+                              char *out, size_t out_cap) noexcept {
+  if (out == nullptr || out_cap < 24U) return 0U;
+  size_t pos = 0U;
+  auto push_ch = [&](char c) noexcept -> bool {
+    if (pos + 1U >= out_cap) return false;
+    out[pos++] = c;
+    return true;
+  };
+  auto push_sv = [&](std::string_view sv) noexcept -> bool {
+    for (char c : sv) {
+      if (!push_ch(c)) return false;
+    }
+    return true;
+  };
+  auto push_escaped = [&](std::string_view sv) noexcept -> bool {
+    for (char c : sv) {
+      if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') {
+        if (!push_ch('\\')) return false;
+      }
+      if (!push_ch(c)) return false;
+    }
+    return true;
+  };
+
+  const std::string_view eff_ssid = ssid.empty() ? std::string_view("latter-device") : ssid;
+  bool ok = push_sv("WIFI:S:") && push_escaped(eff_ssid);
+  if (ok) {
+    if (password.empty()) {
+      ok = push_sv(";T:nopass;;");
+    } else {
+      ok = push_sv(";T:WPA;P:") && push_escaped(password) && push_sv(";;");
+    }
+  }
+  if (!ok) {
+    out[0] = '\0';
+    return 0U;
+  }
+  out[pos] = '\0';
+  return pos;
+}
+
+LATTER_NOINLINE bool encode_qr_code_l(std::string_view payload, QrCodeMatrix &out) noexcept {
+  out = QrCodeMatrix{};
+  struct QrVerSpec {
+    uint8_t ver;
+    uint8_t size;
+    uint8_t data_cw;
+    uint8_t ec_cw;
+    uint8_t max_bytes;
+  };
+  static constexpr QrVerSpec kSpecs[5] = {
+      {1U, 21U, 19U, 7U, 17U},
+      {2U, 25U, 34U, 10U, 32U},
+      {3U, 29U, 55U, 15U, 53U},
+      {4U, 33U, 80U, 20U, 78U},
+      {5U, 37U, 108U, 26U, 106U},
+  };
+  if (payload.empty() || payload.size() > 106U) return false;
+
+  const QrVerSpec *spec = nullptr;
+  for (const auto &sp : kSpecs) {
+    if (payload.size() <= sp.max_bytes) {
+      spec = &sp;
+      break;
+    }
+  }
+  if (spec == nullptr) return false;
+
+  out.version = spec->ver;
+  out.size = spec->size;
+  const int sz = spec->size;
+
+  // 1. Encode Byte-mode data codewords + Reed-Solomon ECC codewords (single RS block for V1-L..V5-L)
+  uint8_t cw[134]{};
+  int bit_pos = 0;
+  auto put_bits = [&](uint32_t val, int nbits) noexcept {
+    for (int i = nbits - 1; i >= 0; --i) {
+      if (((val >> i) & 1U) != 0U) {
+        cw[bit_pos >> 3] |= static_cast<uint8_t>(0x80U >> (bit_pos & 7));
+      }
+      ++bit_pos;
+    }
+  };
+  put_bits(0x4U, 4);  // Byte mode (0100)
+  put_bits(static_cast<uint32_t>(payload.size()), 8);
+  for (unsigned char ch : payload) {
+    put_bits(ch, 8);
+  }
+  const int max_data_bits = static_cast<int>(spec->data_cw) * 8;
+  const int term_bits = std::min(4, max_data_bits - bit_pos);
+  put_bits(0U, term_bits);
+  while ((bit_pos & 7) != 0) put_bits(0U, 1);
+  uint8_t pad_byte = 0xECU;
+  for (int idx = (bit_pos >> 3); idx < spec->data_cw; ++idx) {
+    cw[idx] = pad_byte;
+    pad_byte = (pad_byte == 0xECU) ? 0x11U : 0xECU;
+  }
+
+  uint8_t gen[27]{};
+  gen[0] = 1U;
+  uint8_t root = 1U;
+  for (int d = 0; d < spec->ec_cw; ++d) {
+    for (int j = d + 1; j >= 1; --j) {
+      gen[j] = gen[j - 1] ^ qr_gf_mul(gen[j], root);
+    }
+    gen[0] = qr_gf_mul(gen[0], root);
+    root = qr_gf_mul(root, 0x02U);
+  }
+  uint8_t *ec = cw + spec->data_cw;
+  for (int i = 0; i < spec->data_cw; ++i) {
+    const uint8_t factor = cw[i] ^ ec[0];
+    for (int j = 0; j + 1 < spec->ec_cw; ++j) ec[j] = ec[j + 1];
+    ec[spec->ec_cw - 1] = 0U;
+    if (factor != 0U) {
+      for (int j = 0; j < spec->ec_cw; ++j) {
+        ec[j] ^= qr_gf_mul(gen[spec->ec_cw - 1 - j], factor);
+      }
+    }
+  }
+
+  // 2. Mark & stamp all function patterns (finders, separators, timing, V2..V5 alignment, format slots)
+  QrCodeMatrix func{};
+  func.version = out.version;
+  func.size = sz;
+  auto set_fn = [&](int x, int y, bool dark_val) noexcept {
+    if (x < 0 || y < 0 || x >= sz || y >= sz) return;
+    func.set(x, y, true);
+    out.set(x, y, dark_val);
+  };
+  auto stamp_finder = [&](int ox, int oy) noexcept {
+    for (int dy = -1; dy <= 7; ++dy) {
+      for (int dx = -1; dx <= 7; ++dx) {
+        const bool in7 = (dx >= 0 && dx <= 6 && dy >= 0 && dy <= 6);
+        const bool ring = in7 && (dx == 0 || dx == 6 || dy == 0 || dy == 6 ||
+                                  (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4));
+        set_fn(ox + dx, oy + dy, ring);
+      }
+    }
+  };
+  stamp_finder(0, 0);
+  stamp_finder(sz - 7, 0);
+  stamp_finder(0, sz - 7);
+
+  for (int i = 8; i < sz - 8; ++i) {
+    const bool tdark = ((i & 1) == 0);
+    set_fn(i, 6, tdark);
+    set_fn(6, i, tdark);
+  }
+  if (spec->ver >= 2U) {
+    const int ac = sz - 7;
+    for (int dy = -2; dy <= 2; ++dy) {
+      for (int dx = -2; dx <= 2; ++dx) {
+        const int cheb = std::max(std::abs(dx), std::abs(dy));
+        set_fn(ac + dx, ac + dy, cheb != 1);
+      }
+    }
+  }
+  for (int i = 0; i <= 8; ++i) {
+    if (i != 6) {
+      func.set(8, i, true);
+      func.set(i, 8, true);
+    }
+  }
+  for (int i = 0; i < 8; ++i) {
+    func.set(sz - 1 - i, 8, true);
+    func.set(8, sz - 1 - i, true);
+  }
+  set_fn(8, sz - 8, true);
+
+  // 3. Zig-zag bit placement
+  const int total_bits = static_cast<int>(spec->data_cw + spec->ec_cw) * 8;
+  int bidx = 0;
+  bool upward = true;
+  for (int right = sz - 1; right >= 1; right -= 2) {
+    if (right == 6) right = 5;
+    for (int vert = 0; vert < sz; ++vert) {
+      const int y = upward ? (sz - 1 - vert) : vert;
+      for (int j = 0; j < 2; ++j) {
+        const int x = right - j;
+        if (func.dark(x, y)) continue;
+        bool dark_bit = false;
+        if (bidx < total_bits) {
+          dark_bit = ((cw[bidx >> 3] >> (7 - (bidx & 7))) & 1U) != 0U;
+          ++bidx;
+        }
+        out.set(x, y, dark_bit);
+      }
+    }
+    upward = !upward;
+  }
+
+  // 4. Evaluate masks 0..7 in-place and apply the lowest-penalty mask + BCH(15,5) format string
+  auto toggle_mask = [&](int m_id) noexcept {
+    for (int y = 0; y < sz; ++y) {
+      for (int x = 0; x < sz; ++x) {
+        if (!func.dark(x, y) && qr_mask_bit(m_id, x, y)) {
+          out.set(x, y, !out.dark(x, y));
+        }
+      }
+    }
+  };
+  int best_mask = 0;
+  int best_pen = 0x7FFFFFFF;
+  for (int m_id = 0; m_id < 8; ++m_id) {
+    toggle_mask(m_id);
+    qr_write_format_bits(out, m_id);
+    const int pen = qr_score_penalty(out);
+    if (pen < best_pen) {
+      best_pen = pen;
+      best_mask = m_id;
+    }
+    toggle_mask(m_id);
+  }
+  toggle_mask(best_mask);
+  qr_write_format_bits(out, best_mask);
+  return true;
+}
+
+LATTER_NOINLINE void render_wifi_ap_setup_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
+                                                  const SystemTakeoverState &st) {
+  const auto &ly = layout();
+  render_page_header(it, st.cx, "WI-FI SETUP", ctx.font_small);
+
+  char qr_payload[120]{};
+  const std::string_view ssid_sv =
+      st.wifi_ap_ssid.empty() ? std::string_view("latter-device") : st.wifi_ap_ssid.sv();
+  const size_t plen = format_wifi_qr_payload(ssid_sv, st.wifi_ap_password.sv(),
+                                             qr_payload, sizeof(qr_payload));
+  QrCodeMatrix qr{};
+  const bool qr_ok = (plen > 0U) && encode_qr_code_l(std::string_view(qr_payload, plen), qr);
+
+  const ContentBand band = ly.takeover_band(/*has_header=*/true);
+  const int cta_h = action_pill_std_h(kUiScaleMilli);
+  const int ssid_h = std::max(dp_px(18), kAutoFonts.small);
+  const UiFontView hint_font = (ctx.font_micro != nullptr) ? ctx.font_micro : ctx.font_small;
+  const int hint_h = std::max(dp_px(14), kAutoFonts.micro);
+
+  const int quiet_mods = 4;
+  const int total_mods = qr_ok ? (qr.size + 2 * quiet_mods) : 37;
+  const int text_and_cta_h = ssid_h + hint_h + cta_h + dp_px(18);
+  const int max_qr_h = std::max(74, (band.bot - band.top) - text_and_cta_h);
+  const int est_qr_cy = band.top + max_qr_h / 2 + dp_px(4);
+  const int max_qr_w = std::min({ly.max_content_w(),
+                                 ly.band_safe_span(est_qr_cy, max_qr_h, dp_px(14)),
+                                 dp_px(220)});
+  int mod_px = std::max(2, std::min(max_qr_h, max_qr_w) / std::max(1, total_mods));
+  int card_px = mod_px * total_mods;
+
+  VStackItem items[4] = {
+      {card_px, 0, -1},
+      {ssid_h, dp_px(kGapTightDp), dp_px(3)},
+      {hint_h, dp_px(2), dp_px(2)},
+      {cta_h, dp_px(kGapRelatedDp), dp_px(4)},
+  };
+  VStackLayout vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+
+  // Re-clamp against exact circular chord span at solved Y center so round bezels never clip corners.
+  const int exact_safe_w = ly.band_safe_span(vs.cy[0], card_px, dp_px(12));
+  if (card_px > exact_safe_w && total_mods > 0) {
+    mod_px = std::max(2, exact_safe_w / total_mods);
+    card_px = mod_px * total_mods;
+    items[0].h = card_px;
+    vs = solve_vstack(band.top, band.bot, items, 4, true, kVStackOpticalTopPct);
+  }
+
+  const int card_x0 = st.cx - card_px / 2;
+  const int card_y0 = vs.cy[0] - card_px / 2;
+  const float card_r = static_cast<float>(std::max(6, dp_px(10)));
+  fill_round_rect_aa(it, card_x0, card_y0, card_px, card_px, card_r, st.col_white);
+  stroke_round_rect_aa(it, card_x0, card_y0, card_px, card_px, card_r,
+                       kChromeCardBrdOn, kChromeCardBrdOn, 1);
+
+  if (qr_ok) {
+    const int qr_px = qr.size * mod_px;
+    const int qr_x0 = card_x0 + (card_px - qr_px) / 2;
+    const int qr_y0 = card_y0 + (card_px - qr_px) / 2;
+    for (int my = 0; my < qr.size; ++my) {
+      const int py = qr_y0 + my * mod_px;
+      int mx = 0;
+      while (mx < qr.size) {
+        if (!qr.dark(mx, my)) {
+          ++mx;
+          continue;
+        }
+        const int run_start = mx;
+        while (mx < qr.size && qr.dark(mx, my)) ++mx;
+        fill_rect_row_major(it, qr_x0 + run_start * mod_px, py,
+                            (mx - run_start) * mod_px, mod_px, st.col_black);
+      }
+    }
+  }
+
+  const int ssid_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[1], ssid_h, dp_px(16)));
+  const std::string ssid_str(ssid_sv);
+  const UiFontView ssid_font = ui::pick_fitting_font(
+      ssid_str.c_str(), ssid_max_w, ctx.font_btn_bold, ctx.font_small, hint_font);
+  ui::shadow_print_fit(it, st.cx, vs.cy[1], ssid_font, st.col_white,
+                       UiTextAlign::CENTER, ssid_str, ssid_max_w);
+
+  const int hint_max_w = std::min(ly.max_content_w(), ly.band_safe_span(vs.cy[2], hint_h, dp_px(16)));
+  ui::shadow_print_fit(it, st.cx, vs.cy[2], hint_font, ctx.col_silver,
+                       UiTextAlign::CENTER, "Join Wi-Fi \xC2\xB7 192.168.4.1", hint_max_w);
+
+  draw_takeover_pill(it, ctx, st, vs.cy[3], cta_h, 216, "Dismiss",
+                     ctx.theme_primary, ui::chrome_card_bg_off(), WidgetId::WIFI_AP_DISMISS_BTN);
 }
 
 }  // namespace latter_ui

@@ -5,6 +5,7 @@
 #include "ui_app_module.h"
 #include "ui_pages.h"
 #include "ui_touch_engine.h"
+#include "hal_art_loader.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -206,7 +207,9 @@ void LatterUiBridge::trim_psram(::latter_core::UiPsramTrimOp op, uint16_t w, uin
     case Op::ReleaseScreensaverPhotoArt:
     case Op::ReleaseCameraSnapshotArt: {
       const size_t slot = static_cast<size_t>(op) - static_cast<size_t>(Op::ReleaseRemoteAlbumArt);
-      if (slot < 4U && art_release_fn_[slot] != nullptr) art_release_fn_[slot](art_ctx_[slot]);
+      if (slot < ::latter_core::kArtSlotCount) {
+        ::latter_core::art_loader().release_slot(static_cast<::latter_core::OnlineImgSlot>(slot));
+      }
       break;
     }
   }

@@ -1,3 +1,5 @@
+#include "hal_art_loader.h"
+#include "state/device_runtime_state.h"
 #include "ui_gfx.h"
 #include "ui_dirty_band.h"
 #include "ui_mdi.h"
@@ -1888,9 +1890,23 @@ void art_canvas_heavy_evictor_hook() noexcept {
   }
 }
 
+void art_loader_psram_evictor_hook() noexcept {
+  ::latter_core::art_loader().evict_all_slots();
+  auto &rs = ::latter_core::runtime_state();
+  rs.music.loaded_art_url.clear();
+  rs.music.loaded_wallpaper_url.clear();
+  rs.music.loaded_screensaver_photo_url.clear();
+  rs.alert.loaded_camera_url.clear();
+  rs.cameras.loaded_snapshot_entity.clear();
+  rs.cameras.loaded_snapshot_is_grid = false;
+}
+
 struct ArtCanvasPsramEvictorRegistrar {
   ArtCanvasPsramEvictorRegistrar() noexcept {
+    ::latter_core::art_loader().bind_before_free_hook(
+        +[](const void *px) noexcept { art_canvas_drop(px); });
     register_psram_cache_evictor(&art_canvas_heavy_evictor_hook, true);
+    register_psram_cache_evictor(&art_loader_psram_evictor_hook, false);
   }
 };
 const ArtCanvasPsramEvictorRegistrar kArtCanvasPsramEvictorRegistrar{};

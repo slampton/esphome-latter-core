@@ -323,6 +323,9 @@ struct SystemTakeoverState {
   bool screensaver_camera_clock{false};
   uint8_t screensaver_camera_layout{0};
   bool quick_actions_open{false};
+  bool wifi_ap_setup_open{false};
+  UiStrView wifi_ap_ssid{};
+  UiStrView wifi_ap_password{};
   UiColor theme_primary{};
   UiColor col_silver{kPalSilver};
   UiColor col_bg{};

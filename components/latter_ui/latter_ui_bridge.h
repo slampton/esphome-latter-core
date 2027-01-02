@@ -147,13 +147,6 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
     }
   }
 
-  template <typename ImgT>
-  void bind_online_image_release(uint8_t slot, ImgT *img) noexcept {
-    if (img == nullptr || slot >= 4U) return;
-    art_ctx_[slot] = img;
-    art_release_fn_[slot] = +[](void *c) { ::latter_ui::release_art(static_cast<ImgT *>(c)); };
-  }
-
   template <typename TsT>
   void bind_fallback_touchscreen(TsT *ts) noexcept {
 #if defined(USE_TOUCHSCREEN) && __has_include("esphome/components/touchscreen/touchscreen.h")
@@ -228,8 +221,6 @@ class LatterUiBridge final : public ::esphome::Component, public ::latter_core::
   void (*sync_poller_anim_fn_)(void *, bool){nullptr};
   void (*cadence_fn_)(void *, ::latter_core::UiCadenceKind, uint32_t){nullptr};
   ::esphome::Color *theme_primary_{nullptr};
-  void *art_ctx_[4]{};
-  void (*art_release_fn_[4])(void *){};
 };
 
 }  // namespace latter_ui

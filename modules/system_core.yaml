@@ -28,7 +28,7 @@ esphome:
         # (verify_core.py enforces). It lives in this lambda, not in build_flags, so bumping it recompiles
         # only main.cpp instead of invalidating the CMake cache and every object in the build.
         - lambda: |-
-            constexpr long LATTER_YAML_REV = 2026123101L;
+            constexpr long LATTER_YAML_REV = 2027010101L;
             static_assert(LATTER_YAML_REV == LATTER_CORE_REV,
                           "Latter YAML packages and latter_core C++ headers are from different revisions. "
                           "ESPHome caches github:// packages for a day: set refresh: 0s on the Latter package "
@@ -84,8 +84,10 @@ api:
       id: latter_set_beacon_uuid_action
       variables:
         uuid: string
+        major: int
+        minor: int
       then:
-        - lambda: 'latter_core::latter_runtime_component().on_api_set_beacon_uuid(uuid);'
+        - lambda: 'latter_core::latter_runtime_component().on_api_set_beacon_uuid(uuid, major, minor);'
 
     - action: latter_set_slots
       variables:

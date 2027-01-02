@@ -21,7 +21,6 @@
 #include "esphome/components/media_player/media_player.h"
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/mixer/speaker/mixer_speaker.h"
-#include "esphome/components/online_image/online_image.h"
 #include "esphome/components/safe_mode/safe_mode.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/speaker/speaker.h"
@@ -47,6 +46,7 @@
 #include "hal_link_report.h"
 #include "hal_touch.h"
 #include "hal_video_stream.h"
+#include "hal_art_loader.h"
 #include "latter_runtime.h"
 #include "latter_ui_bridge.h"
 #include "latter_beacon.h"
@@ -231,7 +231,6 @@ struct HostApiStringRef {
   static esphome::update::UpdateEntity upd{};
   static esphome::safe_mode::SafeModeComponent sm{};
   static esphome::button::Button btn{};
-  static esphome::online_image::OnlineImage oimg{};
   static esphome::media_player::MediaPlayer mp{};
   static esphome::speaker::Speaker spk{};
   static esphome::mixer_speaker::SourceSpeaker mix{};
@@ -248,7 +247,7 @@ struct HostApiStringRef {
   rt.bind_ota_esphome(&disp);
   rt.bind_safe_mode(&sm);
   rt.bind_internal_button(false, &btn);
-  rt.bind_online_image(::latter_core::OnlineImgSlot::RemoteAlbum, &oimg);
+  rt.configure_art_loader_dims(233U, 233U, 466U, 466U);
   rt.bind_local_album_art(&disp);
   rt.bind_media_player(::latter_core::MediaPlayerSlot::Local, &mp);
   rt.bind_physical_speaker(&spk);
@@ -272,6 +271,5 @@ struct HostApiStringRef {
   static ::latter_ui::LatterUiBridge uib{};
   uib.bind_display(&disp);
   uib.bind_theme_primary(&any_color_singleton());
-  uib.bind_online_image_release(0U, &oimg);
   uib.bind_fallback_touchscreen(&disp);
 }

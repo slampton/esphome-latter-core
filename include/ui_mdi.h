@@ -4,7 +4,7 @@
 // Latter Material Design Icons (MDI) Core Vector Pack & Dynamic PSRAM LRU Cache
 // (include/ui_mdi.h)
 // Pure C++20 (zero ESPHome headers) so host unit tests verify both the curated
-// baked core pack (~400 icons, ~45 KB .rodata) and the bounded 64-icon PSRAM
+// baked core pack (305 core UI icons, 29.7 KB .rodata) and the bounded 64-icon PSRAM
 // LRU cache for on-demand exotic MDI bytecode pushed via Protocol v1 `icon_pack`.
 // ==============================================================================
 

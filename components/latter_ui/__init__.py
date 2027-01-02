@@ -146,7 +146,7 @@ def _find_ui_id(full_cfg: dict[str, Any], section: str, target_id: str) -> Any:
 
 @coroutine_with_priority(getattr(CoroPriority, "LATE", -100.0))
 async def _wire_latter_ui_bridge(bridge: Any) -> None:
-    """Bind disp1, theme_primary, online images & optional fallback touchscreen into LatterUiBridge."""
+    """Bind disp1, theme_primary & optional fallback touchscreen into LatterUiBridge."""
     full_cfg = CORE.config or {}
     if (disp_id := _find_ui_id(full_cfg, "display", "disp1")) is not None:
         disp = await cg.get_variable(disp_id)
@@ -154,12 +154,6 @@ async def _wire_latter_ui_bridge(bridge: Any) -> None:
     if (theme_id := _find_ui_id(full_cfg, "color", "theme_primary")) is not None:
         theme = await cg.get_variable(theme_id)
         cg.add(bridge.bind_theme_primary(cg.RawExpression(f"&{theme}")))
-    for slot_idx, img_name in enumerate(
-        ("remote_album_art", "home_wallpaper_art", "screensaver_photo_art", "camera_snapshot_art")
-    ):
-        if (img_id := _find_ui_id(full_cfg, "image", img_name)) is not None:
-            img_var = await cg.get_variable(img_id)
-            cg.add(bridge.bind_online_image_release(slot_idx, img_var))
     if (ts_id := _find_ui_id(full_cfg, "touchscreen", "touch_screen")) is not None:
         ts_var = await cg.get_variable(ts_id)
         cg.add(bridge.bind_fallback_touchscreen(ts_var))

@@ -386,6 +386,25 @@ bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len);
 void nvs_clear_private_blobs_for_test();
 #endif
 
+struct ProvisionedBeaconIdentity {
+  bool has_uuid{false};
+  std::array<uint8_t, 16> uuid{};
+  char uuid_cstr[37]{};
+  uint16_t major{0U};
+  uint16_t minor{0U};
+};
+
+bool parse_beacon_uuid_hex(std::string_view uuid_str, std::array<uint8_t, 16> &out) noexcept;
+void format_beacon_uuid_cstr(const std::array<uint8_t, 16> &uuid, char (&out)[37]) noexcept;
+bool persist_provisioned_beacon_identity(std::string_view uuid_sv,
+                                         int major = 0,
+                                         int minor = 0,
+                                         ProvisionedBeaconIdentity *out_applied = nullptr);
+ProvisionedBeaconIdentity restore_provisioned_beacon_identity(
+    const std::array<uint8_t, 16> *fallback_uuid = nullptr,
+    uint16_t fallback_major = 1U,
+    uint16_t fallback_minor = static_cast<uint16_t>(LATTER_BLE_MINOR));
+
 std::string get_pref_value_str(PrefKey key, const PersistedDevicePrefs &p = persisted_prefs());
 bool set_pref_by_key_str(PersistedDevicePrefs &p, PrefKey key, std::string_view sv,
                          PrefMask &changed_mask, uint32_t &effects_mask);

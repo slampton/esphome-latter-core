@@ -1,4 +1,5 @@
 #include "test_harness.h"
+#include "hal_art_loader.h"
 
 namespace latter_test {
 
@@ -103,7 +104,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                std::string::npos);
   LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2026123101") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2027010101") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -1937,6 +1938,144 @@ void test_wave3_nvs_coalescing_and_zero_padding() {
   reset_runtime_state(true);
 }
 
+void test_challenge1_beacon_identity_nvs_and_manifest() {
+  using namespace latter_core;
+  reset_runtime_state(true);
+  nvs_clear_private_blobs_for_test();
+  set_manifest_beacon_enabled(true);
+
+  // 1. Clean NVS boot falls back to board YAML defaults (major=1, minor=LATTER_BLE_MINOR).
+  std::array<uint8_t, 16> board_uuid{};
+  LATTER_CHECK(parse_beacon_uuid_hex("4C415454-4552-434F-5245-000000000220", board_uuid));
+  const auto clean_boot = restore_provisioned_beacon_identity(&board_uuid, 1U, 5U);
+  LATTER_CHECK(clean_boot.has_uuid);
+  LATTER_CHECK(std::strcmp(clean_boot.uuid_cstr, "4C415454-4552-434F-5245-000000000220") == 0);
+  LATTER_CHECK(clean_boot.major == 1U && clean_boot.minor == 5U);
+  LATTER_CHECK(manifest_beacon_major() == 1U && manifest_beacon_minor() == 5U);
+  {
+    ScopedRpcOutbox outbox{};
+    (void)emit_device_hello();
+    LATTER_CHECK(outbox.contains("\"uuid\":\"4C415454-4552-434F-5245-000000000220\""));
+    LATTER_CHECK(outbox.contains("\"major\":1,\"minor\":5"));
+  }
+
+  // 2. Provision shared Site UUID + hub-assigned major/minor -> persists in NVS & updates device_hello.
+  ProvisionedBeaconIdentity applied{};
+  LATTER_CHECK(persist_provisioned_beacon_identity(
+      "f7826da6-4fa2-4e98-8024-bc5b71e0893e", 7, 42, &applied));
+  LATTER_CHECK(applied.has_uuid && applied.major == 7U && applied.minor == 42U);
+  LATTER_CHECK(std::strcmp(manifest_beacon_uuid_cstr(), "F7826DA6-4FA2-4E98-8024-BC5B71E0893E") == 0);
+  LATTER_CHECK(manifest_beacon_major() == 7U && manifest_beacon_minor() == 42U);
+  {
+    ScopedRpcOutbox outbox{};
+    (void)emit_device_hello();
+    LATTER_CHECK(outbox.contains("\"uuid\":\"F7826DA6-4FA2-4E98-8024-BC5B71E0893E\""));
+    LATTER_CHECK(outbox.contains("\"major\":7,\"minor\":42"));
+  }
+
+  // 3. Partial update: major=0 (unset) preserves persisted major=7, while minor=108 updates.
+  LATTER_CHECK(persist_provisioned_beacon_identity("", 0, 108, &applied));
+  LATTER_CHECK(!applied.has_uuid && applied.major == 0U && applied.minor == 108U);
+  LATTER_CHECK(manifest_beacon_major() == 7U && manifest_beacon_minor() == 108U);
+
+  // 4. Out-of-range / invalid values are rejected cleanly without mutating live or persisted identity.
+  LATTER_CHECK(!persist_provisioned_beacon_identity("not-a-valid-uuid", 9, 9, &applied));
+  LATTER_CHECK(!persist_provisioned_beacon_identity("", -1, 70000, &applied));
+  LATTER_CHECK(manifest_beacon_major() == 7U && manifest_beacon_minor() == 108U);
+
+  // 5. Cold-boot restore recovers persisted (uuid, major, minor) over board YAML defaults.
+  set_manifest_beacon_uuid("4C415454-4552-434F-5245-000000000220");
+  set_manifest_beacon_major(1U);
+  set_manifest_beacon_minor(5U);
+  const auto rebooted = restore_provisioned_beacon_identity(&board_uuid, 1U, 5U);
+  LATTER_CHECK(std::strcmp(rebooted.uuid_cstr, "F7826DA6-4FA2-4E98-8024-BC5B71E0893E") == 0);
+  LATTER_CHECK(rebooted.major == 7U && rebooted.minor == 108U);
+  LATTER_CHECK(manifest_beacon_major() == 7U && manifest_beacon_minor() == 108U);
+
+  nvs_clear_private_blobs_for_test();
+  (void)restore_provisioned_beacon_identity(&board_uuid, 1U, static_cast<uint16_t>(LATTER_BLE_MINOR));
+  set_manifest_beacon_enabled(kDefaultManifestHasBeacon);
+}
+
+void test_challenge3_background_art_loader_lifecycle() {
+  using namespace latter_core;
+  static const void *s_last_freed_ptr = nullptr;
+  static int s_free_hook_calls = 0;
+  s_last_freed_ptr = nullptr;
+  s_free_hook_calls = 0;
+
+  auto &al = art_loader();
+  al.reset_for_test();
+  al.configure_target_dims(120U, 120U, 240U, 240U);
+  al.bind_before_free_hook(+[](const void *px) noexcept {
+    s_last_freed_ptr = px;
+    ++s_free_hook_calls;
+  });
+
+  // 1. Queue fetch -> inflight until background worker publishes & loopTask drains.
+  LATTER_CHECK(al.is_quiesced());
+  LATTER_CHECK(al.request_fetch(OnlineImgSlot::RemoteAlbum, "http://ha.local:8123/api/latter/artwork?t=1"));
+  LATTER_CHECK(al.is_slot_inflight_for_test(OnlineImgSlot::RemoteAlbum));
+  LATTER_CHECK(!al.is_quiesced());
+  LATTER_CHECK(al.queued_url_for_test(OnlineImgSlot::RemoteAlbum) ==
+               "http://ha.local:8123/api/latter/artwork?t=1");
+
+  // 2. Oversized 300x150 source downsamples aspect-preservingly to 120x60 (<= 120x120 target).
+  std::vector<uint16_t> src_wide(300U * 150U, 0xF800U);
+  LATTER_CHECK(al.complete_with_rgb565_for_test(OnlineImgSlot::RemoteAlbum, src_wide.data(), 300, 150));
+  LATTER_CHECK(al.slot_width(OnlineImgSlot::RemoteAlbum) == 0);  // Not visible until loopTask drain!
+  LATTER_CHECK(al.has_pending_events());
+
+  ArtLoaderSlotEvent evs[kArtSlotCount]{};
+  LATTER_CHECK(al.drain_events(evs) == 1U);
+  LATTER_CHECK(evs[0].slot == OnlineImgSlot::RemoteAlbum && evs[0].ok);
+  const uint16_t *px0 = nullptr;
+  int w0 = 0, h0 = 0;
+  LATTER_CHECK(al.read_slot(OnlineImgSlot::RemoteAlbum, px0, w0, h0));
+  LATTER_CHECK(px0 != nullptr && w0 == 120 && h0 == 60 && px0[0] == 0xF800U);
+
+  // 3. Superseding decode swaps atomically on loopTask and fires pre-free hook on old pointer.
+  std::vector<uint16_t> src_sq(240U * 240U, 0x07E0U);
+  LATTER_CHECK(al.request_fetch(OnlineImgSlot::RemoteAlbum, "http://ha.local:8123/api/latter/artwork?t=2"));
+  LATTER_CHECK(al.complete_with_rgb565_for_test(OnlineImgSlot::RemoteAlbum, src_sq.data(), 240, 240));
+  LATTER_CHECK(al.drain_events(evs) == 1U && evs[0].ok);
+  LATTER_CHECK(s_free_hook_calls == 1 && s_last_freed_ptr == px0);
+  const uint16_t *px1 = nullptr;
+  int w1 = 0, h1 = 0;
+  LATTER_CHECK(al.read_slot(OnlineImgSlot::RemoteAlbum, px1, w1, h1));
+  LATTER_CHECK(px1 != nullptr && w1 == 120 && h1 == 120 && px1[0] == 0x07E0U);
+
+  // 4. Error event preserves or reports failure cleanly without leaking staged buffers.
+  LATTER_CHECK(al.request_fetch(OnlineImgSlot::HomeWallpaper, "http://ha.local:8123/api/latter/wallpaper"));
+  al.complete_with_error_for_test(OnlineImgSlot::HomeWallpaper);
+  LATTER_CHECK(al.drain_events(evs) == 1U && evs[0].slot == OnlineImgSlot::HomeWallpaper && !evs[0].ok);
+  LATTER_CHECK(al.slot_width(OnlineImgSlot::HomeWallpaper) == 0);
+
+  // 5. OTA / HibernateCountdown pause_and_wait() aborts inflight requests and blocks new requests
+  //    until wake_to_active() / OTA end calls resume(), after which fetches succeed again.
+  LATTER_CHECK(al.request_fetch(OnlineImgSlot::CameraSnapshot, "http://ha.local:8123/api/latter/camera"));
+  LATTER_CHECK(al.pause_and_wait());
+  LATTER_CHECK(al.is_paused() && al.is_quiesced());
+  LATTER_CHECK(!al.request_fetch(OnlineImgSlot::CameraSnapshot, "http://ha.local:8123/api/latter/camera2"));
+  al.resume();
+  LATTER_CHECK(!al.is_paused());
+  LATTER_CHECK(al.request_fetch(OnlineImgSlot::RemoteAlbum, "http://ha.local:8123/api/latter/artwork?post_wake=1"));
+  LATTER_CHECK(al.is_slot_inflight_for_test(OnlineImgSlot::RemoteAlbum));
+  LATTER_CHECK(al.complete_with_rgb565_for_test(OnlineImgSlot::RemoteAlbum, src_sq.data(), 240, 240));
+  LATTER_CHECK(al.drain_events(evs) == 1U && evs[0].slot == OnlineImgSlot::RemoteAlbum && evs[0].ok);
+  const uint16_t *px_post_wake = nullptr;
+  int w_pw = 0, h_pw = 0;
+  LATTER_CHECK(al.read_slot(OnlineImgSlot::RemoteAlbum, px_post_wake, w_pw, h_pw) &&
+               px_post_wake != nullptr && w_pw == 120 && h_pw == 120);
+
+  // 6. Evict all slots frees remaining buffers via pre-free hook.
+  al.evict_all_slots();
+  LATTER_CHECK(s_free_hook_calls == 3 && s_last_freed_ptr == px_post_wake);
+  LATTER_CHECK(al.slot_width(OnlineImgSlot::RemoteAlbum) == 0);
+  al.bind_before_free_hook(nullptr);
+  al.reset_for_test();
+}
+
 }  // namespace
 
 void run_state_prefs_nvs_tests() {
@@ -1952,6 +2091,8 @@ void run_state_prefs_nvs_tests() {
   test_core_store_consolidation();
   test_settings_audit_prefs_policies_and_ui();
   test_wave3_nvs_coalescing_and_zero_padding();
+  test_challenge1_beacon_identity_nvs_and_manifest();
+  test_challenge3_background_art_loader_lifecycle();
 }
 
 }  // namespace latter_test

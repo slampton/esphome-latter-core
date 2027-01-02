@@ -20,6 +20,7 @@ class WiFiComponent {
   void enable() {}
   void disable() {}
   bool is_disabled() const { return false; }
+  bool is_ap_active() const { return false; }
 };
 extern WiFiComponent *global_wifi_component;
 }  // namespace esphome::wifi

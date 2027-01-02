@@ -1,66 +1,15 @@
 # ==============================================================================
-# Latter Core Module: Display Image & Backlight Pipeline (modules/display_pipeline.yaml)
-# Provides RGB565 Online-Image transcoders (artwork, wallpaper, camera)
-# and perceptual-gamma backlight brightness control.
+# Latter Core Module: Display HTTP Client & Backlight Pipeline (modules/display_pipeline.yaml)
+# Provides shared TLS HTTP client (`ota`/`update` + background `StaticTask` JPEG
+# art loader in `components/latter_core/art_loader_esp.cpp`) and perceptual-gamma
+# backlight brightness control.
 # (Sendspin local album_art image lives in modules/audio_pipeline.yaml.)
 # ==============================================================================
-
-substitutions:
-  initial_art_url: "http://homeassistant.local:8123/static/icons/favicon-192x192.png"
 
 http_request:
   id: http_client
   verify_ssl: true
   timeout: 4s
-
-image:
-  - platform: online_image
-    id: remote_album_art
-    format: JPEG
-    buffer_size: 16384
-    type: RGB565
-    resize: ${sendspin_art_resize}
-    url: "${initial_art_url}"
-    on_download_finished:
-      - lambda: 'latter_core::latter_runtime_component().on_remote_album_art_finished();'
-    on_error:
-      - lambda: 'latter_core::latter_runtime_component().on_remote_album_art_error();'
-
-  - platform: online_image
-    id: home_wallpaper_art
-    format: JPEG
-    buffer_size: 16384
-    type: RGB565
-    resize: ${art_resize}
-    url: "${initial_art_url}"
-    on_download_finished:
-      - lambda: 'latter_core::latter_runtime_component().on_home_wallpaper_finished();'
-    on_error:
-      - lambda: 'latter_core::latter_runtime_component().on_home_wallpaper_error();'
-
-  - platform: online_image
-    id: screensaver_photo_art
-    format: JPEG
-    buffer_size: 16384
-    type: RGB565
-    resize: ${art_resize}
-    url: "${initial_art_url}"
-    on_download_finished:
-      - lambda: 'latter_core::latter_runtime_component().on_screensaver_photo_finished();'
-    on_error:
-      - lambda: 'latter_core::latter_runtime_component().on_screensaver_photo_error();'
-
-  - platform: online_image
-    id: camera_snapshot_art
-    format: JPEG
-    buffer_size: 16384
-    type: RGB565
-    resize: ${art_resize}
-    url: "${initial_art_url}"
-    on_download_finished:
-      - lambda: 'latter_core::latter_runtime_component().on_camera_snapshot_finished();'
-    on_error:
-      - lambda: 'latter_core::latter_runtime_component().on_camera_snapshot_error();'
 
 output:
   - platform: template

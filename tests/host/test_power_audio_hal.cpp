@@ -577,6 +577,81 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
     LATTER_CHECK(!latter_core::ble_should_disable_for_idle(false, false, false, false));
     LATTER_CHECK(latter_core::ble_should_disable_for_idle(false, false, true, false));
     LATTER_CHECK(latter_core::ble_should_disable_for_idle(false, false, false, true));
+    // Wi-Fi AP fallback coex invariant: when BLE controller is up (e.g. P4 hosted warm-paused BLE
+    // during Wi-Fi disconnect/AP fallback), ap_active MUST NOT request WIFI_PS_NONE; when BLE is
+    // down, ap_active holds high performance across both mobile and stationary panels.
+    {
+      struct MockApWifi {
+        bool ap{false};
+        int hp_reqs{0};
+        int hp_rels{0};
+        int last_mode{-1};
+        bool is_ap_active() const { return ap; }
+        bool request_high_performance() { ++hp_reqs; return true; }
+        void release_high_performance() { ++hp_rels; }
+        void set_power_save_mode(int m) { last_mode = m; }
+      };
+      static int s_ps_none_syncs = 0;
+      static int s_ps_base_syncs = 0;
+      const auto prev_ws = latter_core::wifi_power_state();
+      auto reset_ap_probe = [&]() {
+        latter_core::wifi_power_state() = latter_core::WifiPowerState{};
+        s_ps_none_syncs = 0;
+        s_ps_base_syncs = 0;
+      };
+
+      // 1) Hosted P4 mobile (!IsStationary && HasHostedRadio) with warm-paused BLE (ble_coex_active=true):
+      //    ap_active=true must NOT engage WIFI_PS_NONE.
+      reset_ap_probe();
+      MockApWifi p4_wifi{};
+      p4_wifi.ap = true;
+      latter_core::wifi_power_state().ble_coex_active = true;
+      latter_core::apply_wifi_power_policy_impl<false, true, false, int>(
+          &p4_wifi, /*high_tput_needed=*/false, /*display_power_state=*/0, /*force_ps_sync=*/true,
+          1, 2,
+          +[]() { ++s_ps_none_syncs; },
+          +[](int) { ++s_ps_base_syncs; });
+      LATTER_CHECK(p4_wifi.hp_reqs == 0 && s_ps_none_syncs == 0 && s_ps_base_syncs == 1 &&
+                   !latter_core::wifi_power_state().hp_held);
+
+      // Once BLE tears down (ble_coex_active=false), ap_active=true holds WIFI_PS_NONE cleanly.
+      latter_core::wifi_power_state().ble_coex_active = false;
+      latter_core::apply_wifi_power_policy_impl<false, true, false, int>(
+          &p4_wifi, /*high_tput_needed=*/false, /*display_power_state=*/0, /*force_ps_sync=*/true,
+          1, 2,
+          +[]() { ++s_ps_none_syncs; },
+          +[](int) { ++s_ps_base_syncs; });
+      LATTER_CHECK(p4_wifi.hp_reqs == 1 && s_ps_none_syncs == 1 &&
+                   latter_core::wifi_power_state().hp_held);
+
+      // 2) Stationary in-wall panel (IsStationary=true): ap_active respects ble_coex_active and releases on exit.
+      reset_ap_probe();
+      MockApWifi wall_wifi{};
+      wall_wifi.ap = true;
+      latter_core::wifi_power_state().ble_coex_active = true;
+      latter_core::apply_wifi_power_policy_impl<true, true, false, int>(
+          &wall_wifi, false, 0, true, 1, 2,
+          +[]() { ++s_ps_none_syncs; },
+          +[](int) { ++s_ps_base_syncs; });
+      LATTER_CHECK(wall_wifi.hp_reqs == 0 && s_ps_none_syncs == 0);
+
+      latter_core::wifi_power_state().ble_coex_active = false;
+      latter_core::apply_wifi_power_policy_impl<true, true, false, int>(
+          &wall_wifi, false, 0, true, 1, 2,
+          +[]() { ++s_ps_none_syncs; },
+          +[](int) { ++s_ps_base_syncs; });
+      LATTER_CHECK(wall_wifi.hp_reqs == 1 && s_ps_none_syncs == 1 &&
+                   latter_core::wifi_power_state().hp_held);
+
+      wall_wifi.ap = false;
+      latter_core::apply_wifi_power_policy_impl<true, true, false, int>(
+          &wall_wifi, false, 0, false, 1, 2,
+          +[]() { ++s_ps_none_syncs; },
+          +[](int) { ++s_ps_base_syncs; });
+      LATTER_CHECK(wall_wifi.hp_rels == 1 && !latter_core::wifi_power_state().hp_held);
+
+      latter_core::wifi_power_state() = prev_ws;
+    }
 #ifdef USE_WIFI
     latter_core::handle_wifi_power_save_changed(esphome::wifi::WIFI_POWER_SAVE_NONE);
     latter_core::handle_wifi_power_save_changed(esphome::wifi::WIFI_POWER_SAVE_LIGHT);
@@ -794,7 +869,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2026123101L);
+  LATTER_CHECK(LATTER_CORE_REV == 2027010101L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();

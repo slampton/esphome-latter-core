@@ -471,7 +471,10 @@ def _check_flagship_wiring(
         strip_yaml_comments(read_utf8_cached(str(p)), strip_cpp_slashes=True) for p in dev_chain
     )
     dev_subs = extract_substitutions(dev_chain)
-    m = re.search(r"^\s*minor:\s*(\S+)", merged_clean, re.MULTILINE)
+    m = re.search(
+        r"(?ms)^latter_beacon:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+minor:\s*(\S+)",
+        merged_clean,
+    )
     fact_minor = _safe_int(facts.get("ble_minor"))
     if facts.get("ble_minor") is not None:
         raw_minor = resolve_substitutions(m.group(1), dev_subs) if m else None

@@ -1624,9 +1624,11 @@
       }
     },
     "latter_set_beacon_uuid": {
-      "description": "Provision the System's random 128-bit BLE iBeacon UUID into NVS and restart advertising if active",
+      "description": "Provision the Site's shared 128-bit BLE iBeacon UUID and hub-assigned major/minor identity into NVS and restart advertising if active",
       "variables": {
-        "uuid": "string"
+        "uuid": "string",
+        "major": "int",
+        "minor": "int"
       }
     },
     "latter_factory_reset": {

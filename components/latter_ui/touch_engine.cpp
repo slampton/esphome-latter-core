@@ -326,6 +326,9 @@ int compute_touch_context(const DeviceRuntimeState &rs) noexcept {
   if (ui::pin_pad_state().open) uctx |= (1U << 29);
   if (rs.alert.active) uctx |= (1U << 30);
   if (intercom_call_takeover_active()) uctx |= (1U << 31);
+  if (rs.nav.wifi_ap_active && !rs.nav.wifi_ap_setup_dismissed && rs.nav.display_power_state == 0) {
+    uctx ^= 0x00A50000U;
+  }
   return static_cast<int>(uctx);
 }
 

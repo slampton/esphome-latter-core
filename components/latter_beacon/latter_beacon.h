@@ -78,6 +78,9 @@ class LatterBeacon : public Component {
   void set_profile_logging(bool on) { this->profile_logging_ = on; }
   /// Update the 128-bit iBeacon UUID from a canonical hex/UUID string, persist in NVS if changed, and refresh if up.
   bool set_uuid_hex(std::string_view uuid_str);
+  /// Update the 128-bit iBeacon UUID in memory from raw 16 bytes and refresh live advertising/scan filter if changed.
+  void set_uuid_bytes(const std::array<uint8_t, 16> &uuid);
+  const std::array<uint8_t, 16> &uuid_bytes() const noexcept { return this->uuid_; }
   /// Format the active 128-bit iBeacon UUID into a NUL-terminated uppercase canonical UUID string (`36` chars + NUL).
   void format_uuid_cstr(char out[37]) const;
 

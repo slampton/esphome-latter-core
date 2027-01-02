@@ -21,7 +21,6 @@
 #include "esphome/components/media_player/media_player.h"
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/mixer/speaker/mixer_speaker.h"
-#include "esphome/components/online_image/online_image.h"
 #include "esphome/components/safe_mode/safe_mode.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/speaker/speaker.h"
@@ -81,6 +80,7 @@ namespace esphome::i2s_audio { class I2SAudioComponent; }
 #include "hal_sleep_pm.h"
 #include "hal_touch.h"
 #include "hal_video_stream.h"
+#include "hal_art_loader.h"
 #include "latter_prof.h"
 #include "latter_rpc.h"
 #include "latter_runtime_iface.h"
@@ -127,7 +127,6 @@ inline constexpr uint32_t kTimeoutMenuScrollId = 0x4C410028U;
 inline constexpr uint32_t kTimeoutPwrKeyLongPressId = 0x4C410029U;
 inline constexpr uint32_t kTimeoutLogBootReplayId = 0x4C41002AU;
 
-enum class OnlineImgSlot : uint8_t { RemoteAlbum = 0, HomeWallpaper = 1, ScreensaverPhoto = 2, CameraSnapshot = 3, COUNT = 4 };
 enum class MixerSlot : uint8_t { Media = 0, Announcement = 1, Sound = 2, Intercom = 3, COUNT = 4 };
 enum class MediaPlayerSlot : uint8_t { Local = 0, Sound = 1, SendspinGroup = 2, COUNT = 3 };
 enum class TrackMetaSlot : uint8_t { Title = 0, Artist = 1, Album = 2, COUNT = 3 };
@@ -214,8 +213,9 @@ class LatterRuntime final : public ILatterRuntime,
   void bind_internal_button(bool is_factory_reset, ::esphome::button::Button *btn) noexcept {
     (is_factory_reset ? btn_factory_reset_ : btn_restart_) = btn;
   }
-  void bind_online_image(OnlineImgSlot slot, ::esphome::online_image::OnlineImage *img) noexcept {
-    online_imgs_[static_cast<size_t>(slot)] = img;
+  void configure_art_loader_dims(uint16_t rem_w, uint16_t rem_h,
+                                 uint16_t full_w, uint16_t full_h) noexcept {
+    art_loader().configure_target_dims(rem_w, rem_h, full_w, full_h);
   }
   template <typename ImgT>
   void bind_local_album_art(ImgT *img) noexcept {
@@ -290,7 +290,7 @@ class LatterRuntime final : public ILatterRuntime,
   void on_api_ping() noexcept;
   void on_api_push_v1(StringViewArg domain, StringViewArg payload) noexcept;
   void on_api_device_command(StringViewArg cmd) noexcept;
-  void on_api_set_beacon_uuid(StringViewArg uuid) noexcept;
+  void on_api_set_beacon_uuid(StringViewArg uuid, int major = 0, int minor = 0) noexcept;
   void on_api_set_slots(bool is_area_slots, int req_id, int push_seq, StringViewArg area_id,
                         StringViewArg mode, int page, int total_pages, StringViewArg slots) noexcept;
   void on_api_set_music_lyrics(int req_id, int push_seq, int chunk_index, int chunk_count,
@@ -561,16 +561,12 @@ class LatterRuntime final : public ILatterRuntime,
   void stop_doorbell_audio_and_hw_(uint32_t now_ms) noexcept;
   void stop_doorbell_audio_blocking_(uint32_t wait_ms) noexcept;
 
+  void harvest_art_loader_events_() noexcept;
+  void sync_wifi_ap_fallback_state_() noexcept;
   int online_img_w_(OnlineImgSlot s) const noexcept {
-    auto *im = online_imgs_[static_cast<size_t>(s)];
-    return (im != nullptr) ? im->get_width() : 0;
+    return art_loader().slot_width(s);
   }
-  void online_img_fetch_(OnlineImgSlot s, std::string_view url) noexcept {
-    if (auto *im = online_imgs_[static_cast<size_t>(s)]; im != nullptr) {
-      im->set_url(std::string(url));
-      im->update();
-    }
-  }
+  void online_img_fetch_(OnlineImgSlot s, std::string_view url) noexcept;
   int mp_state_(MediaPlayerSlot s) const noexcept {
     auto *m = media_players_[static_cast<size_t>(s)];
     return (m != nullptr) ? static_cast<int>(m->state) : kMpIdle;
@@ -647,7 +643,6 @@ class LatterRuntime final : public ILatterRuntime,
   ::esphome::button::Button *btn_restart_{nullptr};
   ::esphome::button::Button *btn_factory_reset_{nullptr};
   ::esphome::i2s_audio::I2SAudioComponent *i2s_bus_{nullptr};
-  ::esphome::online_image::OnlineImage *online_imgs_[static_cast<size_t>(OnlineImgSlot::COUNT)]{};
   ::esphome::media_player::MediaPlayer *media_players_[static_cast<size_t>(MediaPlayerSlot::COUNT)]{};
   ::esphome::speaker::Speaker *phys_spk_{nullptr};
   ::esphome::mixer_speaker::SourceSpeaker *mixers_[static_cast<size_t>(MixerSlot::COUNT)]{};

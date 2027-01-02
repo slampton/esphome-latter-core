@@ -514,6 +514,151 @@ bool nvs_save_private_blob(const char *key, const uint8_t *data, size_t len) {
 #endif
 }
 
+namespace {
+
+constexpr const char *kBeaconUuidKey = "ble_uuid";
+constexpr const char *kBeaconMajorKey = "ble_major";
+constexpr const char *kBeaconMinorKey = "ble_minor";
+
+inline int beacon_hex_nibble_(char c) noexcept {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+  if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+  return -1;
+}
+
+}  // namespace
+
+bool parse_beacon_uuid_hex(std::string_view uuid_str, std::array<uint8_t, 16> &out) noexcept {
+  std::array<uint8_t, 16> parsed{};
+  size_t nibbles = 0U;
+  int hi = -1;
+  for (char ch : uuid_str) {
+    if (ch == '-' || ch == ' ') continue;
+    const int v = beacon_hex_nibble_(ch);
+    if (v < 0 || nibbles >= 32U) return false;
+    if ((nibbles & 1U) == 0U) {
+      hi = v;
+    } else {
+      parsed[nibbles >> 1U] = static_cast<uint8_t>((hi << 4) | v);
+    }
+    ++nibbles;
+  }
+  if (nibbles != 32U) return false;
+  out = parsed;
+  return true;
+}
+
+void format_beacon_uuid_cstr(const std::array<uint8_t, 16> &u, char (&out)[37]) noexcept {
+  std::snprintf(out, sizeof(out),
+                "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+                u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+                u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+}
+
+bool persist_provisioned_beacon_identity(std::string_view uuid_sv,
+                                         int major,
+                                         int minor,
+                                         ProvisionedBeaconIdentity *out_applied) {
+  ProvisionedBeaconIdentity applied{};
+  const std::string_view trimmed_uuid = trim_ascii_ws(uuid_sv);
+  if (!trimmed_uuid.empty()) {
+    if (!parse_beacon_uuid_hex(trimmed_uuid, applied.uuid)) {
+      if (out_applied != nullptr) *out_applied = ProvisionedBeaconIdentity{};
+      return false;
+    }
+    applied.has_uuid = true;
+    format_beacon_uuid_cstr(applied.uuid, applied.uuid_cstr);
+  }
+  if (major > 0 && major <= 65535) {
+    applied.major = static_cast<uint16_t>(major);
+  }
+  if (minor > 0 && minor <= 65535) {
+    applied.minor = static_cast<uint16_t>(minor);
+  }
+  if (!applied.has_uuid && applied.major == 0U && applied.minor == 0U) {
+    if (out_applied != nullptr) *out_applied = ProvisionedBeaconIdentity{};
+    return false;
+  }
+
+  std::vector<uint8_t> existing;
+  if (applied.has_uuid) {
+    const bool same = nvs_load_private_blob(kBeaconUuidKey, existing) &&
+                      existing.size() == 16U &&
+                      std::memcmp(existing.data(), applied.uuid.data(), 16U) == 0;
+    if (!same) {
+      (void)nvs_save_private_blob(kBeaconUuidKey, applied.uuid.data(), 16U);
+    }
+    set_manifest_beacon_uuid(applied.uuid_cstr);
+  }
+  if (applied.major > 0U) {
+    const uint8_t le[2] = {
+        static_cast<uint8_t>(applied.major & 0xFFU),
+        static_cast<uint8_t>((applied.major >> 8U) & 0xFFU),
+    };
+    const bool same = nvs_load_private_blob(kBeaconMajorKey, existing) &&
+                      existing.size() == 2U &&
+                      existing[0] == le[0] && existing[1] == le[1];
+    if (!same) {
+      (void)nvs_save_private_blob(kBeaconMajorKey, le, sizeof(le));
+    }
+    set_manifest_beacon_major(applied.major);
+  }
+  if (applied.minor > 0U) {
+    const uint8_t le[2] = {
+        static_cast<uint8_t>(applied.minor & 0xFFU),
+        static_cast<uint8_t>((applied.minor >> 8U) & 0xFFU),
+    };
+    const bool same = nvs_load_private_blob(kBeaconMinorKey, existing) &&
+                      existing.size() == 2U &&
+                      existing[0] == le[0] && existing[1] == le[1];
+    if (!same) {
+      (void)nvs_save_private_blob(kBeaconMinorKey, le, sizeof(le));
+    }
+    set_manifest_beacon_minor(applied.minor);
+  }
+  if (out_applied != nullptr) *out_applied = applied;
+  return true;
+}
+
+ProvisionedBeaconIdentity restore_provisioned_beacon_identity(
+    const std::array<uint8_t, 16> *fallback_uuid,
+    uint16_t fallback_major,
+    uint16_t fallback_minor) {
+  ProvisionedBeaconIdentity res{};
+  std::vector<uint8_t> blob;
+  if (nvs_load_private_blob(kBeaconUuidKey, blob) && blob.size() == 16U) {
+    std::memcpy(res.uuid.data(), blob.data(), 16U);
+    res.has_uuid = true;
+  } else if (fallback_uuid != nullptr) {
+    res.uuid = *fallback_uuid;
+    res.has_uuid = true;
+  } else if (parse_beacon_uuid_hex("4C415454-4552-434F-5245-000000000220", res.uuid)) {
+    res.has_uuid = true;
+  }
+  if (res.has_uuid) {
+    format_beacon_uuid_cstr(res.uuid, res.uuid_cstr);
+    set_manifest_beacon_uuid(res.uuid_cstr);
+  }
+
+  res.major = (fallback_major > 0U) ? fallback_major : 1U;
+  if (nvs_load_private_blob(kBeaconMajorKey, blob) && blob.size() == 2U) {
+    const uint16_t stored_maj =
+        static_cast<uint16_t>(blob[0]) | (static_cast<uint16_t>(blob[1]) << 8U);
+    if (stored_maj > 0U) res.major = stored_maj;
+  }
+  set_manifest_beacon_major(res.major);
+
+  res.minor = fallback_minor;
+  if (nvs_load_private_blob(kBeaconMinorKey, blob) && blob.size() == 2U) {
+    const uint16_t stored_min =
+        static_cast<uint16_t>(blob[0]) | (static_cast<uint16_t>(blob[1]) << 8U);
+    if (stored_min > 0U) res.minor = stored_min;
+  }
+  set_manifest_beacon_minor(res.minor);
+  return res;
+}
+
 void seed_default_prefs_if_needed(PersistedDevicePrefs &p) {
   if (!p.defaults_seeded) {
     p.defaults_seeded = true;

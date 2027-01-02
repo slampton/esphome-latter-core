@@ -19,7 +19,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2026123101L
+#define LATTER_CORE_REV 2027010101L
 #endif
 
 #ifndef LATTER_NOINLINE
@@ -78,6 +78,25 @@ inline void set_manifest_beacon_minor(uint16_t minor) noexcept {
 
 inline uint16_t manifest_beacon_minor() noexcept {
   return manifest_beacon_minor_storage();
+}
+
+#if defined(USE_LATTER_BEACON)
+inline constexpr bool kDefaultManifestHasBeacon = true;
+#else
+inline constexpr bool kDefaultManifestHasBeacon = false;
+#endif
+
+inline bool &manifest_beacon_enabled_storage() noexcept {
+  static bool s_enabled = kDefaultManifestHasBeacon;
+  return s_enabled;
+}
+
+inline void set_manifest_beacon_enabled(bool enabled) noexcept {
+  manifest_beacon_enabled_storage() = enabled;
+}
+
+inline bool manifest_beacon_enabled() noexcept {
+  return manifest_beacon_enabled_storage();
 }
 
 inline constexpr uint32_t effective_firmware_proto_caps() noexcept {
@@ -165,16 +184,16 @@ LATTER_NOINLINE inline std::string build_hardware_manifest_json() {
                 static_cast<int>(LATTER_AUDIO_OUT_BITS), static_cast<int>(LATTER_AUDIO_IN_RATE),
                 static_cast<int>(LATTER_HAS_AEC != 0));
   char beacon_buf[144];
-#if defined(USE_LATTER_BEACON)
-  std::snprintf(beacon_buf, sizeof(beacon_buf),
-                "{\"uuid\":\"%s\",\"major\":%u,\"minor\":%u,\"measured_power\":%d}",
-                manifest_beacon_uuid_cstr(),
-                static_cast<unsigned>(manifest_beacon_major()),
-                static_cast<unsigned>(manifest_beacon_minor()),
-                static_cast<int>(LATTER_BLE_MEASURED_POWER));
-#else
-  std::snprintf(beacon_buf, sizeof(beacon_buf), "null");
-#endif
+  if (manifest_beacon_enabled()) {
+    std::snprintf(beacon_buf, sizeof(beacon_buf),
+                  "{\"uuid\":\"%s\",\"major\":%u,\"minor\":%u,\"measured_power\":%d}",
+                  manifest_beacon_uuid_cstr(),
+                  static_cast<unsigned>(manifest_beacon_major()),
+                  static_cast<unsigned>(manifest_beacon_minor()),
+                  static_cast<int>(LATTER_BLE_MEASURED_POWER));
+  } else {
+    std::snprintf(beacon_buf, sizeof(beacon_buf), "null");
+  }
   char buf[1024];
   const int len = std::snprintf(
       buf, sizeof(buf),

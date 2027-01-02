@@ -36,7 +36,8 @@ uint32_t compute_takeover_signature(bool ota_in_progress, bool is_hibernating, b
                                     bool pin_pad_open, bool notif_active,
                                     bool shortcut_confirm_open = false,
                                     bool quick_actions_open = false,
-                                    bool intercom_call = false);
+                                    bool intercom_call = false,
+                                    bool wifi_ap_setup_open = false);
 
 inline uint32_t compute_takeover_signature(
     const SystemTakeoverState &st,
@@ -52,7 +53,8 @@ inline uint32_t compute_takeover_signature(
       ui::pin_pad_state().open, st.notif_active,
       rs.nav.shortcut_confirm.open,
       st.quick_actions_open,
-      st.intercom_call_active);
+      st.intercom_call_active,
+      st.wifi_ap_setup_open);
 }
 
 inline int compute_active_subpage_id(
@@ -143,7 +145,34 @@ void render_intercom_call_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
 void render_voice_assistant_overlay(Rgb565Surface &it, const SystemTakeoverState &st);
 void render_notification_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                  const SystemTakeoverState &st);
+// Zero-heap ISO/IEC 18004 QR Code (Byte mode, ECC Level L, Versions 1..5, up to 37x37)
+// for Wi-Fi AP Captive-Portal Setup (`WIFI:S:<ssid>;T:nopass;;`).
+struct QrCodeMatrix {
+  static constexpr int kMaxSize = 37;
+  int version{0};
+  int size{0};
+  uint8_t bits[(kMaxSize * kMaxSize + 7) / 8]{};
+
+  constexpr bool dark(int x, int y) const noexcept {
+    if (x < 0 || y < 0 || x >= size || y >= size) return false;
+    const int idx = y * size + x;
+    return ((bits[idx >> 3] >> (idx & 7)) & 1U) != 0U;
+  }
+  constexpr void set(int x, int y, bool val) noexcept {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    const int idx = y * size + x;
+    if (val) bits[idx >> 3] |= static_cast<uint8_t>(1U << (idx & 7));
+    else bits[idx >> 3] &= static_cast<uint8_t>(~(1U << (idx & 7)));
+  }
+};
+
+size_t format_wifi_qr_payload(std::string_view ssid, std::string_view password,
+                              char *out, size_t out_cap) noexcept;
+bool encode_qr_code_l(std::string_view payload, QrCodeMatrix &out) noexcept;
+
 void render_quick_actions_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
+                                  const SystemTakeoverState &st);
+void render_wifi_ap_setup_overlay(Rgb565Surface &it, const UiFrameContext &ctx,
                                   const SystemTakeoverState &st);
 void render_docked_screensaver(Rgb565Surface &it, const UiFrameContext &ctx,
                                const SystemTakeoverState &st);

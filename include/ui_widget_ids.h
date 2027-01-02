@@ -89,6 +89,8 @@ namespace WidgetId {
   static constexpr uint16_t QUICK_VOL_MUTE_BTN    = 77;
   static constexpr uint16_t QUICK_VOL_DOWN_BTN    = 78;
   static constexpr uint16_t QUICK_VOL_UP_BTN      = 79;
+  static constexpr uint16_t WIFI_AP_DISMISS_BTN   = 80;
+  static constexpr uint16_t WIFI_AP_OPEN_BTN      = 81;
   static constexpr uint16_t CONFIRM_CANCEL        = 100;
   static constexpr uint16_t CONFIRM_ACCEPT        = 101;
 

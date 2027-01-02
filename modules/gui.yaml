@@ -105,16 +105,23 @@ display:
                             ? latter_ui::ArtImageView{la_px, la_w, la_h}
                             : latter_ui::ArtImageView{};
       }
-      ctx.remote_album_art = rs.music.inflight_art_url.empty()
-                                 ? latter_ui::make_art_view(id(remote_album_art))
-                                 : latter_ui::ArtImageView{};
-      ctx.home_wallpaper_art = rs.music.inflight_wallpaper_url.empty()
-                                   ? latter_ui::make_art_view(id(home_wallpaper_art))
-                                   : latter_ui::ArtImageView{};
-      ctx.screensaver_photo_art = rs.music.inflight_screensaver_photo_url.empty()
-                                      ? latter_ui::make_art_view(id(screensaver_photo_art))
-                                      : latter_ui::ArtImageView{};
-      ctx.camera_snapshot_art = latter_ui::make_art_view(id(camera_snapshot_art));
+      {
+        const auto &al = latter_core::art_loader();
+        auto slot_view = [&al](latter_core::OnlineImgSlot slot, bool ready) noexcept {
+          const uint16_t *px = nullptr;
+          int w = 0, h = 0;
+          return (ready && al.read_slot(slot, px, w, h))
+                     ? latter_ui::ArtImageView{px, w, h}
+                     : latter_ui::ArtImageView{};
+        };
+        ctx.remote_album_art = slot_view(
+            latter_core::OnlineImgSlot::RemoteAlbum, rs.music.inflight_art_url.empty());
+        ctx.home_wallpaper_art = slot_view(
+            latter_core::OnlineImgSlot::HomeWallpaper, rs.music.inflight_wallpaper_url.empty());
+        ctx.screensaver_photo_art = slot_view(
+            latter_core::OnlineImgSlot::ScreensaverPhoto, rs.music.inflight_screensaver_photo_url.empty());
+        ctx.camera_snapshot_art = slot_view(latter_core::OnlineImgSlot::CameraSnapshot, true);
+      }
       ctx.theme_primary = id(theme_primary);
       const auto st = rt.live_status();
       ctx.panel_is_on = st.panel_is_on;

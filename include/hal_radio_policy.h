@@ -88,6 +88,74 @@ inline constexpr bool ble_should_disable_for_idle(bool hosted_transport, bool bu
   return beacon_paused || weak_link;
 }
 
+template <bool IsStationary, bool HasHostedRadio, bool TicklessIdle, typename ModeT, typename WifiT>
+inline void apply_wifi_power_policy_impl(WifiT *wifi, bool high_tput_needed, int display_power_state,
+                                         bool force_ps_sync, ModeT mode_light, ModeT mode_high,
+                                         void (*sync_ps_none_fn)(),
+                                         void (*sync_ps_base_fn)(ModeT)) {
+  if (wifi == nullptr) return;
+  auto &st = wifi_power_state();
+  bool ap_active = false;
+  if constexpr (requires { wifi->is_ap_active(); }) {
+    ap_active = wifi->is_ap_active();
+  }
+  const bool ap_want_hp = wifi_high_tput_allowed(ap_active, st.ble_coex_active);
+  if constexpr (!IsStationary) {
+    ModeT base = mode_light;
+    if constexpr (HasHostedRadio || TicklessIdle) {
+      (void)display_power_state;
+      (void)mode_high;
+    } else {
+      base = (display_power_state == 2) ? mode_high : mode_light;
+    }
+    const bool want_hp = high_tput_needed || st.ota_active || ap_want_hp;
+    const bool base_changed = !st.base_valid || st.base != static_cast<int>(base);
+    const bool need_hw_sync = force_ps_sync || !st.base_valid;
+    const bool was_hp_held = st.hp_held;
+    if (!want_hp && st.hp_held) {
+      wifi->release_high_performance();
+      st.hp_held = false;
+    }
+    // Never call set_power_save_mode(base) while hp_held is true: WiFiComponent::set_power_save_mode()
+    // overwrites power_save_ directly while leaving is_high_performance_mode_ true.
+    if (base_changed && !st.hp_held) {
+      wifi->set_power_save_mode(base);
+      st.base = static_cast<int>(base);
+      st.base_valid = true;
+    }
+    if (want_hp) {
+      if (!st.hp_held) {
+        st.hp_held = wifi->request_high_performance();
+      }
+      if (need_hw_sync) {
+        sync_ps_none_fn();
+        if (st.base == static_cast<int>(base)) {
+          st.base_valid = true;
+        }
+      }
+    } else if (need_hw_sync || was_hp_held) {
+      sync_ps_base_fn(base);
+    }
+  } else {
+    (void)high_tput_needed;
+    (void)display_power_state;
+    (void)mode_light;
+    (void)mode_high;
+    (void)sync_ps_base_fn;
+    const bool want_hp = st.ota_active || ap_want_hp;
+    if (want_hp && !st.hp_held) {
+      st.hp_held = wifi->request_high_performance();
+    } else if (!want_hp && st.hp_held) {
+      wifi->release_high_performance();
+      st.hp_held = false;
+    }
+    if (want_hp && (force_ps_sync || !st.base_valid)) {
+      sync_ps_none_fn();
+      st.base_valid = true;
+    }
+  }
+}
+
 #ifdef USE_WIFI
 inline void wifi_sync_ps_base_now(esphome::wifi::WiFiPowerSaveMode base) {
 #if defined(USE_ESP32)
@@ -113,62 +181,15 @@ inline void handle_wifi_power_save_changed(esphome::wifi::WiFiPowerSaveMode mode
 template <typename WifiT>
 inline void apply_wifi_power_policy(WifiT *wifi, bool high_tput_needed, int display_power_state,
                                     bool force_ps_sync = false) {
-  if (wifi == nullptr) return;
-  auto &st = wifi_power_state();
-#if !LATTER_IS_STATIONARY
-#if LATTER_HAS_HOSTED_RADIO
-  (void)display_power_state;
-  const auto base = esphome::wifi::WIFI_POWER_SAVE_LIGHT;
-#elif defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
-  (void)display_power_state;
-  const auto base = esphome::wifi::WIFI_POWER_SAVE_LIGHT;
+#if defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
+  constexpr bool kTicklessIdle = true;
 #else
-  const auto base = (display_power_state == 2) ? esphome::wifi::WIFI_POWER_SAVE_HIGH
-                                               : esphome::wifi::WIFI_POWER_SAVE_LIGHT;
+  constexpr bool kTicklessIdle = false;
 #endif
-  const bool want_hp = high_tput_needed || st.ota_active;
-  const bool base_changed = !st.base_valid || st.base != static_cast<int>(base);
-  const bool need_hw_sync = force_ps_sync || !st.base_valid;
-  const bool was_hp_held = st.hp_held;
-  if (!want_hp && st.hp_held) {
-    wifi->release_high_performance();
-    st.hp_held = false;
-  }
-  // Never call set_power_save_mode(base) while hp_held is true: WiFiComponent::set_power_save_mode()
-  // overwrites power_save_ directly while leaving is_high_performance_mode_ true.
-  if (base_changed && !st.hp_held) {
-    wifi->set_power_save_mode(base);
-    st.base = static_cast<int>(base);
-    st.base_valid = true;
-  }
-  if (want_hp) {
-    if (!st.hp_held) {
-      st.hp_held = wifi->request_high_performance();
-    }
-    if (need_hw_sync) {
-      wifi_sync_ps_none_now();
-      if (st.base == static_cast<int>(base)) {
-        st.base_valid = true;
-      }
-    }
-  } else if (need_hw_sync || was_hp_held) {
-    wifi_sync_ps_base_now(base);
-  }
-#else
-  (void)high_tput_needed;
-  (void)display_power_state;
-  const bool want_hp = st.ota_active;
-  if (want_hp && !st.hp_held) {
-    st.hp_held = wifi->request_high_performance();
-  } else if (!want_hp && st.hp_held) {
-    wifi->release_high_performance();
-    st.hp_held = false;
-  }
-  if (want_hp && (force_ps_sync || !st.base_valid)) {
-    wifi_sync_ps_none_now();
-    st.base_valid = true;
-  }
-#endif
+  apply_wifi_power_policy_impl<LATTER_IS_STATIONARY != 0, LATTER_HAS_HOSTED_RADIO != 0, kTicklessIdle>(
+      wifi, high_tput_needed, display_power_state, force_ps_sync,
+      esphome::wifi::WIFI_POWER_SAVE_LIGHT, esphome::wifi::WIFI_POWER_SAVE_HIGH,
+      &wifi_sync_ps_none_now, &wifi_sync_ps_base_now);
 }
 #endif
 

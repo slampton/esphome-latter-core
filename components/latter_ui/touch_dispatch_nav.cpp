@@ -757,6 +757,21 @@ bool TouchGestureEngine::handle_down_takeovers_(TouchGestureEngine &eng, int tx,
     return true;
   }
 
+  // Priority 7 (Compositor Priority 9b): Wi-Fi AP Captive-Portal Setup QR Takeover
+  if (rs.nav.wifi_ap_active && !rs.nav.wifi_ap_setup_dismissed && rs.nav.display_power_state == 0) {
+    gest.active = false;
+    last_screen_wake_ms() = now_ms;
+    const HitRegion *ap_hit = frame_hits().hit_test(tx, ty, kHitTap);
+    if (ap_hit != nullptr && ap_hit->widget_id == WidgetId::WIFI_AP_DISMISS_BTN &&
+        touch_router().allow_tap(
+            now_ms, TOUCH_DEBOUNCE_BUTTON, make_tap_target_key(252, WidgetId::WIFI_AP_DISMISS_BTN, 0))) {
+      rs.nav.wifi_ap_setup_dismissed = true;
+      mark_dirty_full();
+      rt.schedule_disp();
+    }
+    return true;
+  }
+
   return false;
 }
 
@@ -1049,6 +1064,15 @@ bool TouchGestureEngine::handle_tap_nav_and_takeovers_(
         latter_core::emit_shortcut_action(ent_id, act);
         TouchGestureEngine::apply_optimistic_shortcut_feedback_(ent_id, act, lbl, rs, now_rel);
       }
+      mark_dirty_full();
+      rt_.schedule_disp();
+    }
+    return true;
+  }
+
+  if (wid == WidgetId::WIFI_AP_OPEN_BTN && rs.nav.wifi_ap_active) {
+    if (touch_router().allow_tap(now_rel, TOUCH_DEBOUNCE_BUTTON, tkey)) {
+      rs.nav.wifi_ap_setup_dismissed = false;
       mark_dirty_full();
       rt_.schedule_disp();
     }

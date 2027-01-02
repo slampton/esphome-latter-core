@@ -36,9 +36,13 @@ wifi:
   id: wifi_ctrl
   fast_connect: true
   lease_cache: true
+  ap: {}
 
-# Wi-Fi provisioning over USB right after Web Installer flashing (zero BLE host stack bloat).
+# Wi-Fi provisioning over USB right after Web Installer flashing (zero BLE host stack bloat),
+# plus AP captive-portal fallback so hardwired in-wall panels can re-provision over Wi-Fi.
 improv_serial:
+
+captive_portal:
 
 logger:
   level: INFO

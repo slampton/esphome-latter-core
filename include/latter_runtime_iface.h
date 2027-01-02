@@ -70,6 +70,9 @@ struct RuntimeLiveStatus {
   float wifi_rssi{NAN};
   float local_mp_volume{0.6f};
   std::string_view wifi_ip_addr{};
+  bool wifi_ap_active{false};
+  std::string_view wifi_ap_ssid{};
+  std::string_view wifi_ap_password{};
 };
 
 struct RuntimeTimeSnapshot {
@@ -169,6 +172,14 @@ enum class UiBandTarget : uint8_t {
   Timer,
   AlarmBlink,
   HomeActivity,
+};
+
+enum class OnlineImgSlot : uint8_t {
+  RemoteAlbum = 0,
+  HomeWallpaper = 1,
+  ScreensaverPhoto = 2,
+  CameraSnapshot = 3,
+  COUNT = 4,
 };
 
 enum class UiPsramTrimOp : uint8_t {

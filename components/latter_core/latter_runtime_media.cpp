@@ -29,6 +29,45 @@ int collect_camera_grid_page_entities_(const PsramVector<CameraRecord> &cams,
 
 }  // namespace
 
+void LatterRuntime::online_img_fetch_(OnlineImgSlot s, std::string_view url) noexcept {
+  if (!art_loader().request_fetch(s, url)) {
+    switch (s) {
+      case OnlineImgSlot::RemoteAlbum:      this->on_remote_album_art_error(); break;
+      case OnlineImgSlot::HomeWallpaper:    this->on_home_wallpaper_error(); break;
+      case OnlineImgSlot::ScreensaverPhoto: this->on_screensaver_photo_error(); break;
+      case OnlineImgSlot::CameraSnapshot:   this->on_camera_snapshot_error(); break;
+      case OnlineImgSlot::COUNT:            break;
+    }
+  }
+}
+
+void LatterRuntime::harvest_art_loader_events_() noexcept {
+  ArtLoaderSlotEvent events[kArtSlotCount]{};
+  const size_t n = art_loader().drain_events(events);
+  for (size_t i = 0U; i < n; ++i) {
+    switch (events[i].slot) {
+      case OnlineImgSlot::RemoteAlbum:
+        if (events[i].ok) this->on_remote_album_art_finished();
+        else this->on_remote_album_art_error();
+        break;
+      case OnlineImgSlot::HomeWallpaper:
+        if (events[i].ok) this->on_home_wallpaper_finished();
+        else this->on_home_wallpaper_error();
+        break;
+      case OnlineImgSlot::ScreensaverPhoto:
+        if (events[i].ok) this->on_screensaver_photo_finished();
+        else this->on_screensaver_photo_error();
+        break;
+      case OnlineImgSlot::CameraSnapshot:
+        if (events[i].ok) this->on_camera_snapshot_finished();
+        else this->on_camera_snapshot_error();
+        break;
+      case OnlineImgSlot::COUNT:
+        break;
+    }
+  }
+}
+
 // ==============================================================================
 // Online Image / Album Art Callbacks
 // ==============================================================================
@@ -638,6 +677,8 @@ void LatterRuntime::stop_and_release_fetchers_impl_(bool keep_wallpaper,
     rs.music.inflight_art_url.clear();
     rs.music.loaded_art_url.clear();
     ui.trim_psram(UiPsramTrimOp::ReleaseRemoteAlbumArt);
+  } else {
+    art_loader().cancel_slot(OnlineImgSlot::RemoteAlbum);
   }
   this->release_screensaver_photo_art();
   ui.trim_psram(UiPsramTrimOp::ReleaseCameraSnapshotArt);
@@ -646,6 +687,8 @@ void LatterRuntime::stop_and_release_fetchers_impl_(bool keep_wallpaper,
     rs.music.inflight_wallpaper_url.clear();
     rs.music.loaded_wallpaper_url.clear();
     ui.trim_psram(UiPsramTrimOp::ReleaseHomeWallpaperArt);
+  } else {
+    art_loader().cancel_slot(OnlineImgSlot::HomeWallpaper);
   }
 }
 

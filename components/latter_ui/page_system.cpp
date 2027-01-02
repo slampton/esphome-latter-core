@@ -635,15 +635,23 @@ LATTER_NOINLINE void render_system_info_subpage(Rgb565Surface &it, const UiFrame
                       "Home Assistant:", ctx.now.is_valid() ? "Connected" : "Syncing...", ctx.col_slate);
   }
 
-  if (std::isnan(ctx.wifi_rssi)) {
-    std::snprintf(buf, sizeof(buf), "%s dBm  •  BLE: %s", kUnknownGlyph, ctx.ble_active ? "Active" : "Off");
+  if (rs.nav.wifi_ap_active) {
+    std::snprintf(buf, sizeof(buf), "Setup AP (%s)",
+                  rs.nav.wifi_ap_ssid[0] != '\0' ? rs.nav.wifi_ap_ssid : "latter-device");
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 3, "Wi-Fi:", buf, ctx.col_gold);
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 4,
+                      "IP:", "192.168.4.1 (Captive Portal)", ctx.col_silver);
   } else {
-    std::snprintf(buf, sizeof(buf), "%.0f dBm  •  BLE: %s", ctx.wifi_rssi, ctx.ble_active ? "Active" : "Off");
-  }
-  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 3, "Wi-Fi:", buf, ctx.col_slate);
+    if (std::isnan(ctx.wifi_rssi)) {
+      std::snprintf(buf, sizeof(buf), "%s dBm  •  BLE: %s", kUnknownGlyph, ctx.ble_active ? "Active" : "Off");
+    } else {
+      std::snprintf(buf, sizeof(buf), "%.0f dBm  •  BLE: %s", ctx.wifi_rssi, ctx.ble_active ? "Active" : "Off");
+    }
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 3, "Wi-Fi:", buf, ctx.col_slate);
 
-  draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 4,
-                    "IP:", ctx.ip_addr.empty() ? "Connecting..." : ctx.ip_addr.c_str(), ctx.col_slate);
+    draw_sys_info_row(it, ctx, info_x, info_right, start_y, row_step, 4,
+                      "IP:", ctx.ip_addr.empty() ? "Connecting..." : ctx.ip_addr.c_str(), ctx.col_slate);
+  }
 
   std::string area_str = latter_area_label().empty() ? std::string(kUnknownGlyph) : latter_area_label();
   if (!latter_ble_proxy().empty()) {
@@ -844,6 +852,8 @@ class SystemAppModule final : public IApp {
         h.add_u32(static_cast<uint32_t>((ctx.free_heap_kb << 16) ^ (rssi_i & 0xFFFF)));
         h.add_u32(static_cast<uint32_t>((mv_c & 0xFFFF) ^ ((imu_t & 0xFFF) << 16) ^
                                         (static_cast<int>(ctx.ip_addr.size() & 0x0FU) << 28)));
+        h.add_bool(rs.nav.wifi_ap_active);
+        h.add_bytes(std::string_view(rs.nav.wifi_ap_ssid));
       }
     }
     return h.finish_non_zero();

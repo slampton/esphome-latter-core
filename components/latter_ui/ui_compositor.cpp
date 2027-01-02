@@ -56,8 +56,11 @@ struct CadenceContext {
         c.alert_ringing || ic_ringing || (rs.alert.active && rs.alert.is_critical());
     const bool qa_static =
         rs.nav.quick_actions_open && !is_qa_hib_snapback_active(rs, now_ms);
+    const bool ap_setup_open =
+        rs.nav.wifi_ap_active && !rs.nav.wifi_ap_setup_dismissed &&
+        (rs.nav.display_power_state == 0);
     c.overlay_occludes_page =
-        qa_static || intercom_call_takeover_active() || rs.alert.active ||
+        qa_static || ap_setup_open || intercom_call_takeover_active() || rs.alert.active ||
         rs.nav.ota_in_progress || rs.nav.is_hibernating || rs.voice.wake_word_verifying;
     c.page_occluded = c.va_visible || c.overlay_occludes_page;
     c.on_home_main =
@@ -350,6 +353,11 @@ SystemTakeoverState SystemTakeoverState::from_context(const UiFrameContext &ctx)
   st.screensaver_camera_clock = !bt_ss && prefs.screensaver_camera_clock;
   st.screensaver_camera_layout = prefs.screensaver_camera_layout;
   st.quick_actions_open = rs.nav.quick_actions_open;
+  st.wifi_ap_setup_open =
+      rs.nav.wifi_ap_active && !rs.nav.wifi_ap_setup_dismissed &&
+      (rs.nav.display_power_state == 0);
+  st.wifi_ap_ssid = UiStrView(rs.nav.wifi_ap_ssid);
+  st.wifi_ap_password = UiStrView(rs.nav.wifi_ap_password);
   st.theme_primary = ctx.theme_primary;
   st.col_silver = ctx.col_silver;
   st.col_bg = ctx.col_bg;
@@ -684,7 +692,14 @@ uint32_t compute_idle_state_signature(const UiFrameContext &ctx) {
   }
   if (rs.hw_batt_charging) sig |= (1U << 8);
   if (rs.hw_usb_connected) sig |= (1U << 9);
-  if (offline_pill_due(ctx)) sig |= (1U << 10);
+  if (offline_pill_due(ctx) || rs.nav.wifi_ap_active) sig |= (1U << 10);
+  if (rs.nav.wifi_ap_active) {
+    Fnv1a32 ap_h{};
+    ap_h.add_bool(rs.nav.wifi_ap_setup_dismissed);
+    ap_h.add_bytes(std::string_view(rs.nav.wifi_ap_ssid));
+    ap_h.add_bytes(std::string_view(rs.nav.wifi_ap_password));
+    sig ^= (ap_h.h * 0x9E3779B1U);
+  }
   sig |= (static_cast<uint32_t>(rs.nav.update_check_state & 0x03) << 12);
   const bool music_shows_action_fb =
       (rs.nav.gui_page == PageId::MUSIC) && (rs.music.view == MusicView::NOW_PLAYING) &&
@@ -942,7 +957,9 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
   const bool quick_actions_only = (out.takeover_sig == (1U << 11)) && !qa_hib_anim;
   const bool intercom_call_steady =
       (out.takeover_sig == (1U << 12)) && intercom_call_state().is_active();
-  const bool steady_takeover = static_screensaver_only || quick_actions_only || intercom_call_steady;
+  const bool wifi_ap_setup_only = (out.takeover_sig == (1U << 13));
+  const bool steady_takeover =
+      static_screensaver_only || quick_actions_only || intercom_call_steady || wifi_ap_setup_only;
   const bool anim_or_scroll =
       !steady_takeover &&
       ((out.takeover_sig != 0U) ||
@@ -965,7 +982,8 @@ bool prepare_frame_plan(const UiFrameContext &ctx, FrameRenderPlan &out) {
       (rs.nav.gui_page == PageId::HOME) &&
       (rs.nav.home_subpage == HomeSubpage::MAIN) &&
       !prefs.home_show_date && !prefs.home_show_time;
-  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || home_no_clock_or_date || intercom_call_steady)
+  const int hhmm_key = (photo_frame_no_clock || cam_ss_no_clock || home_no_clock_or_date ||
+                        intercom_call_steady || wifi_ap_setup_only)
                            ? -1
                            : compute_hhmm_key(ctx.now);
   const uint32_t idle_state_sig = compute_idle_state_signature(ctx);

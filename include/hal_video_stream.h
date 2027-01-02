@@ -446,6 +446,15 @@ bool video_decoder_decode_frame(VideoDecoderContext *dec,
                                 void *cb_ctx,
                                 int &out_w, int &out_h) noexcept;
 
+// Thread-safe standalone single-image JPEG decode into PSRAM RGB565 (`psram_raw_alloc`),
+// sharing ESP32-P4's HW JPEG DMA engine under an internal mutex or running an isolated
+// PSRAM software workspace on ESP32-S3, fitted aspect-preservingly within `(target_w, target_h)`.
+bool video_decoder_decode_single_jpeg(const uint8_t *jpeg_data, size_t jpeg_len,
+                                      uint16_t target_w, uint16_t target_h,
+                                      CancelCheckFn is_cancelled_fn,
+                                      void *cb_ctx,
+                                      uint16_t *&out_px, int &out_w, int &out_h) noexcept;
+
 }  // namespace video_detail
 
 }  // namespace latter_core
