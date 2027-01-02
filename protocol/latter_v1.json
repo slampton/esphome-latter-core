@@ -1114,7 +1114,7 @@
           "name": "screensaver_clock_face",
           "cpp_enum": "SCREENSAVER_CLOCK_FACE",
           "type": "string",
-          "description": "Clock face rendered when screensaver_style is Clock Face (Match Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
+          "description": "Clock face rendered when screensaver_style is Clock Face (Match App Dock Clock Face|Minimal Digital|Split-Flap|Hybrid Ring|Chronograph|Poster Stack|Nixie Tube|Word Clock|Live Weather)"
         },
         {
           "name": "screensaver_photo_clock",
@@ -4128,7 +4128,7 @@
         "live_weather"
       ],
       "option_labels": [
-        "Match Clock Face",
+        "Match App Dock Clock Face",
         "Minimal Digital",
         "Split-Flap",
         "Hybrid Ring",
