@@ -10,8 +10,8 @@
 namespace latter_core {
 
 static constexpr int kProtocolContractVersion = 1;
-static constexpr int kProtocolRev = 3;
-static constexpr int kMinProtocolRev = 3;
+static constexpr int kProtocolRev = 4;
+static constexpr int kMinProtocolRev = 4;
 
 // Protocol capability bitmasks (advertised in device_hello manifest['proto_caps'])
 inline constexpr uint32_t kProtoCapIconCache = (1U << 0U);
@@ -313,7 +313,7 @@ enum class DevicePrefsField : size_t {
   TAP_TO_WAKE = 4,  // tap_to_wake (string)
   PICKUP_TO_WAKE = 5,  // pickup_to_wake (string)
   BATTERY_SCREEN_TIMEOUT = 6,  // battery_screen_timeout (string)
-  DOCKED_IDLE_TIMEOUT = 7,  // docked_idle_timeout (string)
+  DOCKED_SCREEN_TIMEOUT = 7,  // docked_screen_timeout (string)
   BATTERY_HIBERNATE_TIMEOUT = 8,  // battery_hibernate_timeout (string)
   AUTO_BRIGHTNESS_MODE = 9,  // auto_brightness_mode (string)
   MANUAL_BRIGHTNESS = 10,  // manual_brightness (u16)
@@ -329,78 +329,79 @@ enum class DevicePrefsField : size_t {
   BEDTIME_END_HOUR = 20,  // bedtime_end_hour (u16)
   BEDTIME_MUTE_WAKE_WORD = 21,  // bedtime_mute_wake_word (bool)
   SCREENSAVER_MODE = 22,  // screensaver_mode (string)
-  SCREENSAVER_STYLE = 23,  // screensaver_style (string)
-  SCREENSAVER_BRIGHTNESS = 24,  // screensaver_brightness (u16)
-  SCREENSAVER_CLOCK_FACE = 25,  // screensaver_clock_face (string)
-  SCREENSAVER_PHOTO_CLOCK = 26,  // screensaver_photo_clock (bool)
-  SCREENSAVER_CAMERA_LAYOUT = 27,  // screensaver_camera_layout (string)
-  SCREENSAVER_CAMERA_CLOCK = 28,  // screensaver_camera_clock (bool)
-  ACCENT_COLOR = 29,  // accent_color (string)
-  THEME_COLOR_HEX = 30,  // theme_color_hex (string)
-  GLASS_STYLE = 31,  // glass_style (string)
-  WALLPAPER_SCRIM = 32,  // wallpaper_scrim (string)
-  VA_VISUAL_PROFILE = 33,  // va_visual_profile (string)
-  START_SCREEN = 34,  // start_screen (string)
-  RETURN_TO_HOME_TIMEOUT = 35,  // return_to_home_timeout (string)
-  NAV_BAR_OVERFLOW = 36,  // nav_bar_overflow (string)
-  HOME_SCREEN_ENABLED = 37,  // home_screen_enabled (bool)
-  HOME_SHOW_DATE = 38,  // home_show_date (bool)
-  HOME_SHOW_TIME = 39,  // home_show_time (bool)
-  HOME_SHOW_WEATHER = 40,  // home_show_weather (bool)
-  HOME_SHOW_BATTERY = 41,  // home_show_battery (bool)
-  HOME_CLOCK_TAP_ACTION = 42,  // home_clock_tap_action (string)
-  HOME_DATE_TAP_ACTION = 43,  // home_date_tap_action (string)
-  HOME_WEATHER_TAP_ACTION = 44,  // home_weather_tap_action (string)
-  HOME_SUN = 45,  // home_sun (bool)
-  HOME_MOON = 46,  // home_moon (bool)
-  WAKE_GREETING = 47,  // wake_greeting (bool)
-  WEATHER_BACKGROUND = 48,  // weather_background (bool)
-  WEATHER_APP_BACKGROUND = 49,  // weather_app_background (bool)
-  WEATHER_SIM_CONDITION = 50,  // weather_sim_condition (string)
-  CLOCK_FACE = 51,  // clock_face (string)
-  TIME_FORMAT = 52,  // time_format (string)
-  SHOW_CLOCK_SECONDS = 53,  // show_clock_seconds (bool)
-  CLOCK_SHOW_WEATHER = 54,  // clock_show_weather (bool)
-  CLOCK_SHOW_ALARM = 55,  // clock_show_alarm (bool)
-  SHOW_UTC_CLOCK = 56,  // show_utc_clock (bool)
-  LOCAL_CLOCK_LABEL = 57,  // local_clock_label (string)
-  WORLD_CLOCKS = 58,  // world_clocks (string)
-  ALARMS_SUMMARY = 59,  // alarms_summary (string)
-  CALENDAR_DEFAULT_TAB = 60,  // calendar_default_tab (string)
-  CALENDAR_LOOKAHEAD_DAYS = 61,  // calendar_lookahead_days (string)
-  CALENDAR_WEEK_START = 62,  // calendar_week_start (string)
-  MUSIC_DEFAULT_TAB = 63,  // music_default_tab (string)
-  MUSIC_AUTO_OPEN = 64,  // music_auto_open (string)
-  ALBUM_ART_STYLE = 65,  // album_art_style (string)
-  MUSIC_OVERLAY_STYLE = 66,  // music_overlay_style (string)
-  ALBUM_SORT_ORDER = 67,  // album_sort_order (string)
-  ARTIST_ALBUM_SORT_ORDER = 68,  // artist_album_sort_order (string)
-  PODCAST_SORT_ORDER = 69,  // podcast_sort_order (string)
-  CAMERA_DEFAULT_VIEW = 70,  // camera_default_view (string)
-  CAMERA_CAROUSEL_INTERVAL = 71,  // camera_carousel_interval (string)
-  CAMERA_FRAMING = 72,  // camera_framing (string)
-  CAMERA_STREAM_MODE = 73,  // camera_stream_mode (string)
-  CAMERA_DOORBELL_POPUP = 74,  // camera_doorbell_popup (string)
-  CAMERA_HUD_TIMEOUT = 75,  // camera_hud_timeout (string)
-  WAKE_SCREEN_ON_ASSIST = 76,  // wake_screen_on_assist (bool)
-  WW_SENS_OKAY_NABU = 77,  // ww_sens_okay_nabu (string)
-  WW_SENS_HEY_JARVIS = 78,  // ww_sens_hey_jarvis (string)
-  WW_SENS_HEY_MYCROFT = 79,  // ww_sens_hey_mycroft (string)
-  WW_CUTOFF_OKAY_NABU = 80,  // ww_cutoff_okay_nabu (u16)
-  WW_CUTOFF_HEY_JARVIS = 81,  // ww_cutoff_hey_jarvis (u16)
-  WW_CUTOFF_HEY_MYCROFT = 82,  // ww_cutoff_hey_mycroft (u16)
-  ALERT_VOLUME = 83,  // alert_volume (u16)
-  VOLUME_STEP_SIZE = 84,  // volume_step_size (u16)
-  GAME_SOUND_EFFECTS = 85,  // game_sound_effects (bool)
-  DO_NOT_DISTURB = 86,  // do_not_disturb (bool)
-  DND_ALLOW_CRITICAL = 87,  // dnd_allow_critical (bool)
-  NOTIFY_WAKE_POLICY = 88,  // notify_wake_policy (string)
-  SETTINGS_ACCESS_POLICY = 89,  // settings_access_policy (string)
-  BLE_BEACON_ENABLED = 90,  // ble_beacon_enabled (bool)
-  BLE_BEACON_MODE = 91,  // ble_beacon_mode (string)
-  TOOLS_ITEMS = 92,  // tools_items (csv)
-  GAMES_ITEMS = 93,  // games_items (csv)
-  COUNT = 94
+  SCREENSAVER_TIMEOUT = 23,  // screensaver_timeout (string)
+  SCREENSAVER_STYLE = 24,  // screensaver_style (string)
+  SCREENSAVER_BRIGHTNESS = 25,  // screensaver_brightness (u16)
+  SCREENSAVER_CLOCK_FACE = 26,  // screensaver_clock_face (string)
+  SCREENSAVER_PHOTO_CLOCK = 27,  // screensaver_photo_clock (bool)
+  SCREENSAVER_CAMERA_LAYOUT = 28,  // screensaver_camera_layout (string)
+  SCREENSAVER_CAMERA_CLOCK = 29,  // screensaver_camera_clock (bool)
+  ACCENT_COLOR = 30,  // accent_color (string)
+  THEME_COLOR_HEX = 31,  // theme_color_hex (string)
+  GLASS_STYLE = 32,  // glass_style (string)
+  WALLPAPER_SCRIM = 33,  // wallpaper_scrim (string)
+  VA_VISUAL_PROFILE = 34,  // va_visual_profile (string)
+  START_SCREEN = 35,  // start_screen (string)
+  RETURN_TO_HOME_TIMEOUT = 36,  // return_to_home_timeout (string)
+  NAV_BAR_OVERFLOW = 37,  // nav_bar_overflow (string)
+  HOME_SCREEN_ENABLED = 38,  // home_screen_enabled (bool)
+  HOME_SHOW_DATE = 39,  // home_show_date (bool)
+  HOME_SHOW_TIME = 40,  // home_show_time (bool)
+  HOME_SHOW_WEATHER = 41,  // home_show_weather (bool)
+  HOME_SHOW_BATTERY = 42,  // home_show_battery (bool)
+  HOME_CLOCK_TAP_ACTION = 43,  // home_clock_tap_action (string)
+  HOME_DATE_TAP_ACTION = 44,  // home_date_tap_action (string)
+  HOME_WEATHER_TAP_ACTION = 45,  // home_weather_tap_action (string)
+  HOME_SUN = 46,  // home_sun (bool)
+  HOME_MOON = 47,  // home_moon (bool)
+  WAKE_GREETING = 48,  // wake_greeting (bool)
+  WEATHER_BACKGROUND = 49,  // weather_background (bool)
+  WEATHER_APP_BACKGROUND = 50,  // weather_app_background (bool)
+  WEATHER_SIM_CONDITION = 51,  // weather_sim_condition (string)
+  CLOCK_FACE = 52,  // clock_face (string)
+  TIME_FORMAT = 53,  // time_format (string)
+  SHOW_CLOCK_SECONDS = 54,  // show_clock_seconds (bool)
+  CLOCK_SHOW_WEATHER = 55,  // clock_show_weather (bool)
+  CLOCK_SHOW_ALARM = 56,  // clock_show_alarm (bool)
+  SHOW_UTC_CLOCK = 57,  // show_utc_clock (bool)
+  LOCAL_CLOCK_LABEL = 58,  // local_clock_label (string)
+  WORLD_CLOCKS = 59,  // world_clocks (string)
+  ALARMS_SUMMARY = 60,  // alarms_summary (string)
+  CALENDAR_DEFAULT_TAB = 61,  // calendar_default_tab (string)
+  CALENDAR_LOOKAHEAD_DAYS = 62,  // calendar_lookahead_days (string)
+  CALENDAR_WEEK_START = 63,  // calendar_week_start (string)
+  MUSIC_DEFAULT_TAB = 64,  // music_default_tab (string)
+  MUSIC_AUTO_OPEN = 65,  // music_auto_open (string)
+  ALBUM_ART_STYLE = 66,  // album_art_style (string)
+  MUSIC_OVERLAY_STYLE = 67,  // music_overlay_style (string)
+  ALBUM_SORT_ORDER = 68,  // album_sort_order (string)
+  ARTIST_ALBUM_SORT_ORDER = 69,  // artist_album_sort_order (string)
+  PODCAST_SORT_ORDER = 70,  // podcast_sort_order (string)
+  CAMERA_DEFAULT_VIEW = 71,  // camera_default_view (string)
+  CAMERA_CAROUSEL_INTERVAL = 72,  // camera_carousel_interval (string)
+  CAMERA_FRAMING = 73,  // camera_framing (string)
+  CAMERA_STREAM_MODE = 74,  // camera_stream_mode (string)
+  CAMERA_DOORBELL_POPUP = 75,  // camera_doorbell_popup (string)
+  CAMERA_HUD_TIMEOUT = 76,  // camera_hud_timeout (string)
+  WAKE_SCREEN_ON_ASSIST = 77,  // wake_screen_on_assist (bool)
+  WW_SENS_OKAY_NABU = 78,  // ww_sens_okay_nabu (string)
+  WW_SENS_HEY_JARVIS = 79,  // ww_sens_hey_jarvis (string)
+  WW_SENS_HEY_MYCROFT = 80,  // ww_sens_hey_mycroft (string)
+  WW_CUTOFF_OKAY_NABU = 81,  // ww_cutoff_okay_nabu (u16)
+  WW_CUTOFF_HEY_JARVIS = 82,  // ww_cutoff_hey_jarvis (u16)
+  WW_CUTOFF_HEY_MYCROFT = 83,  // ww_cutoff_hey_mycroft (u16)
+  ALERT_VOLUME = 84,  // alert_volume (u16)
+  VOLUME_STEP_SIZE = 85,  // volume_step_size (u16)
+  GAME_SOUND_EFFECTS = 86,  // game_sound_effects (bool)
+  DO_NOT_DISTURB = 87,  // do_not_disturb (bool)
+  DND_ALLOW_CRITICAL = 88,  // dnd_allow_critical (bool)
+  NOTIFY_WAKE_POLICY = 89,  // notify_wake_policy (string)
+  SETTINGS_ACCESS_POLICY = 90,  // settings_access_policy (string)
+  BLE_BEACON_ENABLED = 91,  // ble_beacon_enabled (bool)
+  BLE_BEACON_MODE = 92,  // ble_beacon_mode (string)
+  TOOLS_ITEMS = 93,  // tools_items (csv)
+  GAMES_ITEMS = 94,  // games_items (csv)
+  COUNT = 95
 };
 
 enum class PrefKey : uint8_t {
@@ -408,103 +409,105 @@ enum class PrefKey : uint8_t {
   TAP_TO_WAKE = 1,
   PICKUP_TO_WAKE = 2,
   BATTERY_SCREEN_TIMEOUT = 3,
-  DOCKED_IDLE_TIMEOUT = 4,
+  DOCKED_SCREEN_TIMEOUT = 4,
   BATTERY_HIBERNATE_TIMEOUT = 5,
   SCREENSAVER_MODE = 6,
-  SCREENSAVER_STYLE = 7,
-  AUTO_BRIGHTNESS_MODE = 8,
-  MANUAL_BRIGHTNESS = 9,
-  DAY_BRIGHTNESS = 10,
-  NIGHT_BRIGHTNESS = 11,
-  DAY_START_HOUR = 12,
-  NIGHT_START_HOUR = 13,
-  ACCENT_COLOR = 14,
-  VA_VISUAL_PROFILE = 15,
-  START_SCREEN = 16,
-  CLOCK_FACE = 17,
-  TIME_FORMAT = 18,
-  WEATHER_BACKGROUND = 19,
-  HOME_SUN = 20,
-  HOME_MOON = 21,
-  WAKE_GREETING = 22,
-  ALBUM_ART_STYLE = 23,
-  MUSIC_OVERLAY_STYLE = 24,
-  ALBUM_SORT_ORDER = 25,
-  ARTIST_ALBUM_SORT_ORDER = 26,
-  PODCAST_SORT_ORDER = 27,
-  WW_SENS_OKAY_NABU = 28,
-  WW_SENS_HEY_JARVIS = 29,
-  WW_SENS_HEY_MYCROFT = 30,
-  WAKE_SCREEN_ON_ASSIST = 31,
-  ALERT_VOLUME = 32,
-  VOLUME_STEP_SIZE = 33,
-  GAME_SOUND_EFFECTS = 34,
-  BLE_BEACON_ENABLED = 35,
-  BLE_BEACON_MODE = 36,
-  HOME_SCREEN_ENABLED = 37,
-  RETURN_TO_HOME_TIMEOUT = 38,
-  HOME_CLOCK_TAP_ACTION = 39,
-  SHOW_UTC_CLOCK = 40,
-  WORLD_CLOCKS = 41,
-  ALARMS_SUMMARY = 42,
-  LOCAL_CLOCK_LABEL = 43,
-  TOOLS_ITEMS = 44,
-  GAMES_ITEMS = 45,
-  HOME_DATE_TAP_ACTION = 46,
-  CALENDAR_LOOKAHEAD_DAYS = 47,
-  CALENDAR_WEEK_START = 48,
-  BEDTIME_ACTIVE = 49,
-  BEDTIME_DISPLAY = 50,
-  BEDTIME_SCHEDULE = 51,
-  BEDTIME_START_HOUR = 52,
-  BEDTIME_END_HOUR = 53,
-  BEDTIME_BRIGHTNESS = 54,
-  CAMERA_DEFAULT_VIEW = 55,
-  CAMERA_CAROUSEL_INTERVAL = 56,
-  CAMERA_FRAMING = 57,
-  CAMERA_STREAM_MODE = 58,
-  CAMERA_DOORBELL_POPUP = 59,
-  SCREENSAVER_PHOTO_CLOCK = 60,
-  WEATHER_APP_BACKGROUND = 61,
-  DO_NOT_DISTURB = 62,
-  MUSIC_AUTO_OPEN = 63,
-  GLASS_STYLE = 64,
-  HOME_SHOW_DATE = 65,
-  HOME_SHOW_TIME = 66,
-  HOME_SHOW_WEATHER = 67,
-  HOME_WEATHER_TAP_ACTION = 68,
-  HOME_SHOW_BATTERY = 69,
-  SETTINGS_ACCESS_POLICY = 70,
-  BEDTIME_MUTE_WAKE_WORD = 71,
-  NOTIFY_WAKE_POLICY = 72,
-  DND_ALLOW_CRITICAL = 73,
-  SCREENSAVER_BRIGHTNESS = 74,
-  WALLPAPER_SCRIM = 75,
-  CALENDAR_DEFAULT_TAB = 76,
-  MUSIC_DEFAULT_TAB = 77,
-  CAMERA_HUD_TIMEOUT = 78,
-  SHOW_CLOCK_SECONDS = 79,
-  THEME_COLOR_HEX = 80,
-  WW_CUTOFF_OKAY_NABU = 81,
-  WW_CUTOFF_HEY_JARVIS = 82,
-  WW_CUTOFF_HEY_MYCROFT = 83,
-  SCREENSAVER_CLOCK_FACE = 84,
-  CLOCK_SHOW_WEATHER = 85,
-  CLOCK_SHOW_ALARM = 86,
-  NAV_BAR_OVERFLOW = 87,
-  SCREENSAVER_CAMERA_LAYOUT = 88,
-  SCREENSAVER_CAMERA_CLOCK = 89,
-  COUNT = 90,
+  SCREENSAVER_TIMEOUT = 7,
+  SCREENSAVER_STYLE = 8,
+  AUTO_BRIGHTNESS_MODE = 9,
+  MANUAL_BRIGHTNESS = 10,
+  DAY_BRIGHTNESS = 11,
+  NIGHT_BRIGHTNESS = 12,
+  DAY_START_HOUR = 13,
+  NIGHT_START_HOUR = 14,
+  ACCENT_COLOR = 15,
+  VA_VISUAL_PROFILE = 16,
+  START_SCREEN = 17,
+  CLOCK_FACE = 18,
+  TIME_FORMAT = 19,
+  WEATHER_BACKGROUND = 20,
+  HOME_SUN = 21,
+  HOME_MOON = 22,
+  WAKE_GREETING = 23,
+  ALBUM_ART_STYLE = 24,
+  MUSIC_OVERLAY_STYLE = 25,
+  ALBUM_SORT_ORDER = 26,
+  ARTIST_ALBUM_SORT_ORDER = 27,
+  PODCAST_SORT_ORDER = 28,
+  WW_SENS_OKAY_NABU = 29,
+  WW_SENS_HEY_JARVIS = 30,
+  WW_SENS_HEY_MYCROFT = 31,
+  WAKE_SCREEN_ON_ASSIST = 32,
+  ALERT_VOLUME = 33,
+  VOLUME_STEP_SIZE = 34,
+  GAME_SOUND_EFFECTS = 35,
+  BLE_BEACON_ENABLED = 36,
+  BLE_BEACON_MODE = 37,
+  HOME_SCREEN_ENABLED = 38,
+  RETURN_TO_HOME_TIMEOUT = 39,
+  HOME_CLOCK_TAP_ACTION = 40,
+  SHOW_UTC_CLOCK = 41,
+  WORLD_CLOCKS = 42,
+  ALARMS_SUMMARY = 43,
+  LOCAL_CLOCK_LABEL = 44,
+  TOOLS_ITEMS = 45,
+  GAMES_ITEMS = 46,
+  HOME_DATE_TAP_ACTION = 47,
+  CALENDAR_LOOKAHEAD_DAYS = 48,
+  CALENDAR_WEEK_START = 49,
+  BEDTIME_ACTIVE = 50,
+  BEDTIME_DISPLAY = 51,
+  BEDTIME_SCHEDULE = 52,
+  BEDTIME_START_HOUR = 53,
+  BEDTIME_END_HOUR = 54,
+  BEDTIME_BRIGHTNESS = 55,
+  CAMERA_DEFAULT_VIEW = 56,
+  CAMERA_CAROUSEL_INTERVAL = 57,
+  CAMERA_FRAMING = 58,
+  CAMERA_STREAM_MODE = 59,
+  CAMERA_DOORBELL_POPUP = 60,
+  SCREENSAVER_PHOTO_CLOCK = 61,
+  WEATHER_APP_BACKGROUND = 62,
+  DO_NOT_DISTURB = 63,
+  MUSIC_AUTO_OPEN = 64,
+  GLASS_STYLE = 65,
+  HOME_SHOW_DATE = 66,
+  HOME_SHOW_TIME = 67,
+  HOME_SHOW_WEATHER = 68,
+  HOME_WEATHER_TAP_ACTION = 69,
+  HOME_SHOW_BATTERY = 70,
+  SETTINGS_ACCESS_POLICY = 71,
+  BEDTIME_MUTE_WAKE_WORD = 72,
+  NOTIFY_WAKE_POLICY = 73,
+  DND_ALLOW_CRITICAL = 74,
+  SCREENSAVER_BRIGHTNESS = 75,
+  WALLPAPER_SCRIM = 76,
+  CALENDAR_DEFAULT_TAB = 77,
+  MUSIC_DEFAULT_TAB = 78,
+  CAMERA_HUD_TIMEOUT = 79,
+  SHOW_CLOCK_SECONDS = 80,
+  THEME_COLOR_HEX = 81,
+  WW_CUTOFF_OKAY_NABU = 82,
+  WW_CUTOFF_HEY_JARVIS = 83,
+  WW_CUTOFF_HEY_MYCROFT = 84,
+  SCREENSAVER_CLOCK_FACE = 85,
+  CLOCK_SHOW_WEATHER = 86,
+  CLOCK_SHOW_ALARM = 87,
+  NAV_BAR_OVERFLOW = 88,
+  SCREENSAVER_CAMERA_LAYOUT = 89,
+  SCREENSAVER_CAMERA_CLOCK = 90,
+  COUNT = 91,
 };
 
-inline constexpr std::array<const char *, 90> kPrefKeyNames = {{
+inline constexpr std::array<const char *, 91> kPrefKeyNames = {{
     "wake_word_mode",
     "tap_to_wake",
     "pickup_to_wake",
     "battery_screen_timeout",
-    "docked_idle_timeout",
+    "docked_screen_timeout",
     "battery_hibernate_timeout",
     "screensaver_mode",
+    "screensaver_timeout",
     "screensaver_style",
     "auto_brightness_mode",
     "manual_brightness",
@@ -637,10 +640,10 @@ inline constexpr std::array<std::string_view, 6> kPrefOptsBatteryScreenTimeout =
 inline constexpr std::array<std::string_view, 6> kPrefOptLabelsBatteryScreenTimeout = {{"10s", "15s", "30s", "1 min", "2 min", "Never"}};
 inline constexpr uint8_t kPrefDefaultBatteryScreenTimeoutIdx = 2U;
 inline constexpr std::string_view kPrefDefaultBatteryScreenTimeout = "30s";
-inline constexpr std::array<std::string_view, 7> kPrefOptsDockedIdleTimeout = {{"10s", "15s", "30s", "1_min", "2_min", "5_min", "never"}};
-inline constexpr std::array<std::string_view, 7> kPrefOptLabelsDockedIdleTimeout = {{"10s", "15s", "30s", "1 min", "2 min", "5 min", "Never"}};
-inline constexpr uint8_t kPrefDefaultDockedIdleTimeoutIdx = 3U;
-inline constexpr std::string_view kPrefDefaultDockedIdleTimeout = "1_min";
+inline constexpr std::array<std::string_view, 8> kPrefOptsDockedScreenTimeout = {{"30s", "1_min", "2_min", "5_min", "10_min", "15_min", "30_min", "never"}};
+inline constexpr std::array<std::string_view, 8> kPrefOptLabelsDockedScreenTimeout = {{"30s", "1 min", "2 min", "5 min", "10 min", "15 min", "30 min", "Never"}};
+inline constexpr uint8_t kPrefDefaultDockedScreenTimeoutIdx = 7U;
+inline constexpr std::string_view kPrefDefaultDockedScreenTimeout = "never";
 inline constexpr std::array<std::string_view, 5> kPrefOptsBatteryHibernateTimeout = {{"5_min", "10_min", "15_min", "30_min", "disabled"}};
 inline constexpr std::array<std::string_view, 5> kPrefOptLabelsBatteryHibernateTimeout = {{"5 min", "10 min", "15 min", "30 min", "Disabled"}};
 inline constexpr uint8_t kPrefDefaultBatteryHibernateTimeoutIdx = 2U;
@@ -649,6 +652,10 @@ inline constexpr std::array<std::string_view, 3> kPrefOptsScreensaverMode = {{"d
 inline constexpr std::array<std::string_view, 3> kPrefOptLabelsScreensaverMode = {{"Docked Only", "Always", "Never"}};
 inline constexpr uint8_t kPrefDefaultScreensaverModeIdx = 0U;
 inline constexpr std::string_view kPrefDefaultScreensaverMode = "docked_only";
+inline constexpr std::array<std::string_view, 8> kPrefOptsScreensaverTimeout = {{"10s", "15s", "30s", "1_min", "2_min", "5_min", "10_min", "15_min"}};
+inline constexpr std::array<std::string_view, 8> kPrefOptLabelsScreensaverTimeout = {{"10s", "15s", "30s", "1 min", "2 min", "5 min", "10 min", "15 min"}};
+inline constexpr uint8_t kPrefDefaultScreensaverTimeoutIdx = 3U;
+inline constexpr std::string_view kPrefDefaultScreensaverTimeout = "1_min";
 inline constexpr std::array<std::string_view, 11> kPrefOptsScreensaverStyle = {{"clock_face", "photo_frame", "camera_view", "aurora", "starfield", "digital_rain", "fireworks", "bioluminescent_reef", "orbital_orrery", "prism_silk", "rain_on_glass"}};
 inline constexpr std::array<std::string_view, 11> kPrefOptLabelsScreensaverStyle = {{"Clock Face", "Photo Frame", "Camera View", "Aurora", "Starfield", "Digital Rain", "Fireworks", "Bioluminescent Reef", "Orbital Orrery", "Prism Silk", "Rain on Glass"}};
 inline constexpr uint8_t kPrefDefaultScreensaverStyleIdx = 0U;
@@ -914,14 +921,15 @@ struct PrefContractSpec {
   int32_t step;
 };
 
-inline constexpr std::array<PrefContractSpec, 91> kPrefContractSpecs = {{
+inline constexpr std::array<PrefContractSpec, 92> kPrefContractSpecs = {{
     {DevicePrefsField::WAKE_WORD_MODE, PrefKey::WAKE_WORD_MODE, "wake_word_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsWakeWordMode}, std::span<const std::string_view>{kPrefOptLabelsWakeWordMode}, kPrefDefaultWakeWordMode, false, 0, kPrefDefaultWakeWordModeIdx, false, 0, 0, 0},
     {DevicePrefsField::TAP_TO_WAKE, PrefKey::TAP_TO_WAKE, "tap_to_wake", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsTapToWake}, std::span<const std::string_view>{kPrefOptLabelsTapToWake}, kPrefDefaultTapToWake, false, 2, kPrefDefaultTapToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::PICKUP_TO_WAKE, PrefKey::PICKUP_TO_WAKE, "pickup_to_wake", PrefContractDomain::SELECT, PrefContractCap::IMU, std::span<const std::string_view>{kPrefOptsPickupToWake}, std::span<const std::string_view>{kPrefOptLabelsPickupToWake}, kPrefDefaultPickupToWake, false, 1, kPrefDefaultPickupToWakeIdx, false, 0, 0, 0},
     {DevicePrefsField::BATTERY_SCREEN_TIMEOUT, PrefKey::BATTERY_SCREEN_TIMEOUT, "battery_screen_timeout", PrefContractDomain::SELECT, PrefContractCap::BATTERY, std::span<const std::string_view>{kPrefOptsBatteryScreenTimeout}, std::span<const std::string_view>{kPrefOptLabelsBatteryScreenTimeout}, kPrefDefaultBatteryScreenTimeout, false, 2, kPrefDefaultBatteryScreenTimeoutIdx, false, 0, 0, 0},
-    {DevicePrefsField::DOCKED_IDLE_TIMEOUT, PrefKey::DOCKED_IDLE_TIMEOUT, "docked_idle_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsDockedIdleTimeout}, std::span<const std::string_view>{kPrefOptLabelsDockedIdleTimeout}, kPrefDefaultDockedIdleTimeout, false, 3, kPrefDefaultDockedIdleTimeoutIdx, false, 0, 0, 0},
+    {DevicePrefsField::DOCKED_SCREEN_TIMEOUT, PrefKey::DOCKED_SCREEN_TIMEOUT, "docked_screen_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsDockedScreenTimeout}, std::span<const std::string_view>{kPrefOptLabelsDockedScreenTimeout}, kPrefDefaultDockedScreenTimeout, false, 7, kPrefDefaultDockedScreenTimeoutIdx, false, 0, 0, 0},
     {DevicePrefsField::BATTERY_HIBERNATE_TIMEOUT, PrefKey::BATTERY_HIBERNATE_TIMEOUT, "battery_hibernate_timeout", PrefContractDomain::SELECT, PrefContractCap::BATTERY, std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, std::span<const std::string_view>{kPrefOptLabelsBatteryHibernateTimeout}, kPrefDefaultBatteryHibernateTimeout, false, 2, kPrefDefaultBatteryHibernateTimeoutIdx, false, 0, 0, 0},
     {DevicePrefsField::SCREENSAVER_MODE, PrefKey::SCREENSAVER_MODE, "screensaver_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverMode}, std::span<const std::string_view>{kPrefOptLabelsScreensaverMode}, kPrefDefaultScreensaverMode, false, 0, kPrefDefaultScreensaverModeIdx, false, 0, 0, 0},
+    {DevicePrefsField::SCREENSAVER_TIMEOUT, PrefKey::SCREENSAVER_TIMEOUT, "screensaver_timeout", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverTimeout}, std::span<const std::string_view>{kPrefOptLabelsScreensaverTimeout}, kPrefDefaultScreensaverTimeout, false, 3, kPrefDefaultScreensaverTimeoutIdx, false, 0, 0, 0},
     {DevicePrefsField::SCREENSAVER_STYLE, PrefKey::SCREENSAVER_STYLE, "screensaver_style", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsScreensaverStyle}, std::span<const std::string_view>{kPrefOptLabelsScreensaverStyle}, kPrefDefaultScreensaverStyle, false, 0, kPrefDefaultScreensaverStyleIdx, false, 0, 0, 0},
     {DevicePrefsField::AUTO_BRIGHTNESS_MODE, PrefKey::AUTO_BRIGHTNESS_MODE, "auto_brightness_mode", PrefContractDomain::SELECT, PrefContractCap::ALWAYS, std::span<const std::string_view>{kPrefOptsAutoBrightnessMode}, std::span<const std::string_view>{kPrefOptLabelsAutoBrightnessMode}, kPrefDefaultAutoBrightnessMode, false, 1, kPrefDefaultAutoBrightnessModeIdx, false, 0, 0, 0},
     {DevicePrefsField::MANUAL_BRIGHTNESS, PrefKey::MANUAL_BRIGHTNESS, "manual_brightness", PrefContractDomain::NUMBER, PrefContractCap::ALWAYS, std::span<const std::string_view>{}, std::span<const std::string_view>{}, "70", false, kPrefDefaultManualBrightness, 0U, true, kPrefMinManualBrightness, kPrefMaxManualBrightness, kPrefStepManualBrightness},
@@ -1024,7 +1032,7 @@ inline constexpr const PrefContractSpec *find_pref_contract(DevicePrefsField fie
 
 inline constexpr const PrefContractSpec *find_pref_contract(PrefKey key) noexcept {
   const size_t idx = static_cast<size_t>(key);
-  return (idx < 90U) ? &kPrefContractSpecs[idx] : nullptr;
+  return (idx < 91U) ? &kPrefContractSpecs[idx] : nullptr;
 }
 
 inline constexpr int find_pref_option_index(std::span<const std::string_view> options,

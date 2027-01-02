@@ -1,8 +1,8 @@
 {
   "contract_version": 1,
   "wire_encoding": "json",
-  "protocol_rev": 3,
-  "min_protocol_rev": 3,
+  "protocol_rev": 4,
+  "min_protocol_rev": 4,
   "capabilities": {
     "icon_cache": 0,
     "two_way_audio": 1,
@@ -997,10 +997,10 @@
           "description": "Battery screen timeout (10s|15s|30s|1 min|2 min|Never)"
         },
         {
-          "name": "docked_idle_timeout",
-          "cpp_enum": "DOCKED_IDLE_TIMEOUT",
+          "name": "docked_screen_timeout",
+          "cpp_enum": "DOCKED_SCREEN_TIMEOUT",
           "type": "string",
-          "description": "Docked idle timeout before screensaver/sleep (10s|15s|30s|1 min|2 min|5 min|Never)"
+          "description": "Docked/mains idle timeout before turning the screen off (30s|1 min|2 min|5 min|10 min|15 min|30 min|Never)"
         },
         {
           "name": "battery_hibernate_timeout",
@@ -1091,6 +1091,12 @@
           "cpp_enum": "SCREENSAVER_MODE",
           "type": "string",
           "description": "Screensaver activation policy when idle (Docked Only|Always|Never)"
+        },
+        {
+          "name": "screensaver_timeout",
+          "cpp_enum": "SCREENSAVER_TIMEOUT",
+          "type": "string",
+          "description": "Idle timeout before starting the screensaver (10s|15s|30s|1 min|2 min|5 min|10 min|15 min)"
         },
         {
           "name": "screensaver_style",
@@ -2442,32 +2448,34 @@
       "flags": []
     },
     {
-      "key": "docked_idle_timeout",
+      "key": "docked_screen_timeout",
       "domain": "select",
-      "default": "1_min",
+      "default": "never",
       "options": [
-        "10s",
-        "15s",
         "30s",
         "1_min",
         "2_min",
         "5_min",
+        "10_min",
+        "15_min",
+        "30_min",
         "never"
       ],
       "option_labels": [
-        "10s",
-        "15s",
         "30s",
         "1 min",
         "2 min",
         "5 min",
+        "10 min",
+        "15 min",
+        "30 min",
         "Never"
       ],
       "min": null,
       "max": null,
       "step": null,
       "capability": "always",
-      "tlv_id": 260,
+      "tlv_id": 347,
       "effects": [
         "sleep_timer"
       ],
@@ -2525,6 +2533,40 @@
       "effects": [
         "sleep_timer",
         "screensaver_change"
+      ],
+      "flags": []
+    },
+    {
+      "key": "screensaver_timeout",
+      "domain": "select",
+      "default": "1_min",
+      "options": [
+        "10s",
+        "15s",
+        "30s",
+        "1_min",
+        "2_min",
+        "5_min",
+        "10_min",
+        "15_min"
+      ],
+      "option_labels": [
+        "10s",
+        "15s",
+        "30s",
+        "1 min",
+        "2 min",
+        "5 min",
+        "10 min",
+        "15 min"
+      ],
+      "min": null,
+      "max": null,
+      "step": null,
+      "capability": "always",
+      "tlv_id": 346,
+      "effects": [
+        "sleep_timer"
       ],
       "flags": []
     },
@@ -4259,7 +4301,7 @@
         "tap_to_wake": "docked_only",
         "pickup_to_wake": "disabled",
         "battery_screen_timeout": "30s",
-        "docked_idle_timeout": "1_min",
+        "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "15_min",
         "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
@@ -4275,7 +4317,7 @@
         "tap_to_wake": "single_tap",
         "pickup_to_wake": "always_on",
         "battery_screen_timeout": "30s",
-        "docked_idle_timeout": "1_min",
+        "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "30_min",
         "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
@@ -4291,7 +4333,7 @@
         "tap_to_wake": "double_tap",
         "pickup_to_wake": "always_on",
         "battery_screen_timeout": "15s",
-        "docked_idle_timeout": "1_min",
+        "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "15_min",
         "screensaver_mode": "docked_only",
         "wake_word_mode": "docked_only",
@@ -4310,7 +4352,7 @@
         "tap_to_wake": "single_tap",
         "pickup_to_wake": "disabled",
         "battery_screen_timeout": "never",
-        "docked_idle_timeout": "never",
+        "docked_screen_timeout": "never",
         "battery_hibernate_timeout": "disabled",
         "screensaver_mode": "never",
         "wake_word_mode": "always_on",

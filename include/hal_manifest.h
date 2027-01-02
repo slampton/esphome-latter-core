@@ -19,7 +19,7 @@
 #include "state/state_tile_grid.h"
 
 #ifndef LATTER_CORE_REV
-#define LATTER_CORE_REV 2027010101L
+#define LATTER_CORE_REV 2027010102L
 #endif
 
 #ifndef LATTER_NOINLINE

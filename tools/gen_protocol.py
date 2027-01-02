@@ -1093,7 +1093,8 @@ _EXTERNAL_PREF_ENUM_ACCESSORS: tuple[tuple[str, str, str], ...] = (
 _DURATION_MS_ACCESSORS: tuple[tuple[str, str], ...] = (
     ("camera_hud_timeout", "camera_hud_timeout_ms"),
     ("battery_screen_timeout", "battery_screen_timeout_ms"),
-    ("docked_idle_timeout", "docked_idle_timeout_ms"),
+    ("docked_screen_timeout", "docked_screen_timeout_ms"),
+    ("screensaver_timeout", "screensaver_timeout_ms"),
     ("battery_hibernate_timeout", "battery_hibernate_timeout_ms"),
     ("return_to_home_timeout", "return_to_home_ms"),
     ("camera_carousel_interval", "camera_carousel_interval_ms"),

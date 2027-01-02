@@ -217,11 +217,16 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
           display_lifecycle().manual_screensaver && (p.screensaver_mode != 2U);
       if (!keep_manual_preview &&
           !screensaver_allowed_for_power(
-              p.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected)) {
-#if LATTER_IS_STATIONARY
+              p.screensaver_mode, (LATTER_IS_STATIONARY != 0) || (LATTER_HAS_BATTERY == 0),
+              rs.hw_usb_connected)) {
+#if LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY
         did_wake = true;
 #else
-        want_turn_off = true;
+        if (rs.hw_usb_connected && p.docked_screen_timeout_ms() == 0U) {
+          did_wake = true;
+        } else {
+          want_turn_off = true;
+        }
 #endif
       } else {
         did_apply_power = true;
@@ -286,7 +291,7 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
         }
       }
     } else {
-#if LATTER_IS_STATIONARY
+#if LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY
       if (rs.nav.display_power_state != 0 && !rs.nav.ota_in_progress) {
         did_wake = true;
       } else {
@@ -297,7 +302,11 @@ void apply_device_prefs_effects_now(uint32_t now_ms) {
         if (rs.nav.display_power_state == 1 &&
             !screensaver_allowed_for_power(
                 p.screensaver_mode, LATTER_IS_STATIONARY != 0, rs.hw_usb_connected)) {
-          want_turn_off = true;
+          if (rs.hw_usb_connected && p.docked_screen_timeout_ms() == 0U) {
+            did_wake = true;
+          } else {
+            want_turn_off = true;
+          }
         } else {
           did_apply_power = true;
           did_sync_bri = true;

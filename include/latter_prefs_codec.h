@@ -151,9 +151,10 @@ struct PersistedDevicePrefs {
   uint8_t tap_to_wake = kPrefDefaultTapToWakeIdx;
   uint8_t pickup_to_wake = kPrefDefaultPickupToWakeIdx;
   uint8_t battery_screen_timeout = kPrefDefaultBatteryScreenTimeoutIdx;
-  uint8_t docked_idle_timeout = kPrefDefaultDockedIdleTimeoutIdx;
+  uint8_t docked_screen_timeout = kPrefDefaultDockedScreenTimeoutIdx;
   uint8_t battery_hibernate_timeout = kPrefDefaultBatteryHibernateTimeoutIdx;
   uint8_t screensaver_mode = kPrefDefaultScreensaverModeIdx;
+  uint8_t screensaver_timeout = kPrefDefaultScreensaverTimeoutIdx;
   uint8_t screensaver_style = kPrefDefaultScreensaverStyleIdx;
   uint8_t auto_brightness_mode = kPrefDefaultAutoBrightnessModeIdx;
   uint8_t manual_brightness = static_cast<uint8_t>(kPrefDefaultManualBrightness);
@@ -283,9 +284,13 @@ struct PersistedDevicePrefs {
     constexpr uint32_t kMs[6] = {10000U, 15000U, 30000U, 60000U, 120000U, 0U};
     return kMs[(battery_screen_timeout < kPrefOptsBatteryScreenTimeout.size()) ? battery_screen_timeout : kPrefDefaultBatteryScreenTimeoutIdx];
   }
-  constexpr uint32_t docked_idle_timeout_ms() const noexcept {
-    constexpr uint32_t kMs[7] = {10000U, 15000U, 30000U, 60000U, 120000U, 300000U, 0U};
-    return kMs[(docked_idle_timeout < kPrefOptsDockedIdleTimeout.size()) ? docked_idle_timeout : kPrefDefaultDockedIdleTimeoutIdx];
+  constexpr uint32_t docked_screen_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[8] = {30000U, 60000U, 120000U, 300000U, 600000U, 900000U, 1800000U, 0U};
+    return kMs[(docked_screen_timeout < kPrefOptsDockedScreenTimeout.size()) ? docked_screen_timeout : kPrefDefaultDockedScreenTimeoutIdx];
+  }
+  constexpr uint32_t screensaver_timeout_ms() const noexcept {
+    constexpr uint32_t kMs[8] = {10000U, 15000U, 30000U, 60000U, 120000U, 300000U, 600000U, 900000U};
+    return kMs[(screensaver_timeout < kPrefOptsScreensaverTimeout.size()) ? screensaver_timeout : kPrefDefaultScreensaverTimeoutIdx];
   }
   constexpr uint32_t battery_hibernate_timeout_ms() const noexcept {
     constexpr uint32_t kMs[5] = {300000U, 600000U, 900000U, 1800000U, 0U};
@@ -364,9 +369,10 @@ inline const char *pref_wake_word_mode_cstr(const PersistedDevicePrefs &p = pers
 inline const char *pref_tap_to_wake_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsTapToWake, p.tap_to_wake, kPrefDefaultTapToWakeIdx); }
 inline const char *pref_pickup_to_wake_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsPickupToWake, p.pickup_to_wake, kPrefDefaultPickupToWakeIdx); }
 inline const char *pref_battery_screen_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBatteryScreenTimeout, p.battery_screen_timeout, kPrefDefaultBatteryScreenTimeoutIdx); }
-inline const char *pref_docked_idle_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsDockedIdleTimeout, p.docked_idle_timeout, kPrefDefaultDockedIdleTimeoutIdx); }
+inline const char *pref_docked_screen_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsDockedScreenTimeout, p.docked_screen_timeout, kPrefDefaultDockedScreenTimeoutIdx); }
 inline const char *pref_battery_hibernate_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsBatteryHibernateTimeout, p.battery_hibernate_timeout, kPrefDefaultBatteryHibernateTimeoutIdx); }
 inline const char *pref_screensaver_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverMode, p.screensaver_mode, kPrefDefaultScreensaverModeIdx); }
+inline const char *pref_screensaver_timeout_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverTimeout, p.screensaver_timeout, kPrefDefaultScreensaverTimeoutIdx); }
 inline const char *pref_screensaver_style_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsScreensaverStyle, p.screensaver_style, kPrefDefaultScreensaverStyleIdx); }
 inline const char *pref_auto_brightness_mode_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAutoBrightnessMode, p.auto_brightness_mode, kPrefDefaultAutoBrightnessModeIdx); }
 inline const char *pref_accent_color_cstr(const PersistedDevicePrefs &p = persisted_prefs()) { return pref_opt_cstr(kPrefOptsAccentColor, p.accent_color, kPrefDefaultAccentColorIdx); }
@@ -422,7 +428,6 @@ enum class NvsPrefTag : uint16_t {
   TAP_TO_WAKE = 257U,
   PICKUP_TO_WAKE = 258U,
   BATTERY_SCREEN_TIMEOUT = 259U,
-  DOCKED_IDLE_TIMEOUT = 260U,
   BATTERY_HIBERNATE_TIMEOUT = 261U,
   SCREENSAVER_MODE = 262U,
   SCREENSAVER_STYLE = 263U,
@@ -508,6 +513,8 @@ enum class NvsPrefTag : uint16_t {
   TOOLS_ITEMS = 343U,
   GAMES_ITEMS = 344U,
   THEME_COLOR_HEX = 345U,
+  SCREENSAVER_TIMEOUT = 346U,
+  DOCKED_SCREEN_TIMEOUT = 347U,
 };
 
 enum class PrefCodecKind : uint8_t {
@@ -557,9 +564,10 @@ inline constexpr std::array<PrefCodecRow, static_cast<size_t>(PrefKey::COUNT)> k
     {PrefKey::TAP_TO_WAKE, NvsPrefTag::TAP_TO_WAKE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, tap_to_wake)), 0U, std::span<const std::string_view>{kPrefOptsTapToWake}, kPrefDefaultTapToWakeIdx, 0, 0, 0, kPrefEffectPowerPolicy, kPrefFlagNone},
     {PrefKey::PICKUP_TO_WAKE, NvsPrefTag::PICKUP_TO_WAKE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, pickup_to_wake)), 0U, std::span<const std::string_view>{kPrefOptsPickupToWake}, kPrefDefaultPickupToWakeIdx, 0, 0, 0, kPrefEffectPowerPolicy, kPrefFlagClampImuPickup},
     {PrefKey::BATTERY_SCREEN_TIMEOUT, NvsPrefTag::BATTERY_SCREEN_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, battery_screen_timeout)), 0U, std::span<const std::string_view>{kPrefOptsBatteryScreenTimeout}, kPrefDefaultBatteryScreenTimeoutIdx, 0, 0, 0, kPrefEffectSleepTimer, kPrefFlagNone},
-    {PrefKey::DOCKED_IDLE_TIMEOUT, NvsPrefTag::DOCKED_IDLE_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, docked_idle_timeout)), 0U, std::span<const std::string_view>{kPrefOptsDockedIdleTimeout}, kPrefDefaultDockedIdleTimeoutIdx, 0, 0, 0, kPrefEffectSleepTimer, kPrefFlagNone},
+    {PrefKey::DOCKED_SCREEN_TIMEOUT, NvsPrefTag::DOCKED_SCREEN_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, docked_screen_timeout)), 0U, std::span<const std::string_view>{kPrefOptsDockedScreenTimeout}, kPrefDefaultDockedScreenTimeoutIdx, 0, 0, 0, kPrefEffectSleepTimer, kPrefFlagNone},
     {PrefKey::BATTERY_HIBERNATE_TIMEOUT, NvsPrefTag::BATTERY_HIBERNATE_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, battery_hibernate_timeout)), 0U, std::span<const std::string_view>{kPrefOptsBatteryHibernateTimeout}, kPrefDefaultBatteryHibernateTimeoutIdx, 0, 0, 0, kPrefEffectPowerPolicy, kPrefFlagClampBattHibernate},
     {PrefKey::SCREENSAVER_MODE, NvsPrefTag::SCREENSAVER_MODE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, screensaver_mode)), 0U, std::span<const std::string_view>{kPrefOptsScreensaverMode}, kPrefDefaultScreensaverModeIdx, 0, 0, 0, kPrefEffectSleepTimer | kPrefEffectScreensaverChange, kPrefFlagNone},
+    {PrefKey::SCREENSAVER_TIMEOUT, NvsPrefTag::SCREENSAVER_TIMEOUT, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, screensaver_timeout)), 0U, std::span<const std::string_view>{kPrefOptsScreensaverTimeout}, kPrefDefaultScreensaverTimeoutIdx, 0, 0, 0, kPrefEffectSleepTimer, kPrefFlagNone},
     {PrefKey::SCREENSAVER_STYLE, NvsPrefTag::SCREENSAVER_STYLE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, screensaver_style)), 0U, std::span<const std::string_view>{kPrefOptsScreensaverStyle}, kPrefDefaultScreensaverStyleIdx, 0, 0, 0, kPrefEffectScreensaverChange, kPrefFlagNone},
     {PrefKey::AUTO_BRIGHTNESS_MODE, NvsPrefTag::AUTO_BRIGHTNESS_MODE, PrefCodecKind::ENUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, auto_brightness_mode)), 0U, std::span<const std::string_view>{kPrefOptsAutoBrightnessMode}, kPrefDefaultAutoBrightnessModeIdx, 0, 0, 0, kPrefEffectBrightness, kPrefFlagNone},
     {PrefKey::MANUAL_BRIGHTNESS, NvsPrefTag::MANUAL_BRIGHTNESS, PrefCodecKind::NUM_U8, PrefTextNorm::NONE, static_cast<uint16_t>(offsetof(PersistedDevicePrefs, manual_brightness)), 0U, std::span<const std::string_view>{}, 0U, kPrefDefaultManualBrightness, kPrefMinManualBrightness, kPrefMaxManualBrightness, kPrefEffectBrightness, kPrefFlagNone},
@@ -715,7 +723,7 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.tap_to_wake = 0U;  // 'single_tap'
     p.pickup_to_wake = 2U;  // 'disabled'
     p.battery_screen_timeout = 5U;  // 'never'
-    p.docked_idle_timeout = 6U;  // 'never'
+    p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 4U;  // 'disabled'
     p.screensaver_mode = 2U;  // 'never'
     p.wake_word_mode = 1U;  // 'always_on'
@@ -724,7 +732,7 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.tap_to_wake = 1U;  // 'double_tap'
     p.pickup_to_wake = 0U;  // 'always_on'
     p.battery_screen_timeout = 1U;  // '15s'
-    p.docked_idle_timeout = 3U;  // '1_min'
+    p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 2U;  // '15_min'
     p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'
@@ -735,7 +743,7 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.tap_to_wake = 2U;  // 'docked_only'
     p.pickup_to_wake = 2U;  // 'disabled'
     p.battery_screen_timeout = 2U;  // '30s'
-    p.docked_idle_timeout = 3U;  // '1_min'
+    p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 2U;  // '15_min'
     p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'
@@ -744,7 +752,7 @@ inline void seed_hardware_sleep_defaults_from_codec(
     p.tap_to_wake = 0U;  // 'single_tap'
     p.pickup_to_wake = 0U;  // 'always_on'
     p.battery_screen_timeout = 2U;  // '30s'
-    p.docked_idle_timeout = 3U;  // '1_min'
+    p.docked_screen_timeout = 7U;  // 'never'
     p.battery_hibernate_timeout = 3U;  // '30_min'
     p.screensaver_mode = 0U;  // 'docked_only'
     p.wake_word_mode = 0U;  // 'docked_only'

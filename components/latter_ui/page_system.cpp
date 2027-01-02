@@ -38,8 +38,10 @@ constexpr SysPowerRowSpec kSysPowerRows[] = {
      kPrefOptsTapToWake, &pref_tap_to_wake_cstr},
     {SysPowerRowId::BATTERY_TIMEOUT, "Battery Timeout", PrefKey::BATTERY_SCREEN_TIMEOUT,
      kPrefOptsBatteryScreenTimeout, &pref_battery_screen_timeout_cstr},
-    {SysPowerRowId::DOCKED_TIMEOUT, LATTER_IS_STATIONARY ? "Idle Timeout" : "Docked Timeout",
-     PrefKey::DOCKED_IDLE_TIMEOUT, kPrefOptsDockedIdleTimeout, &pref_docked_idle_timeout_cstr},
+    {SysPowerRowId::DOCKED_TIMEOUT,
+     (LATTER_IS_STATIONARY || !LATTER_HAS_BATTERY) ? "Screen Timeout" : "Docked Timeout",
+     PrefKey::DOCKED_SCREEN_TIMEOUT, kPrefOptsDockedScreenTimeout,
+     &pref_docked_screen_timeout_cstr},
     {SysPowerRowId::HIBERNATE, "Hibernate", PrefKey::BATTERY_HIBERNATE_TIMEOUT,
      kPrefOptsBatteryHibernateTimeout, &pref_battery_hibernate_timeout_cstr},
     {SysPowerRowId::BEDTIME_SCREEN, "Bedtime Screen", PrefKey::BEDTIME_DISPLAY,
@@ -71,7 +73,7 @@ int collect_system_dashboard_tiles(SysDashboardTileSpec out[kMaxSystemDashboardI
 }
 
 int collect_system_display_rows(const PersistedDevicePrefs &prefs,
-                                SysDisplayRowId out[6]) noexcept {
+                                SysDisplayRowId out[7]) noexcept {
   int n = 0;
   out[n++] = SysDisplayRowId::AUTO_BRIGHT;
   out[n++] = SysDisplayRowId::BRIGHTNESS;
@@ -79,6 +81,7 @@ int collect_system_display_rows(const PersistedDevicePrefs &prefs,
   out[n++] = SysDisplayRowId::GLASS_STYLE;
   out[n++] = SysDisplayRowId::SAVER_MODE;
   if (prefs.screensaver_mode != static_cast<uint8_t>(ScreensaverMode::Never)) {
+    out[n++] = SysDisplayRowId::SAVER_TIMEOUT;
     out[n++] = SysDisplayRowId::SAVER_STYLE;
   }
   return n;
@@ -269,7 +272,7 @@ LATTER_NOINLINE void render_system_dashboard_subpage(Rgb565Surface &it, const Ui
 LATTER_NOINLINE void render_system_display_subpage(Rgb565Surface &it, const UiFrameContext &ctx,
                                                    DeviceRuntimeState &rs,
                                                    const PersistedDevicePrefs &prefs) {
-  SysDisplayRowId d_rows[6]{};
+  SysDisplayRowId d_rows[7]{};
   const int row_cnt = collect_system_display_rows(prefs, d_rows);
   const auto bri = resolve_active_brightness_target(
       prefs, weather_state().sun_state, ctx.now.is_valid(),
@@ -319,14 +322,24 @@ LATTER_NOINLINE void render_system_display_subpage(Rgb565Surface &it, const UiFr
         break;
       case SysDisplayRowId::SAVER_MODE: {
         const std::string_view sm_opt(pref_screensaver_mode_cstr(prefs));
+#if LATTER_HAS_BATTERY
         const char *short_m = (sm_opt == "docked_only")
                                   ? "Docked"
                                   : pref_option_label_cstr(PrefKey::SCREENSAVER_MODE,
                                                            pref_screensaver_mode_cstr(prefs));
+#else
+        const char *short_m = (sm_opt == "never") ? "Never" : "Enabled";
+#endif
         std::snprintf(buf, sizeof(buf), "Saver: %s", short_m);
         draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
         break;
       }
+      case SysDisplayRowId::SAVER_TIMEOUT:
+        std::snprintf(buf, sizeof(buf), "Saver Timeout: %s",
+                      pref_option_label_cstr(PrefKey::SCREENSAVER_TIMEOUT,
+                                             pref_screensaver_timeout_cstr(prefs)));
+        draw_sys_cycle_card_y(it, ctx, scroll_active, y, buf, row_slot, rparam);
+        break;
       case SysDisplayRowId::SAVER_STYLE: {
         const char *ss_cstr = effective_screensaver_style_cstr(prefs, rs, ctx.now_ms);
         const std::string_view ss_opt(ss_cstr);
@@ -774,7 +787,7 @@ int resolve_paged_system_rows(int mode, const PersistedDevicePrefs &prefs,
     out_cur_pg = rs.nav.interface_menu_page;
     return collect_system_interface_rows(i_rows);
   }
-  SysDisplayRowId d_rows[6]{};
+  SysDisplayRowId d_rows[7]{};
   out_cur_pg = rs.nav.display_menu_page;
   return collect_system_display_rows(prefs, d_rows);
 }
@@ -1077,13 +1090,23 @@ class SystemAppModule final : public IApp {
               (void)cycle_pref(PrefKey::GLASS_STYLE, {"auto", "clear", "dark"});
               return HitOutcome::DirtyFull;
             case SysDisplayRowId::SAVER_MODE: {
+#if LATTER_HAS_BATTERY
               (void)cycle_pref(PrefKey::SCREENSAVER_MODE, {"docked_only", "always", "never"});
-              SysDisplayRowId d_rows[6]{};
+#else
+              const bool was_never = (rt.select_opt(PrefKey::SCREENSAVER_MODE) == "never");
+              rt.set_select_opt(PrefKey::SCREENSAVER_MODE, was_never ? "always" : "never");
+#endif
+              SysDisplayRowId d_rows[7]{};
               const int new_rows = collect_system_display_rows(persisted_prefs(), d_rows);
               rs.nav.display_menu_page =
                   std::clamp(rs.nav.display_menu_page, 1, std::max(1, (new_rows + per_pg - 1) / per_pg));
               return HitOutcome::DirtyFull;
             }
+            case SysDisplayRowId::SAVER_TIMEOUT:
+              if (rt.select_opt(PrefKey::SCREENSAVER_MODE) != "never") {
+                cycle_pref_span(PrefKey::SCREENSAVER_TIMEOUT, kPrefOptsScreensaverTimeout);
+              }
+              return HitOutcome::Schedule;
             case SysDisplayRowId::SAVER_STYLE:
               if (rt.select_opt(PrefKey::SCREENSAVER_MODE) != "never") {
                 cycle_pref_span(PrefKey::SCREENSAVER_STYLE, kPrefOptsScreensaverStyle);

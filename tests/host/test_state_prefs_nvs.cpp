@@ -9,11 +9,11 @@ void test_device_prefs_v2_and_event_timer_sync() {
   static_assert(std::is_standard_layout_v<latter_core::PersistedDevicePrefs>);
   LATTER_CHECK(latter_core::kPersistedPrefsVersion == 2U);
   LATTER_CHECK(sizeof(latter_core::PrefMask) == 32U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 90U);
-  LATTER_CHECK(latter_core::kProtocolRev == 3 && latter_core::kMinProtocolRev == 3);
+  LATTER_CHECK(static_cast<size_t>(latter_core::PrefKey::COUNT) == 91U);
+  LATTER_CHECK(latter_core::kProtocolRev == 4 && latter_core::kMinProtocolRev == 4);
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapIconCache) != 0U);
   LATTER_CHECK((latter_core::kFirmwareProtoCapsMask & latter_core::kProtoCapTwoWayAudio) != 0U);
-  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 94U);
+  LATTER_CHECK(static_cast<size_t>(latter_core::DevicePrefsField::COUNT) == 95U);
 
   for (auto [tok, valid] : {std::pair{"app:pinned", true},
                             std::pair{"app:calendar", true},
@@ -95,7 +95,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                               : ((LATTER_SCREEN_W == LATTER_SCREEN_H) ? "\"shape\":\"square\"" : "\"shape\":\"rect\"");
   LATTER_CHECK(full_manifest.find(exp_shape) != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"v\":1,") != std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"proto_rev\":3") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"proto_rev\":4") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"aec\":" + std::to_string(LATTER_HAS_AEC ? 1 : 0)) !=
                std::string::npos);
   const uint32_t exp_proto_caps =
@@ -104,7 +104,7 @@ void test_device_prefs_v2_and_event_timer_sync() {
                std::string::npos);
   LATTER_CHECK(full_manifest.find("\"games\":" + std::to_string(LATTER_HAS_GAMES ? 1 : 0)) !=
                std::string::npos);
-  LATTER_CHECK(full_manifest.find("\"core_rev\":2027010101") != std::string::npos);
+  LATTER_CHECK(full_manifest.find("\"core_rev\":2027010102") != std::string::npos);
   LATTER_CHECK(full_manifest.find("\"contract\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"display\":") == std::string::npos);
   LATTER_CHECK(full_manifest.find("\"sdk\":") == std::string::npos);
@@ -1665,7 +1665,7 @@ void test_manifest_and_sync_contracts() {
 void test_reconnect_dirty_prefs_and_contract_wiring() {
   using namespace latter_core;
 
-  // 1. Pref contract wiring: pref_key_name() covers all 90 PrefKey values and matches kPrefContractSpecs.
+  // 1. Pref contract wiring: pref_key_name() covers all 91 PrefKey values and matches kPrefContractSpecs.
   size_t contract_matched = 0U;
   for (uint8_t k = 0; k < static_cast<uint8_t>(PrefKey::COUNT); ++k) {
     const auto pk = static_cast<PrefKey>(k);
@@ -1675,9 +1675,9 @@ void test_reconnect_dirty_prefs_and_contract_wiring() {
     LATTER_CHECK(spec != nullptr && spec->key == nm);
     ++contract_matched;
   }
-  LATTER_CHECK(contract_matched == 90U);
+  LATTER_CHECK(contract_matched == 91U);
   // The single non-PersistedDevicePrefs contract spec is volatile weather_sim_condition.
-  LATTER_CHECK(kPrefContractSpecs.size() == 91U);
+  LATTER_CHECK(kPrefContractSpecs.size() == 92U);
   LATTER_CHECK(find_pref_contract("weather_sim_condition") != nullptr);
 
   // Generated default & clamp wiring on PersistedDevicePrefs.
@@ -1858,13 +1858,19 @@ void test_settings_audit_prefs_policies_and_ui() {
   LATTER_CHECK(set_pref_by_key_str(p, PrefKey::SHOW_CLOCK_SECONDS, "false", chg, eff));
   LATTER_CHECK(!p.show_clock_seconds);
 
-  // 2. Stationary display idle screen-off when docked_idle_timeout != Never
+  // 2. Decoupled screensaver_timeout & docked_screen_timeout duration accessors
   {
     PersistedDevicePrefs stp{};
-    stp.docked_idle_timeout = 3U;  // "1 min"
-    LATTER_CHECK(stp.docked_idle_timeout_ms() == 60000U);
-    stp.docked_idle_timeout = 6U;  // "Never"
-    LATTER_CHECK(stp.docked_idle_timeout_ms() == 0U);
+    LATTER_CHECK(stp.screensaver_timeout_ms() == 60000U);   // default "1_min"
+    LATTER_CHECK(stp.docked_screen_timeout_ms() == 0U);     // default "never"
+    stp.screensaver_timeout = 7U;  // "15_min"
+    LATTER_CHECK(stp.screensaver_timeout_ms() == 900000U);
+    stp.docked_screen_timeout = 1U;  // "1_min"
+    LATTER_CHECK(stp.docked_screen_timeout_ms() == 60000U);
+    stp.docked_screen_timeout = 6U;  // "30_min"
+    LATTER_CHECK(stp.docked_screen_timeout_ms() == 1800000U);
+    stp.docked_screen_timeout = 7U;  // "never"
+    LATTER_CHECK(stp.docked_screen_timeout_ms() == 0U);
   }
 
   // 3. Notify wake policy & DND critical bypass policy

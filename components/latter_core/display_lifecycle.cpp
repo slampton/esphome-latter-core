@@ -81,7 +81,11 @@ void DisplayLifecycleController::on_enter_screensaver(uint32_t now_ms, int &nav_
                                                       uint32_t &sleep_start_time,
                                                       uint32_t &standby_entered_ms,
                                                       bool manual) noexcept {
-  disarm_idle();
+  if (manual) {
+    disarm_idle();
+  } else {
+    idle_retry_after_ms = 0U;
+  }
   screen_off_standby = false;
   anim_suppressed = false;
   manual_screensaver = manual;
@@ -164,8 +168,6 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
     out.turn_screen_off_now = true;
   }
 
-  const uint32_t idle_timeout_ms = clamp_idle_timeout_for_bedtime(in.idle_timeout_ms, in.bedtime_active);
-
   if (in.ota_in_progress) {
     state = DisplayPowerState::Ota;
     disarm_idle();
@@ -174,29 +176,72 @@ DisplaySupervisorActions DisplayLifecycleController::evaluate_1s(
     disarm_idle();
   } else if (nav_power_state == 1) {
     state = DisplayPowerState::Screensaver;
-    disarm_idle();
+    if (!out.turn_screen_off_now && !in.bedtime_active && in.screen_off_timeout_ms > 0U &&
+        !in.showcase_active && !in.voice_or_announce_busy && !in.alert_or_stopwatch_busy) {
+      const uint32_t off_anchor =
+          (!manual_screensaver && idle_anchor_ms != 0U) ? idle_anchor_ms : standby_entered_ms;
+      if (off_anchor != 0U &&
+          monotonic_elapsed_ms(now_ms, off_anchor) >= in.screen_off_timeout_ms) {
+        disarm_idle();
+        out.turn_screen_off_now = true;
+      }
+    }
   } else if (nav_power_state == 2) {
     state = DisplayPowerState::OffStandby;
     disarm_idle();
   } else {
     state = DisplayPowerState::Active;
     if (!out.turn_screen_off_now) {
-      if (idle_timeout_ms == 0U) {
-        disarm_idle();
-      } else if (idle_anchor_ms == 0U || in.voice_or_announce_busy || in.showcase_active) {
-        note_activity(now_ms);
-      } else if (monotonic_elapsed_ms(now_ms, idle_anchor_ms) >= idle_timeout_ms) {
-        const bool retry_ready = (idle_retry_after_ms == 0U) ||
-                                 (static_cast<int32_t>(now_ms - idle_retry_after_ms) >= 0);
-        if (retry_ready) {
-          const bool inhibited = in.alert_or_stopwatch_busy || in.in_hand_hold ||
-                                 in.active_tool_awake || in.active_game_running;
-          if (inhibited) {
-            const uint32_t next_try = now_ms + 2000U;
-            idle_retry_after_ms = (next_try != 0U) ? next_try : 1U;
-          } else {
-            disarm_idle();
-            out.enter_standby_now = true;
+      if (in.bedtime_active) {
+        const uint32_t bt_idle_ms = clamp_idle_timeout_for_bedtime(in.screen_off_timeout_ms, true);
+        if (idle_anchor_ms == 0U || in.voice_or_announce_busy || in.showcase_active) {
+          note_activity(now_ms);
+        } else if (monotonic_elapsed_ms(now_ms, idle_anchor_ms) >= bt_idle_ms) {
+          const bool retry_ready = (idle_retry_after_ms == 0U) ||
+                                   (static_cast<int32_t>(now_ms - idle_retry_after_ms) >= 0);
+          if (retry_ready) {
+            const bool inhibited = in.alert_or_stopwatch_busy || in.in_hand_hold ||
+                                   in.active_tool_awake || in.active_game_running;
+            if (inhibited) {
+              const uint32_t next_try = now_ms + 2000U;
+              idle_retry_after_ms = (next_try != 0U) ? next_try : 1U;
+            } else {
+              disarm_idle();
+              out.enter_standby_now = true;
+            }
+          }
+        }
+      } else {
+        const bool mains_or_stat = in.is_stationary || !in.has_battery;
+        const bool ss_allowed =
+            screensaver_allowed_for_power(in.screensaver_mode, mains_or_stat, in.usb_connected);
+        const uint32_t ss_ms = ss_allowed ? in.screensaver_timeout_ms : 0U;
+        const uint32_t off_ms = in.screen_off_timeout_ms;
+        if (ss_ms == 0U && off_ms == 0U) {
+          disarm_idle();
+        } else if (idle_anchor_ms == 0U || in.voice_or_announce_busy || in.showcase_active) {
+          note_activity(now_ms);
+        } else {
+          const uint32_t elapsed = monotonic_elapsed_ms(now_ms, idle_anchor_ms);
+          const bool want_off = (off_ms > 0U) && (elapsed >= off_ms);
+          const bool want_ss = (!want_off) && (ss_ms > 0U) && (elapsed >= ss_ms);
+          if (want_off || want_ss) {
+            const bool retry_ready = (idle_retry_after_ms == 0U) ||
+                                     (static_cast<int32_t>(now_ms - idle_retry_after_ms) >= 0);
+            if (retry_ready) {
+              const bool inhibited = in.alert_or_stopwatch_busy || in.in_hand_hold ||
+                                     in.active_tool_awake || in.active_game_running;
+              if (inhibited) {
+                const uint32_t next_try = now_ms + 2000U;
+                idle_retry_after_ms = (next_try != 0U) ? next_try : 1U;
+              } else if (want_off) {
+                disarm_idle();
+                out.turn_screen_off_now = true;
+              } else {
+                idle_retry_after_ms = 0U;
+                out.enter_standby_now = true;
+              }
+            }
           }
         }
       }

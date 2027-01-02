@@ -869,7 +869,7 @@ void test_beacon_boot_gate_and_touch_reboot_safety() {
 }
 
 void test_phase1_boot_wake_hibernate_and_ble_roaming() {
-  LATTER_CHECK(LATTER_CORE_REV == 2027010101L);
+  LATTER_CHECK(LATTER_CORE_REV == 2027010102L);
   LATTER_CHECK(latter_core::kHibernateSnapshotVersion == 2U);
 
   latter_core::reset_hibernate_snapshot_for_test();
@@ -1376,10 +1376,14 @@ void test_display_lifecycle_controller() {
 
   {
     PersistedDevicePrefs tp{};
-    tp.docked_idle_timeout = 1U;  // "15s"
+    tp.screensaver_timeout = 1U;  // "15s"
+    tp.docked_screen_timeout = 0U;  // "30s"
     tp.battery_screen_timeout = 4U;  // "2 min"
     tp.battery_hibernate_timeout = 0U;  // "5 min"
-    LATTER_CHECK(tp.docked_idle_timeout_ms() == 15000U);
+    LATTER_CHECK(tp.screensaver_timeout_ms() == 15000U);
+    LATTER_CHECK(tp.docked_screen_timeout_ms() == 30000U);
+    tp.docked_screen_timeout = 7U;  // "Never"
+    LATTER_CHECK(tp.docked_screen_timeout_ms() == 0U);
     LATTER_CHECK(tp.battery_screen_timeout_ms() == 120000U);
     LATTER_CHECK(tp.battery_hibernate_timeout_ms() == 300000U);
     tp.battery_hibernate_timeout = 4U;  // "Disabled"
@@ -1421,20 +1425,22 @@ void test_display_lifecycle_controller() {
   DisplaySupervisorInputs in{};
   in.has_battery = true;
   in.usb_connected = false;
-  in.idle_timeout_ms = 30000U;
+  in.screensaver_mode = 0U;  // "Docked Only" (inactive while unplugged on battery)
+  in.screensaver_timeout_ms = 60000U;
+  in.screen_off_timeout_ms = 30000U;
   in.hibernate_timeout_ms = 300000U;
   in.panel_brightness_on = true;
 
   dl.note_activity(1000U);
-  LATTER_CHECK(!dl.evaluate_1s(25000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).enter_standby_now);
+  LATTER_CHECK(!dl.evaluate_1s(25000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).turn_screen_off_now);
   in.voice_or_announce_busy = true;
   (void)dl.evaluate_1s(31000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting);
   in.voice_or_announce_busy = false;
   in.active_game_running = true;
   (void)dl.evaluate_1s(62000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting);
   in.active_game_running = false;
-  LATTER_CHECK(!dl.evaluate_1s(63000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).enter_standby_now);
-  LATTER_CHECK(dl.evaluate_1s(64000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).enter_standby_now);
+  LATTER_CHECK(!dl.evaluate_1s(63000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).turn_screen_off_now);
+  LATTER_CHECK(dl.evaluate_1s(64000U, in, nav_pwr, sleep_start, standby_entered, wake_greeting).turn_screen_off_now);
 
   dl.on_enter_standby_off(64000U, nav_pwr, sleep_start, standby_entered);
   in.panel_brightness_on = false;
@@ -1448,6 +1454,56 @@ void test_display_lifecycle_controller() {
   dl.on_ota_end(1910000U, nav_pwr, sleep_start);
   LATTER_CHECK(dl.state == DisplayPowerState::Active && !disp_poller_held());
   dl.reset();
+
+  // Two-stage decoupled idle lifecycle matrix (D-147):
+  // (a) Stationary display with screensaver_mode = Never & screen_off_timeout = Never stays Active
+  {
+    dl.reset();
+    nav_pwr = 0;
+    sleep_start = 0U;
+    standby_entered = 0U;
+    wake_greeting = false;
+    DisplaySupervisorInputs st_in{};
+    st_in.is_stationary = true;
+    st_in.has_battery = false;
+    st_in.usb_connected = true;
+    st_in.screensaver_mode = 2U;  // "Never"
+    st_in.screensaver_timeout_ms = 60000U;
+    st_in.screen_off_timeout_ms = 0U;  // "Never"
+    dl.note_activity(1000U);
+    const auto a_never = dl.evaluate_1s(600000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(!a_never.enter_standby_now && !a_never.turn_screen_off_now && dl.idle_anchor_ms == 0U);
+
+    // (b) Screensaver = Always (60s) + screen_off_timeout = Never enters Screensaver and stays there
+    st_in.screensaver_mode = 1U;  // "Always"
+    dl.note_activity(1000U);
+    const auto a_ss_before = dl.evaluate_1s(60000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(!a_ss_before.enter_standby_now && !a_ss_before.turn_screen_off_now);
+    const auto a_ss_hit = dl.evaluate_1s(61000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(a_ss_hit.enter_standby_now && !a_ss_hit.turn_screen_off_now);
+    dl.on_enter_screensaver(61000U, nav_pwr, sleep_start, standby_entered, /*manual=*/false);
+    LATTER_CHECK(nav_pwr == 1 && dl.idle_anchor_ms == 1000U);
+    const auto a_ss_stay = dl.evaluate_1s(900000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(!a_ss_stay.turn_screen_off_now && !a_ss_stay.enter_standby_now);
+
+    // (c) Two-stage cascade: Stage 1 Active -> Screensaver at 60s, Stage 2 Screensaver -> Off at 300s total idle
+    st_in.screen_off_timeout_ms = 300000U;  // "5 min"
+    LATTER_CHECK(!dl.evaluate_1s(300000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting).turn_screen_off_now);
+    const auto a_stage2 = dl.evaluate_1s(301000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(a_stage2.turn_screen_off_now && !a_stage2.enter_standby_now);
+
+    // (d) Direct screen-off preemption when 0 < screen_off_timeout_ms <= screensaver_timeout_ms
+    dl.reset();
+    nav_pwr = 0;
+    standby_entered = 0U;
+    dl.note_activity(1000U);
+    st_in.screensaver_mode = 1U;
+    st_in.screensaver_timeout_ms = 60000U;
+    st_in.screen_off_timeout_ms = 30000U;
+    const auto a_preempt = dl.evaluate_1s(31000U, st_in, nav_pwr, sleep_start, standby_entered, wake_greeting);
+    LATTER_CHECK(a_preempt.turn_screen_off_now && !a_preempt.enter_standby_now);
+    dl.reset();
+  }
 
   // Single-owner standby transition planner truth-table matrix (compile-time verified)
   {

@@ -293,21 +293,24 @@ void test_showcase_lifecycle_nvs_purity_and_auto_expiry() {
     DisplaySupervisorInputs d_in{};
     d_in.has_battery = true;
     d_in.usb_connected = false;
-    d_in.idle_timeout_ms = 10000U;
+    d_in.screensaver_mode = 1U;
+    d_in.screensaver_timeout_ms = 10000U;
+    d_in.screen_off_timeout_ms = 10000U;
     d_in.hibernate_timeout_ms = 300000U;
     d_in.showcase_active = true;
     int pwr = 0;
     uint32_t sleep_t = 0U, sb_t = 0U;
     bool greet = false;
     const auto act1 = dl.evaluate_1s(50000U, d_in, pwr, sleep_t, sb_t, greet);
-    LATTER_CHECK(!act1.enter_standby_now);
+    LATTER_CHECK(!act1.enter_standby_now && !act1.turn_screen_off_now);
     LATTER_CHECK(!act1.start_hibernate_countdown_now);
 
-    // Even in screensaver on battery, hibernate stays blocked while showcase_active == true
+    // Even in screensaver on battery, Stage 2 screen-off and hibernate stay blocked while showcase_active == true
     pwr = 1;
     sleep_t = 30000U;
+    sb_t = 30000U;
     const auto act2 = dl.evaluate_1s(400000U, d_in, pwr, sleep_t, sb_t, greet);
-    LATTER_CHECK(!act2.start_hibernate_countdown_now);
+    LATTER_CHECK(!act2.turn_screen_off_now && !act2.start_hibernate_countdown_now);
   }
 
   // Exercise all volatile overrides and verify zero NVS mutation + atomic showcase:off restore

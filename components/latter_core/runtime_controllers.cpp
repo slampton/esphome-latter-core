@@ -2112,11 +2112,11 @@ void run_power_supervisor_1s(uint32_t now_ms) {
   dl_in.has_battery = (LATTER_HAS_BATTERY != 0);
   dl_in.usb_connected = rs.hw_usb_connected;
   dl_in.screensaver_mode = prefs.screensaver_mode;
-  dl_in.idle_timeout_ms = clamp_idle_timeout_for_bedtime(
-      (LATTER_IS_STATIONARY != 0 || rs.hw_usb_connected)
-          ? prefs.docked_idle_timeout_ms()
-          : prefs.battery_screen_timeout_ms(),
-      prefs.bedtime_active);
+  dl_in.screensaver_timeout_ms = prefs.screensaver_timeout_ms();
+  dl_in.screen_off_timeout_ms =
+      (LATTER_IS_STATIONARY != 0 || LATTER_HAS_BATTERY == 0 || rs.hw_usb_connected)
+          ? prefs.docked_screen_timeout_ms()
+          : prefs.battery_screen_timeout_ms();
   dl_in.hibernate_timeout_ms = prefs.battery_hibernate_timeout_ms();
   dl_in.wake_greeting_enabled = prefs.wake_greeting && !prefs.bedtime_active;
   dl_in.bedtime_active = prefs.bedtime_active;

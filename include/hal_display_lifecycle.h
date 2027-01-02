@@ -135,9 +135,10 @@ struct DisplaySupervisorInputs {
   bool is_stationary{false};
   bool has_battery{false};
   bool usb_connected{true};
-  uint8_t screensaver_mode{0U};  // 0 = "Docked Only", 1 = "Always", 2 = "Never"
+  uint8_t screensaver_mode{2U};  // 0 = "Docked Only", 1 = "Always", 2 = "Never"
   bool bedtime_active{false};
-  uint32_t idle_timeout_ms{60000U};
+  uint32_t screensaver_timeout_ms{60000U};
+  uint32_t screen_off_timeout_ms{0U};
   uint32_t hibernate_timeout_ms{900000U};
   bool wake_greeting_enabled{true};
   bool panel_brightness_on{true};

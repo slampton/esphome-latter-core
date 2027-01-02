@@ -1374,8 +1374,9 @@ std::string_view UiTouchRuntime::select_opt(PrefKey pk) const noexcept {
     case PrefKey::PICKUP_TO_WAKE: return pref_pickup_to_wake_cstr(p);
     case PrefKey::BATTERY_SCREEN_TIMEOUT: return pref_battery_screen_timeout_cstr(p);
     case PrefKey::SCREENSAVER_MODE: return pref_screensaver_mode_cstr(p);
+    case PrefKey::SCREENSAVER_TIMEOUT: return pref_screensaver_timeout_cstr(p);
     case PrefKey::SCREENSAVER_STYLE: return pref_screensaver_style_cstr(p);
-    case PrefKey::DOCKED_IDLE_TIMEOUT: return pref_docked_idle_timeout_cstr(p);
+    case PrefKey::DOCKED_SCREEN_TIMEOUT: return pref_docked_screen_timeout_cstr(p);
     case PrefKey::BATTERY_HIBERNATE_TIMEOUT: return pref_battery_hibernate_timeout_cstr(p);
     case PrefKey::CLOCK_FACE: return pref_clock_face_cstr(p);
     case PrefKey::TIME_FORMAT: return pref_time_format_cstr(p);

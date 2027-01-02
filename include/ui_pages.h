@@ -102,7 +102,8 @@ enum class SysDisplayRowId : uint8_t {
   COLOR = 2,
   GLASS_STYLE = 3,
   SAVER_MODE = 4,
-  SAVER_STYLE = 5,
+  SAVER_TIMEOUT = 5,
+  SAVER_STYLE = 6,
 };
 
 enum class SysInterfaceRowId : uint8_t {
@@ -130,7 +131,7 @@ enum class SysPowerRowId : uint8_t {
 };
 
 int collect_system_display_rows(const latter_core::PersistedDevicePrefs &prefs,
-                                SysDisplayRowId out[6]) noexcept;
+                                SysDisplayRowId out[7]) noexcept;
 int collect_system_interface_rows(SysInterfaceRowId out[5]) noexcept;
 int collect_system_audio_rows(SysAudioRowId out[4]) noexcept;
 int collect_system_power_rows(SysPowerRowId out[6]) noexcept;

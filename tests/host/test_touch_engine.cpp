@@ -1235,11 +1235,13 @@ void test_rotary_navigation_and_glass_style_display_setting() {
     LATTER_CHECK(build_hello_dirty_prefs(prefs).find(st.json_needle) != std::string::npos);
   }
 
-  // Chevron pagination reaches every viewport-solved Display page cleanly (6 rows total when Saver Mode != Never)
+  // Chevron pagination reaches every viewport-solved Display page cleanly (7 rows total when Saver Mode != Never)
   rs.nav.display_menu_page = 1;
   rs.nav.menu_scroll_active = false;
   render_active_hit_frame(fix);
-  const int disp_total_pages = std::max(1, (6 + disp_per_pg - 1) / disp_per_pg);
+  SysDisplayRowId disp_rows_chk[7]{};
+  const int disp_row_cnt = collect_system_display_rows(prefs, disp_rows_chk);
+  const int disp_total_pages = std::max(1, (disp_row_cnt + disp_per_pg - 1) / disp_per_pg);
   const HitRegion *chev_dn = frame_hits().find_by_id(WidgetId::CHEVRON_DOWN);
   if (disp_total_pages >= 2) {
     LATTER_CHECK(chev_dn != nullptr && (chev_dn->flags & kHitTap) != 0U);
@@ -1555,7 +1557,18 @@ void test_phase1_touch_unification_and_bugfixes() {
   eng.on_touch_up(3920U);
   LATTER_CHECK(game_input().pop(gev) && gev.cmd == GameInputCmd::LEFT);
 
-  // 5. System Display vertical swipe paging: 1 page when list_rows >= 6, else 1 -> 2
+  // 5. System Display rows (7 when screensaver enabled, 5 when Never) & vertical swipe paging
+  {
+    SysDisplayRowId rows_on[7]{};
+    persisted_prefs().screensaver_mode = static_cast<uint8_t>(ScreensaverMode::Always);
+    LATTER_CHECK(collect_system_display_rows(persisted_prefs(), rows_on) == 7 &&
+                 rows_on[4] == SysDisplayRowId::SAVER_MODE &&
+                 rows_on[5] == SysDisplayRowId::SAVER_TIMEOUT &&
+                 rows_on[6] == SysDisplayRowId::SAVER_STYLE);
+    SysDisplayRowId rows_off[7]{};
+    persisted_prefs().screensaver_mode = static_cast<uint8_t>(ScreensaverMode::Never);
+    LATTER_CHECK(collect_system_display_rows(persisted_prefs(), rows_off) == 5);
+  }
   rs.nav.gui_page = PageId::SYSTEM;
   rs.nav.system_menu_mode = SystemMenuMode::DISPLAY;
   rs.nav.display_menu_page = 1;
@@ -1563,7 +1576,7 @@ void test_phase1_touch_unification_and_bugfixes() {
   persisted_prefs().screensaver_mode = static_cast<uint8_t>(ScreensaverMode::DockedOnly);
   frame_hits().clear();
   drag_points(eng, SCREEN_CX, SCREEN_H / 2, SCREEN_CX, SCREEN_H / 2 - sw_px, 4200U, 40U, 80U);
-  if (std::clamp(layout().list_rows, 4, kMaxListSlots) >= 6) {
+  if (std::clamp(layout().list_rows, 4, kMaxListSlots) >= 7) {
     LATTER_CHECK(!rs.nav.menu_scroll_active);
   } else {
     LATTER_CHECK(rs.nav.menu_scroll_active && rs.nav.menu_scroll_target_page == 2);
